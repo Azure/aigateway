@@ -47,11 +47,11 @@ A path under `apim.` carries a further claim: that these are APIM's objects. So 
 
 - **`structural[]`** — The questions asked about the service rather than one API: `apim.workspaces[]`, `apim.subscriptions`, `apim.loggers`, `apim.certificates`, `apim.authorizationProviders`, `apim.policies[]`, plus `service.identity` and `service.networking.targetRequirement`. `collection.coverage[]` is the one path here that is not APIM's, and says why in a `note`: it records what this run managed to read, and a failed read is unknown rather than absent. A rule may narrow with `where` where one object resolves to several cases: a policy fragment — `policies[]`, filtered on `scope.level` by `plan._policy_fragments` — pins a `disposition`, because a fragment the target must dissolve is not a fragment nothing includes, and neither is an `include-fragment` naming one the inventory does not hold. Telemetry narrows the same way: `apim.loggers` pins `reportsToAppInsights`, because the options an operator may take are not the same when there is an Application Insights resource to reuse and when there is not — and `reuse-appinsights` was proposed to an instance whose only logger was `azureMonitor` with a null `resourceId`, which reports through diagnostic settings and names no resource at all. No field answers it: `loggerType` alone cannot, and `resourceId` alone cannot either, since it is optional on every type and carries a namespace on an Event Hub logger. `disposition` and `reportsToAppInsights` are the two predicates no record carries; each site declares its own `computed` so the path check knows there is nothing to check it against.
 
-  A `where` predicate takes one of three forms and no others: `key: value` is equals, `key: [a, b]` is one of, and `key: {"present": bool}` is non-empty or empty. They were two blocks until `derived` was checked against what each of its five keys actually computed — `policiesBypassed: true` tested `policiesApplied is False`, an equality on a real field, misfiled and inverted in the name so a reader had to negate it; the other four were a non-empty test on a field the collector writes. Folding them in is only an improvement while `where` stays small, so `compile` closes the set: a predicate needing `contains`, `gt` or `matches` belongs in code, where it can say why.
+  A `where` predicate takes one of three forms and no others: `key: value` is equals, `key: [a, b]` is one of, and `key: {"nonEmpty": bool}` is non-empty or empty — named for what it tests, since truthiness is not a null check and `inferenceRoutes: []`, a model declaring it serves no route, is empty rather than absent. They were two blocks until `derived` was checked against what each of its five keys actually computed — `policiesBypassed: true` tested `policiesApplied is False`, an equality on a real field, misfiled and inverted in the name so a reader had to negate it; the other four were a non-empty test on a field the collector writes. Folding them in is only an improvement while `where` stays small, so `compile` closes the set: a predicate needing `contains`, `gt` or `matches` belongs in code, where it can say why.
 
-- **`policies[]`** — How APIM policies map to AI Gateway policies. Every rule here `selects: apim.policies[].elements[]`. Four passes in order: by element name (`where.name`), then by family (`where.family`), then a fallback for anything carrying a policy expression (`where.expressionIds: {"present": true}`), then one terminal rule (`fallback: true`) that answers for everything else.
+- **`policies[]`** — How APIM policies map to AI Gateway policies. Every rule here `selects: apim.policies[].elements[]`. Ordinary rules narrow by element name (`where.name`) or by family (`where.family`), and every one of them that holds applies: there is no order and no first match, and a rule that pins nothing about a field is not narrowed by it. Two rules named `fallback: true` answer only for an element no ordinary rule matched — one for anything carrying a policy expression (`where.expressionIds: {"nonEmpty": true}`), and one terminal rule pinning no predicate at all, which answers for everything else. That ordering used to live in the code, where nothing in the data showed it.
 
-  The last pass is what makes an unmapped element impossible rather than unlikely: before it, an element matching no rule was dropped where it was classified, and the ones that vanished were those carrying *no* expression, since an expression at least reached the pass above. It is a net and not a mapping, so `compile` holds every element in `policy.FAMILIES` to a rule of its own or a family rule and fails if one is left to it. The planner counts what reaches it into `policyCoverage.unrecognised` on the plan.
+  The terminal rule is what makes an unmapped element impossible rather than unlikely: before it, an element matching no rule was dropped where it was classified, and the ones that vanished were those carrying *no* expression, since an expression at least reached the rule above. It is a net and not a mapping, so `compile` holds every element in `policy.FAMILIES` to a rule of its own or a family rule and fails if one is left to it. The planner counts what reaches it alone into `policyCoverage.unrecognised` on the plan.
 
 - **`publishableRoutes[]`** — The four routes AI Gateway publishes (`/openai/v1/chat/completions`, `/v1/messages`, etc.). Used twice: to decide what part of a model API surface can move, and — through the `publishable` reading on a resolved model — whether an individual model can move at all.
 
@@ -72,7 +72,7 @@ A path under `apim.` carries a further claim: that these are APIM's objects. So 
 │  CapabilityMap      │ (loads both files)
 │ .capabilities{}     │ (lookup by id)
 │ .asset_rules()      │ (get all asset rules)
-│ .policy_rule()      │ (lookup one policy rule)
+│ .policy_rules()     │ (every rule that applies)
 └──────────┬──────────┘
            │
            ▼
@@ -86,17 +86,19 @@ A path under `apim.` carries a further claim: that these are APIM's objects. So 
      ▼                                    ▼
 ┌─────────────────┐          ┌──────────────────────┐
 │ For each asset: │          │ For each policy:     │
-│ .asset_rules()  │          │ .policy_rule()       │
+│ .asset_rules()  │          │ .policy_rules()      │
 │    ↓            │          │    ↓                 │
 │ selects: where  │          │ selects: apim.policies[] │
 │ the object is   │          │          .elements[] │
 │    ↓            │          │    ↓                 │
 │ where: which    │          │ where: name, family  │
-│ answer applies  │          │    ↓                 │
-│    ↓            │          │ Get capability id    │
-│ Get capability  │          │    ↓                 │
-│ from catalog    │          │ Build plan item      │
-│    ↓            │          │                      │
+│ rules apply     │          │    ↓                 │
+│    ↓            │          │ Combine every rule   │
+│ Combine them    │          │ that applied         │
+│    ↓            │          │    ↓                 │
+│ Get capability  │          │ Get capability id    │
+│ from catalog    │          │    ↓                 │
+│    ↓            │          │ Build plan item      │
 │ Build plan item │          │                      │
 │ with verdict    │          │                      │
 └─────────────────┘          └──────────────────────┘
@@ -147,8 +149,8 @@ A data-driven contract is only as good as the checking of it. Two claims used to
 | Every rule can be selected | Each rule is governed by a registered selector (below) |
 | Every path is a real one | What a site selects, and every field it narrows on, is declared in `inventory.schema.json` |
 | Every rule field has a reader | Each field is one that some site able to select the rule declares it `reads` |
-| No rule is ambiguous | In every section, no two rules look identical to the site that selects them — including the policy passes keyed on `family` and on whether the element carries an expression |
-| `where` stays three forms wide | Every predicate is equals, one of, or `{"present": bool}` |
+| Several rules about one subject add up | Two rules a site could apply to one subject name no different `capabilityId` or `target` — a subject has one of each, and combining would take one and never build the other — and the proposal their combination makes is one of the options it offers. Two rules looking alike to the site that selects them used to be the error; under first-match the second was dead data, and now it is ordinary |
+| `where` stays three forms wide | Every predicate is equals, one of, or `{"nonEmpty": bool}` |
 
 Three severities. **Errors** fail the command. **Warnings** — a field no site reads, a version that cannot be compared — are advisory, and `--strict` promotes them; `--strict` passes on the committed data, which is the only state in which it is worth having, since a mode that cannot pass is a mode nobody runs. **Suggestions** are never fatal, not even under `--strict`, and are counted apart from the tally so a clean compile still reads as clean.
 

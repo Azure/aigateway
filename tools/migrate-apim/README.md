@@ -244,6 +244,22 @@ service. An unrecognized value is normalized by substring and marked `formatReso
 "inferred"`, or left `"unknown"` with null endpoints — never silently guessed into a wrong
 endpoint.
 
+Reading the account answers one more question, and it is not the one it looks like. **A Foundry
+provider's `endpoint` is the account's own base URL, never APIM's backend URL.** `endpoint` is a
+base the gateway appends the route to, and an Azure OpenAI backend in APIM ends in `/openai` — so
+copying it across composes `…/openai/openai/v1/chat/completions` and 404s every inference call,
+while the provider still reads back as verified, because the control plane stores whatever it is
+given and nothing surfaces until a caller tries. The right value was already being derived in the
+same run, for each resolved deployment, so `collect` records it once on the provider beside the
+other account-derived facts and `plan` only reads it: neither side recomputes it and they cannot
+drift apart. It goes on the provider rather than on its first model, because an account with no
+deployments still registers a provider. An account nobody read has no base URL to offer, and
+falling back to APIM's would reinstate the defect silently, so the endpoint is omitted and the item
+carries a `plannerGap` — a blocking preflight finding that stops the run while the plan can still
+be fixed. A `Custom` provider keeps the source URL verbatim: there is no account behind a custom
+upstream to ask where it lives, and APIM's backend URL is both the only statement of it the source
+has and the URL APIM itself calls.
+
 ### Read values versus inferred ones
 
 Paths, names, and URL templates in APIM are operator-configured, so the inventory is careful about
@@ -450,11 +466,26 @@ model, or a tool server. APIM has well over a hundred. Most of the migration's r
 | Anything else APIM ships | — | **Gap, blocking.** Reported rather than assumed harmless — see below |
 | — | `costLimit` | AI Gateway capability with no APIM source; an upgrade, not a gap |
 
-**Nothing is dropped for want of a rule.** Rule selection ends in a terminal rule that matches
-anything the four passes above it did not, so an element this catalog has never heard of reaches the
-plan as a blocking decision instead of being discarded where it was classified. That hole was real:
-ten elements matched no rule at all, three of them carrying backend credentials, and because an
-element containing an expression at least fell into the pass above, the policies that vanished most
+**Every rule that applies, applies.** Matching does not stop at the first rule that fits: every rule
+whose predicates hold is collected, and what they say is added up. A rule that pins nothing about a
+field makes no claim about it and is not narrowed by it, which is what lets the general rule and the
+specific one both be right about one subject. First-match could not express that and emulated it by
+ordering, so a rule's correctness depended on which other rules existed and where they sat in the
+file — the catalogue rule could not answer for a provider a narrower rule also named, not because it
+disagreed but because it had declined to mention a field, and omission was read as a negative claim.
+What several rules say together is decided in one place rather than by whichever ones happen to
+ship: `notApplicable` is plumbing and is dropped before the verdicts are counted, one survivor wins,
+and disagreement is `partial`, because "this maps" and "some property of it does not" are both true
+and together they describe native support with gaps. A combined proposal takes the most
+conservative of them, on the principle that a decision assembled from several rules should not be
+bolder than any single rule that made it, and the item names the rules that contributed.
+
+**Nothing is dropped for want of a rule.** Two rules answer only for a subject no ordinary rule
+matched: one for an element carrying a policy expression, and a terminal one that answers for
+everything else. So an element this catalog has never heard of reaches the plan as a blocking
+decision instead of being discarded where it was classified. That hole was real: ten elements
+matched no rule at all, three of them carrying backend credentials, and because an element
+containing an expression at least reached the expression rule, the policies that vanished most
 completely were the simplest ones.
 
 The net is not allowed to become the mapping. `compile` holds every element in `policy.FAMILIES` —
@@ -804,6 +835,49 @@ an item named in `plannerGaps`, `ask it differently` for `evidence.targetSupport
 `appliedByHand`. Mistaking one of those for an operator decision buries engineering work under an
 answer, which is the whole reason they are separated on the item at all.
 
+```
+item:telemetry/destination
+  status       needs-decision
+  asks         telemetry/destination -- choose one of the options below
+  maps to      partial -> telemetry.create
+  why          Something here is configured to report telemetry, but nothing names an Application Insights
+               resource: an `azureMonitor` logger reports through the service's diagnostic settings, and an
+               `emit-token-metric` policy names no sink of its own. Neither is a component an OTLP endpoint can
+               be enabled on, and that endpoint is the only surface the gateway's exporter can reach, so there
+               is nothing here to reuse. The gateway's own metrics are what the migration produces unless an
+               Application Insights resource is created for it.
+  options
+    - new-appinsights -- Create an Application Insights resource with the OTLP endpoint enabled,
+      for the gateway alone. With nothing to reuse it is the only way gateway telemetry reaches
+      Application Insights at all, and nothing that exists today reports into it.
+    - gateway-metrics-only (proposed) -- No exporter. The gateway's own metrics are the only
+      telemetry, and nothing reports into Application Insights -- which is already the case here.
+    - retain-in-apim -- Keep this workload on APIM, reporting wherever its loggers reach today.
+  limits
+    - Reviewed ApplicationInsights connectionString input only; OpenTelemetry/free-form telemetry
+      fields lack a reviewed child schema. Runtime-only credentials, explicit payload capture, and
+      existing external telemetry resources.
+  evidence
+    {
+      "apimLoggers": [
+        {
+          "loggerType": "azureMonitor",
+          "name": "azuremonitor",
+          "resourceId": null
+        }
+      ],
+      "appInsightsComponentIds": [],
+      "reportsToAppInsights": false
+    }
+```
+
+Evidence is never truncated, because cutting it is what sends somebody back to a one-liner. Both
+views end with the planner gaps and the orphaned decisions, since an unsettled view that omitted
+them would read as permission to apply while a gap blocks it. `target.objects` is deliberately
+absent: `apply --phase` prints those verbatim beside the command that will run them, at the point
+they matter, and repeating them here would double the view for a reader who is deciding rather than
+executing.
+
 ### The dominant decision
 
 A live AI Gateway publishes exactly four inference routes:
@@ -919,16 +993,19 @@ by hand, because a hand-kept list drifts from the run exactly when it matters. I
 the journal on every call, so it cannot.
 
 ```
-Phase models -- EXECUTING
+Phase policies -- EXECUTING
   gateway      complete   (1 steps)
   identity     complete   (1 steps) (unconfirmed)
-  providers    complete   (4 steps)
-> models       pending    (4 steps) (rehearsed)
-  aliases      pending    (2 steps)
-  toolServers  pending    (2 steps)
-  policies     pending    (3 steps)
-  keys         pending    (0 steps)
+  providers    complete   (1 steps)
+  models       pending    (1 steps) (rehearsed)
+  aliases      pending    (1 steps)
+  toolServers  pending    (1 steps)
+> policies     pending    (1 steps)
+  keys         pending    (1 steps)
 ```
+
+A phase with nothing planned is not part of this migration and stays off the list, so no line ever
+reads `(0 steps)`.
 
 ### What the last two phases apply
 
@@ -955,13 +1032,12 @@ arbitrary expression and the target does not, which is why this is a decision an
 fields for: the bugbash `llm-token-limit` carried `token-quota=5000` over `token-quota-period=
 Hourly` and `estimate-prompt-tokens=true` beside the per-minute rate, and only the rate has
 anywhere to go. Those land on the object as `unmappedAttributes` and are named by the step that
-applies it —
+applies it — here on `apim-contoso-556fa8`, whose token limit also set a header name and an
+estimation flag:
 
 ```
-verified  item:policy/52c23f672ef3
-          3/3 objects: already present with the desired state; the source also set
-          estimate-prompt-tokens=true, token-quota=5000, token-quota-period=Hourly,
-          which the target has no equivalent for
+  verified         item:policy/ea1ffb3ae788
+                   gpt-5-mini: already present with the desired state; the source also set estimate-prompt-tokens=false, remaining-tokens-header-name=x-remaining-tokens, which the target has no equivalent for
 ```
 
 — because `verified` otherwise reads as the whole policy having moved. A rate limit whose hourly
@@ -979,12 +1055,12 @@ plan the mapping reads as impossible rather than merely gated.
 **Which resource is a question, not a prerequisite.** `item:telemetry/destination` asks it of any
 source that reports telemetry — a logger, an `emit-token-metric` policy, or both — because the two
 answers differ in what they disturb rather than in what they cost. Reusing the resource APIM
-reports to keeps both products' telemetry in one place and changes a resource other workloads may
-be reading; a new one leaves everything shared alone and every existing dashboard and alert
-pointing where the gateway does not report. `gateway-metrics-only` and `retain-in-apim` are the
-other two. The answer decides what `prereq:appinsights-otlp` then asks the administrator to do —
-enable the endpoint, or create a resource with it enabled — and the exporter is built from the
-OTLP endpoint the settled decision carries.
+reports to — where there is one — keeps both products' telemetry in one place and changes a
+resource other workloads may be reading; a new one leaves everything shared alone and every
+existing dashboard and alert pointing where the gateway does not report. `gateway-metrics-only` and
+`retain-in-apim` are the rest. The answer decides what `prereq:appinsights-otlp` then asks the
+administrator to do — enable the endpoint, or create a resource with it enabled — and the exporter
+is built from the OTLP endpoint the settled decision carries.
 
 **Reuse is offered only when there is something to reuse.** `reuse-appinsights` appears when a
 logger names an Application Insights resource — a `microsoft.insights/components` id, or an
@@ -1016,7 +1092,8 @@ printed, at the only command that always precedes the writes, it does.
 to hand back is never listed as pending; the written-but-unconfirmed part is marked instead of
 hidden. A phase holding only work this tool has no builder for is listed as `by hand`: it has no
 steps, so `--next-phase` passes over it, and off the list it would be the part of the plan nobody
-ever runs.
+ever runs. The phase being run is the other exception — it is listed whatever it holds, because
+`no steps` is that phase's outcome and leaving it out would read as a phase still to come.
 
 **The last phase ends by sending someone to the portal.** When no phases remain, `apply` — and
 `--status` on a finished run — prints the gateway's deep link,
@@ -1096,16 +1173,54 @@ is executed; running only the first would quietly under-provision. A model's ARM
 until the models phase has created it, so aliases bind it at run time rather than guessing it at
 planning time. `model-alias set` is used because it is the one documented create-or-update.
 
+**Every provider and every model is titled.** The resource provider rejects `model-provider create`
+and `model create` without a `--display-name` — *"(ValidationError) The displayName property is
+required"* — so neither phase could complete against a shipped CLI at all, for any source, until
+both builders emitted it. The title has to come from the planner, because only it knows what APIM
+called the thing: a provider takes the backend's `title`, else the backend's `name`, else the
+registration name, which is last because it is a slug — a `claude-backend` in the `finance`
+workspace registers as `finance-claude-backend`, and titling it that shows a name APIM does not use
+anywhere. A model takes the deployment name as the source spells it, before slugging, because the
+slug keeps only what follows a colon and would title `gpt-4o:2024-08-06` as `2024-08-06`. Both
+builders refuse an untitled object before they write the settings file rather than dropping the flag
+and letting the service reject it, and the refusal quotes the service so the cause is not something
+the reader has to reconstruct.
+
 Secrets reach `az` only as `@file` with mode `0600`, never as scalar flags, because scalar flags
 expose values in process arguments. The recorded `argv` redacts those paths. A step reads its target
 *before* building the command, so a step already in the desired state — the commonest case on a
 re-run — resolves no credential at all.
 
+**The two sides are brought to one spelling before they are compared.** The service does not store
+what the plan sends. `mcp create` takes `required: true` and a flat `mcp.url`, and the read comes
+back `mode: "failClosed"` with the address at `mcp.endpoint.url`; a provider's `kind` is stored as
+`modelProviderType`, its endpoint is wrapped in an object of its own, and its credential is lifted
+out of the section it authenticates; a request rate limit's `count` and `period` are stored as
+`callsPerPeriod` and `periodSeconds`. Diffed as written, an MCP server that `mcp create` had just
+created, that `mcp show` returned as `Succeeded`, and that was answering `initialize` and
+`tools/list` with its three tools came back as not matching the desired state, with nothing wrong
+with it. Both sides are rewritten rather than the plan alone, because which spelling a read uses
+depends on the installed extension — the catalogue pins b31, whose reads are flat, and b34 stores
+the nested shape, so teaching the plan one release's names would fix that release and break the
+other. Merging two spellings of one configuration is not the same as dropping a field from the
+comparison: every rewrite is a renaming the extension's own write serializer performs, and the
+values survive it untouched, so a read saying `failOpen` where `failClosed` was planned — or a
+different URL, namespace, transport, account or rate — still fails. The rate-limit rename is gated
+on the policy type, because a token limit's `count` is a token ceiling, and spelling that as a call
+rate would compare a model's quota against a request rate and call them equal.
+
+When a read does not satisfy the plan, the message **names up to three diverging fields with both
+values**, because "the object exists but does not match the desired state" told the operator
+nothing about which field to go and look at. An unmatched list element is diffed against the
+nearest observed one: a member that read back with a single field wrong is a near miss, and "no
+element matches" sends the reader after the wrong thing.
+
 **A write-only field is skipped, not compared.** The control plane accepts `apiKey.value` on write
 and omits it from every read, by design. Comparing the two can only ever fail, so an API-key
 provider reported as mismatched however correctly it was configured. Verification now establishes
 what can be read and says what it could not: a step whose object carries a credential is verified
-with "its credential is write-only and was not read back".
+with "its credential is write-only and was not read back". The same exclusion is why no credential
+ever reaches a divergence message.
 
 ## One defect family, and the audit for it
 
@@ -1126,10 +1241,34 @@ was reviewed for the whole family. Five more:
 | A recorded `verified` was trusted across a changed plan | "already verified" | The item kept its id but asked for something else; the old verification proved nothing about the new ask. Steps now carry a digest of what they were verified against |
 | Nothing checked that a step's provider is one the plan creates | an executable plan | A model step naming a provider nothing registers fails mid-phase. Now a blocking preflight finding |
 
+An audit is not a proof. Driving a whole migration on a live instance — `apim-contoso-556fa8`,
+through all eight phases and on to an inference call, with each gap patched by hand as it appeared
+— turned up four more of the same family. All four are fixed, and each is described where it
+belongs above:
+
+| Occurrence | What it claimed | Why it was wrong |
+| --- | --- | --- |
+| A read-back diffed the plan against the service's own spelling of the same object | "exists but does not match the desired state" | Said of an MCP server `mcp create` had just created, `mcp show` returned as `Succeeded`, and that was answering `tools/list`. [Both sides are now brought to one spelling](#applying-the-plan) before the comparison, and the message names the fields that diverge |
+| A create whose read found the object and *disagreed* with it sent the create anyway | `failed`, about objects that were in the gateway serving traffic | "8 in the plan, 3 failed, 5 verified" while all eight existed and answered. A create that finds something different now reports [`conflict`](#applying-the-plan) and writes nothing |
+| A Foundry provider took its `endpoint` from APIM's backend URL | "verified" | APIM's Azure OpenAI backend ends in `/openai`, so the gateway composed `…/openai/openai/v1/…` and 404'd every inference call. The provider read back verified either way, so nothing surfaced until a caller tried. [The account's own base URL](#model-resolution-per-provider) is the answer, and a `plannerGap` blocks the run when no account was read |
+| The telemetry item offered `reuse-appinsights` | an option the operator could take | Nothing had established that such a resource existed, and on this source nothing did — the `azureMonitor` logger's null `resourceId` was in the inventory all along. [The option is now absent](#what-the-last-two-phases-apply) rather than merely unproposed |
+
 The structural guards matter more than the individual fixes: completeness is derived rather than
-stored, every capability with a builder must have a reader (enforced by a test), write-only fields
-are skipped by construction, and work the tool cannot perform is surfaced before the first write
-rather than failing after the last.
+stored, a phase's status is re-derived from the read on every run rather than kept, every capability
+with a builder must have a reader (enforced by a test), write-only fields are skipped by
+construction, and work the tool cannot perform is surfaced before the first write rather than
+failing after the last.
+
+What the same run found that is **not** this family, and is fixed too: `model-provider create` and
+`model create` emitted no `--display-name`, which the service requires, so those two phases could
+not complete against any source; a rehearsal printed a command that could not be pasted and hid its
+`@file` payload, which is the one thing an operator is being asked to approve; and `--acknowledge`
+recorded a prerequisite only on the paths that happened to write the journal afterwards.
+
+What is still genuinely open is `telemetry.create`. It has never completed a write, so its read-back
+shape is unobserved and nothing live has yet checked the comparison an exporter would go through —
+which is the one condition under which every defect in both tables above stayed hidden. See
+[Verified against](#verified-against).
 
 ## Development
 
@@ -1139,11 +1278,12 @@ uv venv .venv && uv pip install --python .venv/bin/python pytest jsonschema
 .venv/bin/python -m pytest -q
 ```
 
-187 tests cover secret classification and recipes, policy normalization, asset detection, and a
-full collector run against a canned ARM surface (`tests/fake_arm.py`) that mirrors the shapes that
-matter: a passthrough MCP server, a tool projection over REST, a Foundry model API behind a
-weighted backend pool with a managed-identity credential, a model API detectable only by naming
-convention, a Foundry-hosted A2A agent, a workspace holding a unified model API over a
+993 tests cover secret classification and recipes, policy normalization, asset detection, rule
+selection and the compiler, the planner's items and their adaptation, and every `apply` builder and
+its read-back — plus a full collector run against a canned ARM surface (`tests/fake_arm.py`) that
+mirrors the shapes that matter: a passthrough MCP server, a tool projection over REST, a Foundry
+model API behind a weighted backend pool with a managed-identity credential, a model API detectable
+only by naming convention, a Foundry-hosted A2A agent, a workspace holding a unified model API over a
 `languageModel` backend, an Azure OpenAI import whose assistants and vector-store surface cannot
 move, and a plain REST API that must be excluded.
 
@@ -1153,13 +1293,14 @@ helper that pins `cognitive_api_version`, because leaving it unset makes `Foundr
 
 ### Verified against
 
-`collect` was developed and checked against three live instances:
+`collect` was developed and checked against four live instances:
 
 | Instance | What it exercised |
 | --- | --- |
 | `apim-gateway-demo` (StandardV2) | Passthrough MCP, REST-projected MCP, an orphaned Foundry backend, policy fragments with C# expressions, scoped subscriptions |
 | `apim-cowork-mcp-d308bf6a` (Developer) | An MCP API with no upstream configured at all |
 | `a365-bugbash-v2` (StandardV2) | Foundry model API with managed-identity auth and 50 inference operations, a third-party model API behind wildcard operations, `llm-token-limit`, a hosted MCP backend, a Foundry-hosted A2A agent, and a workspace serving a unified model API over an Anthropic `languageModel` backend |
+| `apim-contoso-556fa8` (BasicV2) | A Foundry model API on a managed identity carrying an `llm-token-limit` and a `set-header`, a passthrough MCP server, and an `azureMonitor` logger naming no resource at all. The one driven the whole way through `apply` to an inference call, and the source the second round of defects above was found on |
 
 The emitted OpenAPI export recipe was executed to confirm it returns a usable document link. The AI
 Gateway target shapes were read from live `Microsoft.ApiManagement/aigateways` resources at API
@@ -1168,7 +1309,10 @@ version `2026-09-01-preview`.
 The `policies` and `keys` builders — `model.policy`, `policy.update`, `key.create`,
 `telemetry.create` — were planned and rehearsed end to end against `a365-bugbash-v2` and the
 gateway migrated from it, which produced three `model policy set` commands carrying each API's own
-ceiling. Every argv they build was checked against the installed extension's own parser.
+ceiling. Every argv they build was checked against the installed extension's own parser — which is
+a weaker guarantee than it sounds, and the missing `--display-name` is what showed it: the parser
+accepts a command the resource provider then rejects, so only a write can settle that a command is
+complete.
 
 **`model.policy` is verified end to end.** Three token limits were written to the gateway migrated
 from `a365-bugbash-v2` and read back: 10000/minute on the two models of the API that set it, 1000
@@ -1180,7 +1324,10 @@ Two things only the live write could find. The first run wrote the policy correc
 `model show` in a different shape from the one the command takes — `count` a number where the plan
 holds the source attribute's string, `counterKey` always an array, and a `scope` the service adds.
 The same defect family as `_model_desired` and `_alias_desired` before it, and now pinned to that
-live response. The second is below: what the source set and the target has no field for.
+live response. It kept recurring — on a provider, on an MCP server, on a request rate limit — until
+the fix stopped being a per-capability shaper and became the rewriting of [both sides to one
+spelling](#applying-the-plan). The second is below: what the source set and the target has no field
+for.
 
 **`policy.update` and `key.create` are verified end to end**, by adding a `rate-limit-by-key`, an
 `ip-filter` and an `llm-emit-token-metric` to a live APIM API, re-collecting, re-planning and
