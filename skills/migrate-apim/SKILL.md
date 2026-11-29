@@ -69,6 +69,25 @@ Do not provision a gateway because someone asked whether a migration is possible
 `collect` is read-only and never reads a secret. If the operator has already named a subset, honour
 it; do not open by asking "the whole instance or just AI?".
 
+**Read the inventory with `summary`, not by hand.** `collect` prints it at the end of its own run,
+on stderr; run the command again for an inventory collected in an earlier turn, or for your own once
+it has scrolled past.
+
+```
+migrate-apim summary inventory.json          # --format markdown to paste into a report
+```
+
+One call gives the service and its sku, every asset with the pattern it was detected as and its
+provider, model or tool counts, how many of the instance's APIs were inventoried and how many were
+not and why, the secret references and which are retrievable, and the policy surface by family.
+Rebuilding that with `jq` or `python3 -c` over `inventory.json` costs a dozen calls and hands the
+operator a worse answer.
+
+It reads an inventory and nothing else — pointed at `plan.json` it reports an empty instance rather
+than refusing, and the plan's own readable view is the one `plan` writes to stderr. Nor is it the
+coverage check: a `failed` read appears under **Gaps in collection**, a `notCollected` one appears
+nowhere, so a summary with no such heading is not an inventory with no gaps.
+
 Check `collection.coverage` before trusting the result, for **two** statuses and not one. A
 `failed` read is an unknown, not an absence. A `notCollected` read is also an unknown — the tool
 skipped it deliberately, because APIM has no bulk read for it, and said so rather than letting
