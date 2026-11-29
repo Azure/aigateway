@@ -756,7 +756,7 @@ class Executor:
             observed = self._read(step, obj)
         except (ApplyError, ResolveError) as exc:
             return "failed", str(exc), []
-        if observed is not None and checkable and _subset(desired, observed):
+        if observed is not None and checkable and _matches(desired, observed):
             return "verified", "already present with the desired state" + note, []
 
         try:
@@ -786,9 +786,9 @@ class Executor:
             if not checkable:
                 return "unverified", "written, and read back; nothing in it could be " \
                                      "compared against the plan" + note, redacted
-            if _subset(desired, observed):
+            if _matches(desired, observed):
                 return "verified", "created and read back" + note, redacted
-            return "failed", "the object exists but does not match the desired state", redacted
+            return "failed", _mismatch(desired, observed), redacted
         finally:
             for path in files:
                 try:
@@ -1574,6 +1574,181 @@ def _comparable(desired: Any) -> bool:
     if isinstance(desired, list):
         return any(_comparable(value) for value in desired)
     return desired is not None
+
+
+# What a write is translated into on its way to the control plane. `az
+# aigateway` takes one shape on its flags and stores another -- 1.0.0b34 does
+# this in `_wire.py` -- so a read returns the object under different names from
+# the ones the plan sent it under, and comparing the two directly reported a
+# correct object as not matching its plan. A tool server created from this
+# tool's own plan read back with `mode: "failClosed"` for the `required: true`
+# it was given and its address at `mcp.endpoint.url` rather than `mcp.url`, and
+# the step failed on a server that was answering `tools/list` at the time.
+#
+# Both sides are rewritten, not the plan alone, because which spelling a read
+# uses depends on the installed extension: the catalogue pins 1.0.0b31, whose
+# reads are flat, and b34 stores the nested shape. Translating the plan into one
+# release's names would fix that release and break the other.
+#
+# Merging two spellings of one configuration is not the same as dropping a field
+# from the comparison. Every rewrite below is a renaming the CLI itself
+# performs, and the values survive it: a read saying `failOpen` where
+# `failClosed` was planned still differs, and still fails.
+_FAILURE_MODE = {True: "failClosed", False: "failOpen"}
+
+# The periods a rate limit is counted over, as both halves name them.
+_PERIOD_SECONDS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
+
+
+def _canonical(value: Any) -> Any:
+    """One object under one set of names, whichever of the two it arrives in."""
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out: dict[str, Any] = {key: _canonical(item) for key, item in value.items()}
+
+    # A tool-server source's failure mode. `--endpoints` takes `required` and
+    # the service stores `mode`, and the difference the field makes is whether a
+    # backend that is down shortens the tool list or fails the discovery call.
+    if isinstance(out.get("required"), bool):
+        required = out.pop("required")
+        out.setdefault("mode", _FAILURE_MODE[required])
+
+    # An address, which the stored shape wraps in an object of its own and
+    # reaches through a field named after the thing rather than the URL: a
+    # provider's `endpoint: "https://..."` is stored as `endpoint: {"url":
+    # "https://..."}`, and an MCP source's `mcp.url` as `mcp.endpoint.url`.
+    endpoint = out.get("endpoint")
+    if "url" not in out:
+        if isinstance(endpoint, str):
+            out["url"] = out.pop("endpoint")
+        elif isinstance(endpoint, dict) and isinstance(endpoint.get("url"), str):
+            out["url"] = out.pop("endpoint")["url"]
+
+    # The provider kind, under the name `--kind` gives it. One-directional: the
+    # stored name belongs to a provider and to nothing else, where `kind` is
+    # also what a tool-server source and a credential call their discriminator.
+    if "modelProviderType" in out and "kind" not in out:
+        out["kind"] = out.pop("modelProviderType")
+
+    # A gateway-wide rate limit, which is set in calls and seconds and stored in
+    # the word the service counts by. Only on the policy whose type says so: a
+    # token limit's `count` is a token ceiling, and renaming that one would
+    # compare a model's quota against a call rate and call them equal.
+    if out.get("type") == "requestRateLimit":
+        if "count" in out and "callsPerPeriod" not in out:
+            out["callsPerPeriod"] = out.pop("count")
+        seconds = _PERIOD_SECONDS.get(str(out.get("period") or "").strip().lower())
+        if seconds is not None and "periodSeconds" not in out:
+            out["periodSeconds"] = seconds
+            out.pop("period")
+
+    # A provider's credential, which is written inside the section it
+    # authenticates and stored beside it.
+    for section in ("foundry", "custom"):
+        nested = out.get(section)
+        if isinstance(nested, dict) and "authentication" in nested and "authentication" not in out:
+            out["authentication"] = nested.pop("authentication")
+    if isinstance(out.get("authentication"), dict):
+        out["authentication"] = _canonical_credential(out["authentication"])
+    return out
+
+
+def _canonical_credential(auth: dict[str, Any]) -> dict[str, Any]:
+    """One credential, under the names the stored object uses.
+
+    `kind` is the flag's discriminator and the stored credential carries none:
+    an api key is held as the request header it becomes, and a managed identity
+    as the audience it asks for. The secret itself is left as it was found --
+    the plan holds a reference and a read holds a redaction, and `_subset` is
+    what declines to compare the two.
+    """
+    kind = str(auth.get("kind") or "").strip().lower()
+    if kind == "apikey":
+        key = auth.get("apiKey") or {}
+        header: dict[str, Any] = {"name": key.get("headerName") or "api-key"}
+        if key.get("value") is not None:
+            header["value"] = key["value"]
+        return {"headers": [header]}
+    if kind == "managedidentity":
+        return {"managedIdentity": auth.get("managedIdentity") or {}}
+    return {key: item for key, item in auth.items() if key != "kind"}
+
+
+def _matches(desired: Any, observed: Any) -> bool:
+    """Whether a read-back satisfies the plan, in either release's spelling."""
+    return _subset(_canonical(desired), _canonical(observed))
+
+
+def _mismatch(desired: Any, observed: Any) -> str:
+    """Why a read-back did not satisfy the plan, for a step that has to say so."""
+    diverged = _divergences(_canonical(desired), _canonical(observed))
+    said = "the object exists but does not match the desired state"
+    return f"{said}: {'; '.join(diverged[:3])}" if diverged else said
+
+
+def _shown(value: Any) -> str:
+    """One value, short enough to sit in a step's detail beside two others."""
+    text = json.dumps(value, sort_keys=True, default=str)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _divergences(desired: Any, observed: Any, path: str = "") -> list[str]:
+    """Which fields a read-back did not satisfy, named.
+
+    "the object exists but does not match the desired state" is equally true of
+    a renamed field and of an upstream pointing somewhere else, and an operator
+    reading it off a stopped phase has two shapes to diff by hand and nothing
+    saying which of them the tool objected to. Fields are named as `_canonical`
+    leaves them, which is the one name the comparison knows a field by when the
+    plan and the read spell it differently.
+    """
+    if write_only(desired) or _subset(desired, observed):
+        return []
+    where = path or "the object"
+    if isinstance(desired, dict):
+        if not isinstance(observed, dict):
+            return [f"{where}: the read holds {_shown(observed)} where an object was planned"]
+        lowered = {str(key).lower(): item for key, item in observed.items()}
+        properties = lowered.get("properties")
+        if isinstance(properties, dict):
+            # The same fallback `_subset` makes, in the same order: a field the
+            # read puts at the top level outranks one under `properties`.
+            lowered = {**{str(k).lower(): v for k, v in properties.items()}, **lowered}
+        found: list[str] = []
+        for key, value in desired.items():
+            if write_only(value):
+                continue
+            here = f"{path}.{key}" if path else str(key)
+            if str(key).lower() in lowered:
+                found += _divergences(value, lowered[str(key).lower()], here)
+            else:
+                found.append(f"{here}: planned {_shown(value)}, absent from the read")
+        return found
+    if isinstance(desired, list):
+        if not isinstance(observed, list):
+            return [f"{where}: the read holds {_shown(observed)} where a list was planned"]
+        remaining = list(observed)
+        found = []
+        for index, want in enumerate(desired):
+            if write_only(want):
+                continue
+            here = f"{path}[{index}]"
+            matched = next((i for i, got in enumerate(remaining) if _subset(want, got)), None)
+            if matched is not None:
+                remaining.pop(matched)
+            elif not remaining:
+                found.append(f"{here}: planned {_shown(want)}, and the read holds none")
+            else:
+                # The nearest element is the one worth diffing. A source that
+                # read back with one field wrong is a near miss, and saying no
+                # element matched would send the operator looking for a missing
+                # one instead of at the field that moved.
+                scores = [len(_divergences(want, got, here)) for got in remaining]
+                found += _divergences(want, remaining.pop(scores.index(min(scores))), here)
+        return found
+    return [f"{where}: planned {_shown(desired)}, read {_shown(observed)}"]
 
 
 def _subset(desired: Any, observed: Any) -> bool:
