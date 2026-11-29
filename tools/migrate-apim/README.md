@@ -108,7 +108,7 @@ migrate-apim validate inventory.json
 migrate-apim summary inventory.json --format markdown
 migrate-apim summary plan.json                              # what is open, ready, prerequisite
 migrate-apim summary plan.json --unsettled                  # every open item in full
-migrate-apim summary plan.json --item telemetry             # one item; a fragment naming one will do
+migrate-apim summary plan.json --item set-header            # one item, by id or by the label printed above
 
 # Check the contract itself: that the catalog names commands the pinned CLI has,
 # and that every rule is one the planner can actually select and does read
@@ -828,8 +828,13 @@ and offered generic options — fix the rules rather than asking. And an item wi
 is an unknown from a failed read; it cannot be closed by accepting a loss, and the schema rejects
 the attempt.
 
-`summary <plan> --item <id>` and `--unsettled` are the per-item view: the question, what each option
-costs, the proposal, whether it is blocking, and the evidence behind it. They mark the flags that
+`summary <plan> --item <item>` and `--unsettled` are the per-item view: the question, what each
+option costs, the proposal, whether it is blocking, and the evidence behind it. Name the item by
+its id or by the `asset/aspect` label the plan view prints, or by any fragment of either that names
+exactly one — `--item set-header` reaches `item:policy/da79943af481`, whose id is a hash of the
+element and the rule that answered it and appears in no view you read before asking. A fragment
+naming several is refused, with each match given by id and by label so the next ask can pick one.
+They mark the flags that
 say the item is not the decision it looks like — `not a question` for `rulesGap`, `cannotAccept` and
 an item named in `plannerGaps`, `ask it differently` for `evidence.targetSupports` and
 `appliedByHand`. Mistaking one of those for an operator decision buries engineering work under an

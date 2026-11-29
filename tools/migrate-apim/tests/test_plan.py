@@ -1043,6 +1043,101 @@ class TestReadingOneItem:
         assert "catalog" in rendered
 
 
+class TestAskingByTheNameThatWasPrinted:
+    """The line in the short view has to be the line you can ask about.
+
+    `--item` resolved against the id alone, and the short view labels an item
+    by asset and aspect and never by id. For a model item the two overlap by
+    accident -- `aoai-api/surface` is inside `item:model/aoai-api/surface` --
+    and for a policy item they do not overlap at all: the id is a hash of the
+    element and the rule that answered it, so `policy/set-header` was on the
+    page and `item:policy/da79943af481` was the only thing that worked.
+    """
+
+    def test_the_text_matched_is_the_text_the_short_view_prints(self, plan):
+        """One label, built once, or the two drift apart again."""
+        from migrate_apim.summary import item_label, render_plan, unsettled_items
+
+        short = render_plan(plan)
+        for item in unsettled_items(plan):
+            assert f"[{item['kind']}] {item_label(item)}" in short, item["id"]
+
+    def test_a_policy_item_is_reachable_by_the_label_that_was_printed(self, plan):
+        """Its id is a hash, and it appears in no view read before this one."""
+        from migrate_apim.summary import render_plan
+
+        item = next(i for i in plan["items"]
+                    if i["source"]["assetKind"] == "policy"
+                    and i["source"]["aspect"] == "set-header")
+        assert item["id"] not in render_plan(plan), "the id is not what the reader has"
+
+        for token in ("policy/set-header", "set-header"):
+            rendered, problems = explain(plan, token)
+            assert problems == [], token
+            assert item["id"] in rendered
+
+    def test_a_model_item_is_still_reachable_by_id_and_by_aspect(self, plan):
+        """What already worked goes on working; the label is an addition."""
+        item = item_for(plan, "model:aoai-api", "publishedSurface")
+
+        for token in (item["id"], "aoai-api/surface", "model:aoai-api/publishedSurface"):
+            rendered, problems = explain(plan, token)
+            assert problems == [], token
+            assert item["id"] in rendered
+
+    def test_a_whole_label_wins_over_sitting_inside_a_longer_one(self, plan):
+        """Or an element whose name prefixes another's is unaskable by its own."""
+        from migrate_apim.summary import item_label
+
+        altered = copy.deepcopy(plan)
+        item = next(i for i in altered["items"] if i["source"]["assetKind"] == "policy")
+        longer = next(i for i in altered["items"] if i["id"] != item["id"])
+        longer["source"] = {"assetId": None, "assetKind": "policy",
+                            "aspect": f"{item['source']['aspect']}-extended"}
+        rendered, problems = explain(altered, item_label(item))
+
+        assert problems == []
+        assert item["id"] in rendered
+
+    def test_an_id_match_and_a_label_match_are_two_items_not_one(self, plan):
+        """Preferring the id would answer about one and never say the other was there."""
+        from migrate_apim.summary import item_label
+
+        altered = copy.deepcopy(plan)
+        by_id = next(i for i in altered["items"] if i["source"]["assetKind"] == "policy")
+        signature = by_id["id"].rsplit("/", 1)[-1]
+        by_label = next(i for i in altered["items"] if i["id"] != by_id["id"])
+        by_label["source"] = {"assetId": None, "assetKind": "policy", "aspect": signature}
+
+        rendered, problems = explain(altered, signature)
+
+        assert len(problems) == 1
+        assert "matches 2 items" in problems[0]
+        for item in (by_id, by_label):
+            assert item["id"] in problems[0]
+            assert item_label(item) in problems[0]
+        assert "Plan items (0)" in rendered
+
+    def test_an_ambiguous_fragment_names_its_matches_by_both(self, plan):
+        """A list of `item:policy/<hash>` chooses nothing for somebody who typed `llm`."""
+        from migrate_apim.summary import item_label
+
+        expected = [item for item in plan["items"] if "llm" in item_label(item)]
+        assert len(expected) > 1, "fixture no longer has two llm policies"
+
+        _, problems = explain(plan, "llm")
+
+        assert len(problems) == 1
+        for item in expected:
+            assert item["id"] in problems[0]
+            assert item_label(item) in problems[0]
+
+    def test_a_label_naming_nothing_is_still_refused(self, plan):
+        _, problems = explain(plan, "policy/no-such-element")
+
+        assert problems and "no plan item matches" in problems[0]
+
+
 class TestADefectIsNotADecision:
     """Mistaking a tool defect for an operator decision is the error to prevent.
 
@@ -1162,6 +1257,20 @@ class TestSummaryReadsTheArtifactItWasGiven:
 
         assert main(["summary", self._written(tmp_path, plan), "--item", "nope"]) == 2
         assert "no plan item matches" in capsys.readouterr().err
+
+    def test_the_label_off_the_short_view_is_enough_to_ask_with(
+        self, tmp_path, plan, capsys
+    ):
+        """End to end, because this is the sequence that failed: read, then ask."""
+        from migrate_apim.cli import main
+
+        path = self._written(tmp_path, plan)
+        assert main(["summary", path]) == 0
+        assert "[choose] policy/set-header" in capsys.readouterr().out
+
+        assert main(["summary", path, "--item", "set-header"]) == 0
+        out = capsys.readouterr().out
+        assert "asks         policy/set-header" in out
 
     def test_one_good_name_beside_a_bad_one_still_prints_the_good_one(
         self, tmp_path, plan, capsys

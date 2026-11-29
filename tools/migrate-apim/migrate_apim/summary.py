@@ -135,6 +135,25 @@ def unsettled_items(document: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def item_label(item: dict[str, Any]) -> str:
+    """The asset and the question asked about it: how every view names an item.
+
+    One API raises six items, so the asset alone does not identify one and the
+    aspect alone does not either. Both views print this and neither prints the
+    id, which for a policy item is `item:policy/da79943af481` -- a hash of the
+    element and the rule that answered it, and nothing a reader could have seen
+    before asking for it.
+
+    It lives here because `select_items` matches on it. A second spelling of
+    the label somewhere else would drift from this one, and the moment it did,
+    the line the reader is looking at would stop being the line they can ask
+    about -- which is the defect this function exists to make impossible.
+    """
+    source = item.get("source") or {}
+    return "/".join(filter(None, [source.get("assetId") or source.get("assetKind"),
+                                  source.get("aspect")]))
+
+
 def _plan_header(document: dict[str, Any], *, fmt: str) -> list[str]:
     """Which plan this is, and what it was planned against.
 
@@ -214,14 +233,12 @@ def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
         lines.append(f"{bullet}{kind}: {count}")
     for item in unsettled:
         flag = "!" if item.get("blocking") else " "
-        src = item.get("source") or {}
         # The asset and the question asked about it. One API raises six, and
         # the line used to name only the asset -- which was readable only
         # because `kind` was a label per question (`reduce-surface` was the
         # published surface and nothing else). `kind` now says how the item is
         # answered, so the question has to be named where it is asked.
-        asset = "/".join(filter(None, [src.get("assetId") or src.get("assetKind"),
-                                       src.get("aspect")]))
+        asset = item_label(item)
         options = "/".join(option["value"] for option in item.get("options") or [])
         # Some items deliberately propose nothing: a read that failed, or a
         # fragment nobody could open, offers no recommended choice because
@@ -294,25 +311,49 @@ def select_items(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Pick the items to explain, and say what could not be picked.
 
-    A token is an item id, or any fragment that names exactly one. Whoever is
-    reading the short view has the asset and the aspect in front of them and
-    not the id, and making them reconstruct `item:telemetry/destination` from
-    `telemetry/destination` is how this ends up back at a `python3 -c` one
-    liner. Ambiguity is reported rather than resolved: answering about one of
-    four matches would answer about an item nobody asked after.
+    A token is an item id, the label the short view prints, or any fragment
+    naming exactly one of either. Whoever is reading the short view has the
+    asset and the aspect in front of them and not the id, and making them
+    reconstruct `item:telemetry/destination` from `telemetry/destination` is
+    how this ends up back at a `python3 -c` one liner. Matching the id alone
+    was worse than that for a policy item, where the id is a hash: the reader
+    had `policy/set-header` on the page and no way at all to turn it into
+    `item:policy/da79943af481`, so the one view that could name the item was
+    the one view that could not ask about it.
+
+    Id and label are searched together rather than in turn. A token inside one
+    item's id and inside another's label names two items, and preferring the id
+    would answer about one of them without saying the other was there --
+    quietly, to a reader who typed what they read and got back something else.
+    Ambiguity is reported instead: answering about one of four matches would
+    answer about an item nobody asked after.
     """
     items = document.get("items") or []
     chosen: list[dict[str, Any]] = []
     problems: list[str] = []
     for token in tokens:
-        exact = [item for item in items if item.get("id") == token]
-        matches = exact or [item for item in items if token in (item.get("id") or "")]
+        exact: list[dict[str, Any]] = []
+        partial: list[dict[str, Any]] = []
+        for item in items:
+            # A whole id or a whole label wins over being a fragment of a
+            # longer one, so an item whose name sits inside another's is still
+            # askable by the name it is actually printed under.
+            names = [name for name in (item.get("id"), item_label(item)) if name]
+            if token in names:
+                exact.append(item)
+            elif any(token in name for name in names):
+                partial.append(item)
+        matches = exact or partial
         if not matches:
             problems.append(
                 f"no plan item matches {token!r}; `summary <plan>` lists what the plan holds"
             )
         elif len(matches) > 1:
-            named = ", ".join(item["id"] for item in matches)
+            # Named by both, because the reader asked by one of them and has to
+            # choose by the other. A list of `item:policy/<hash>` settles
+            # nothing for somebody who typed `llm` off the short view, and ids
+            # are printed nowhere else -- so this is where they earn their place.
+            named = ", ".join(f"{item['id']} ({item_label(item)})" for item in matches)
             problems.append(f"{token!r} matches {len(matches)} items: {named}")
         else:
             chosen += matches
@@ -432,9 +473,7 @@ def _render_item(item: dict[str, Any], *, gap: str | None = None, fmt: str = "te
     """One item, in the order somebody asking about it needs to read it."""
     flags = _item_flags(item, gap)
     markers = sorted({marker for marker, _, _ in flags})
-    source = item.get("source") or {}
-    asked = "/".join(filter(None, [source.get("assetId") or source.get("assetKind"),
-                                   source.get("aspect")]))
+    asked = item_label(item)
 
     if fmt == "markdown":
         lines = [f"### {item.get('id')}" + (f" -- {', '.join(markers)}" if markers else ""), ""]

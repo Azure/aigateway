@@ -209,11 +209,12 @@ def build_parser() -> argparse.ArgumentParser:
     summarize.add_argument("file", help="Path to inventory.json or plan.json")
     summarize.add_argument("--format", choices=["text", "markdown"], default="text")
     summarize.add_argument(
-        "--item", action="append", default=[], metavar="ID",
+        "--item", action="append", default=[], metavar="ITEM",
         help=(
             "Explain one plan item in full: the question, what each option costs, the proposal, "
-            "the evidence, and whether it is a question at all. Any fragment naming exactly one "
-            "item will do; repeatable"
+            "the evidence, and whether it is a question at all. Name it by its id or by the "
+            "`asset/aspect` label the plan view prints; any fragment of either naming exactly "
+            "one item will do; repeatable"
         ),
     )
     summarize.add_argument(
