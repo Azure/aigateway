@@ -103,9 +103,12 @@ migrate-apim collect --apim <name> -g <rg> --include-api 'aoai-*' --exclude-api 
 # Foundry accounts in other subscriptions
 migrate-apim collect --apim <name> -g <rg> --foundry-subscription <sub-id>
 
-# Check and read
+# Check and read. `summary` dispatches on the artifact's `kind` and refuses one it does not read
 migrate-apim validate inventory.json
 migrate-apim summary inventory.json --format markdown
+migrate-apim summary plan.json                              # what is open, ready, prerequisite
+migrate-apim summary plan.json --unsettled                  # every open item in full
+migrate-apim summary plan.json --item telemetry             # one item; a fragment naming one will do
 
 # Check the contract itself: that the catalog names commands the pinned CLI has,
 # and that every rule is one the planner can actually select and does read
@@ -793,6 +796,13 @@ Two consequences in the output: an item carrying `rulesGap` means the mapping ru
 and offered generic options — fix the rules rather than asking. And an item with `cannotAccept: true`
 is an unknown from a failed read; it cannot be closed by accepting a loss, and the schema rejects
 the attempt.
+
+`summary <plan> --item <id>` and `--unsettled` are the per-item view: the question, what each option
+costs, the proposal, whether it is blocking, and the evidence behind it. They mark the flags that
+say the item is not the decision it looks like — `not a question` for `rulesGap`, `cannotAccept` and
+an item named in `plannerGaps`, `ask it differently` for `evidence.targetSupports` and
+`appliedByHand`. Mistaking one of those for an operator decision buries engineering work under an
+answer, which is the whole reason they are separated on the item at all.
 
 ### The dominant decision
 

@@ -1,8 +1,19 @@
-"""Readable summaries of an inventory document."""
+"""Readable summaries of an inventory, a plan, and one plan item."""
 
 from __future__ import annotations
 
+import json
+import re
+import textwrap
 from typing import Any
+
+# The `kind` each artifact declares. `summary` dispatches on it rather than
+# assuming an inventory: handed a plan it used to render `0 model providers,
+# 0 APIs on the service` and exit 0, which is a confident report of an empty
+# APIM instance and the easiest wrong answer in the tool to believe.
+INVENTORY_KIND = "apimAiInventory"
+PLAN_KIND = "apimMigrationPlan"
+JOURNAL_KIND = "apimMigrationJournal"
 
 
 def render(document: dict[str, Any], *, fmt: str = "text") -> str:
@@ -109,16 +120,34 @@ def render(document: dict[str, Any], *, fmt: str = "text") -> str:
     return "\n".join(lines)
 
 
-def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
-    """A readable view of the plan, grouped by what still needs deciding."""
-    lines: list[str] = []
+def unsettled_items(document: dict[str, Any]) -> list[dict[str, Any]]:
+    """The items still waiting on the operator.
+
+    `stale` sits with `needs-decision` because it is one: the item was settled
+    once, against facts that have since moved, so the answer has to be given
+    again. Both views ask this through here, so the short list and the detail
+    cannot come to different conclusions about what is still open.
+    """
+    return [
+        item for item in document.get("items") or []
+        if item.get("status") in {"needs-decision", "stale"}
+    ]
+
+
+def _plan_header(document: dict[str, Any], *, fmt: str) -> list[str]:
+    """Which plan this is, and what it was planned against.
+
+    Printed above the detail as well as above the short view: an agent asking
+    about one item still has to know whether the catalog it was planned against
+    is the extension that will run the commands.
+    """
     summary = document.get("summary") or {}
     source = document.get("source") or {}
     target = document.get("target") or {}
     bullet = "- " if fmt == "markdown" else "  "
     heading = "## " if fmt == "markdown" else ""
 
-    lines.append(f"{heading}Migration plan: {source.get('name')}")
+    lines = [f"{heading}Migration plan: {source.get('name')}"]
     caps = target.get("capabilities") or {}
     # "against CLI <documented version>" read as a statement about the
     # installed extension and was a statement about the catalog. They are
@@ -134,11 +163,51 @@ def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
         f"{bullet}" + ", ".join(f"{count} {status}" for status, count in sorted(by_status.items()))
     )
     lines.append("")
+    return lines
 
-    unsettled = [
-        item for item in document.get("items") or []
-        if item.get("status") in {"needs-decision", "stale"}
-    ]
+
+def _gaps_block(document: dict[str, Any], *, fmt: str) -> list[str]:
+    """Work an item commits to that the plan does not produce.
+
+    Bad news belongs in every view that could be read as a verdict on the plan.
+    Reported only inside the file, a gap leaves the reader with a clean bill of
+    health for a plan that will not carry out part of what it was asked to.
+    """
+    gaps = document.get("plannerGaps") or []
+    if not gaps:
+        return []
+    bullet = "- " if fmt == "markdown" else "  "
+    heading = "## " if fmt == "markdown" else ""
+    lines = [f"{heading}Will not happen as planned ({len(gaps)})"]
+    for entry in gaps:
+        lines.append(f"{bullet}{entry.get('id')}: {entry.get('gap')}")
+    lines.append("")
+    return lines
+
+
+def _orphans_block(document: dict[str, Any], *, fmt: str) -> list[str]:
+    """Decisions carried forward onto items this plan no longer raises."""
+    orphaned = document.get("orphanedDecisions") or []
+    if not orphaned:
+        return []
+    bullet = "- " if fmt == "markdown" else "  "
+    heading = "## " if fmt == "markdown" else ""
+    lines = [f"{heading}Settled decisions with no item ({len(orphaned)})"]
+    for entry in orphaned:
+        lines.append(f"{bullet}{entry.get('id')}: {entry.get('decision')}")
+    lines.append("")
+    return lines
+
+
+def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
+    """A readable view of the plan, grouped by what still needs deciding."""
+    summary = document.get("summary") or {}
+    bullet = "- " if fmt == "markdown" else "  "
+    heading = "## " if fmt == "markdown" else ""
+
+    lines = _plan_header(document, fmt=fmt)
+
+    unsettled = unsettled_items(document)
     lines.append(f"{heading}Needs a decision ({len(unsettled)}, {summary.get('blocking')} blocking)")
     for kind, count in (summary.get("byKind") or {}).items():
         lines.append(f"{bullet}{kind}: {count}")
@@ -199,15 +268,7 @@ def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
             )
         lines.append("")
 
-    # Bad news belongs in the summary. Reported only inside the plan file, a gap
-    # or an orphaned decision leaves this view reading as a clean bill of health
-    # for a plan that will not carry out part of what it was asked to.
-    gaps = document.get("plannerGaps") or []
-    if gaps:
-        lines.append(f"{heading}Will not happen as planned ({len(gaps)})")
-        for entry in gaps:
-            lines.append(f"{bullet}{entry.get('id')}: {entry.get('gap')}")
-        lines.append("")
+    lines += _gaps_block(document, fmt=fmt)
 
     unsupplied = [item for item in document.get("items") or [] if item.get("needsFact")]
     if unsupplied:
@@ -217,12 +278,7 @@ def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
             lines.append(f"{bullet}{item['id']}: {fact['what']} -- {fact['how']}")
         lines.append("")
 
-    orphaned = document.get("orphanedDecisions") or []
-    if orphaned:
-        lines.append(f"{heading}Settled decisions with no item ({len(orphaned)})")
-        for entry in orphaned:
-            lines.append(f"{bullet}{entry.get('id')}: {entry.get('decision')}")
-        lines.append("")
+    lines += _orphans_block(document, fmt=fmt)
 
     prerequisites = document.get("prerequisites") or []
     if prerequisites:
@@ -230,6 +286,288 @@ def render_plan(document: dict[str, Any], *, fmt: str = "text") -> str:
         for entry in prerequisites:
             lines.append(f"{bullet}[{entry.get('owner')}] {entry.get('summary')}")
     return "\n".join(lines)
+
+
+def select_items(
+    document: dict[str, Any], tokens: list[str] | tuple[str, ...] = (), *, unsettled: bool = False,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Pick the items to explain, and say what could not be picked.
+
+    A token is an item id, or any fragment that names exactly one. Whoever is
+    reading the short view has the asset and the aspect in front of them and
+    not the id, and making them reconstruct `item:telemetry/destination` from
+    `telemetry/destination` is how this ends up back at a `python3 -c` one
+    liner. Ambiguity is reported rather than resolved: answering about one of
+    four matches would answer about an item nobody asked after.
+    """
+    items = document.get("items") or []
+    chosen: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for token in tokens:
+        exact = [item for item in items if item.get("id") == token]
+        matches = exact or [item for item in items if token in (item.get("id") or "")]
+        if not matches:
+            problems.append(
+                f"no plan item matches {token!r}; `summary <plan>` lists what the plan holds"
+            )
+        elif len(matches) > 1:
+            named = ", ".join(item["id"] for item in matches)
+            problems.append(f"{token!r} matches {len(matches)} items: {named}")
+        else:
+            chosen += matches
+    if unsettled:
+        chosen += unsettled_items(document)
+    # One item named twice -- by id and by being unsettled -- is still one item,
+    # and printing its evidence twice is the kind of noise that sends a reader
+    # looking for a shorter way to ask.
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for item in chosen:
+        if item.get("id") not in seen:
+            seen.add(item.get("id"))
+            unique.append(item)
+    return unique, problems
+
+
+def render_items(
+    document: dict[str, Any],
+    items: list[dict[str, Any]],
+    *,
+    unsettled: bool = False,
+    fmt: str = "text",
+) -> str:
+    """Every item in full: the question, what each answer costs, and the proposal.
+
+    This is the view whoever drives the migration needs in order to put an item
+    to the operator, and it did not exist as a command -- so each session read
+    `plan.json` with its own ad hoc one liner, once for the options, again for
+    the proposal, again for the item somebody asked about, differently each
+    time and never showing the flags that say an item is not a question at all.
+    """
+    heading = "## " if fmt == "markdown" else ""
+    gaps = {entry.get("id"): entry.get("gap") for entry in document.get("plannerGaps") or []}
+
+    lines = _plan_header(document, fmt=fmt)
+    # Named for what was asked, because the heading is the claim the reader
+    # carries away: "Unsettled items (0)" answers §2, while "Plan items (0)"
+    # over a plan with four open decisions would be a lie about the plan.
+    settled_too = any(item.get("status") not in {"needs-decision", "stale"} for item in items)
+    title = "Unsettled items" if unsettled and not settled_too else "Plan items"
+    lines.append(f"{heading}{title} ({len(items)})")
+    if not items:
+        # Said as what it is, not as "nothing found". On a plan that is fully
+        # settled this is the answer §2 ends on, and the next step is `apply`.
+        lines.append(
+            "  Nothing is waiting on a decision." if unsettled
+            else "  Nothing selected."
+        )
+    lines.append("")
+    for item in items:
+        lines += _render_item(item, gap=gaps.get(item.get("id")), fmt=fmt)
+        lines.append("")
+
+    # An empty unsettled list is not permission to apply. A planner gap or an
+    # orphaned decision blocks the run and is raised nowhere on the items, so a
+    # view that omitted them would read as "settled, go ahead" while `apply`
+    # refuses.
+    lines += _gaps_block(document, fmt=fmt)
+    lines += _orphans_block(document, fmt=fmt)
+    return "\n".join(lines).rstrip()
+
+
+# Flags that change what an item is, rather than what it says. Mistaking one of
+# these for an operator decision is the specific error worth preventing here:
+# the first three are defects in this tool or unknowns in the collection, and
+# putting them to an operator as a choice buries engineering work under an
+# answer. The last two are real decisions asked on a false premise -- "the
+# target cannot do this" when the target can.
+_NOT_A_QUESTION = "not a question"
+_ASK_DIFFERENTLY = "ask it differently"
+
+
+def _item_flags(item: dict[str, Any], gap: str | None) -> list[tuple[str, str, str]]:
+    """(marker, label, what it means for the asking), for each flag the item carries."""
+    found: list[tuple[str, str, str]] = []
+    if item.get("rulesGap"):
+        found.append((
+            _NOT_A_QUESTION, "rulesGap",
+            f"{item['rulesGap']} Fix `capabilities/rules.json` rather than asking the "
+            "operator to choose between generic options.",
+        ))
+    if item.get("cannotAccept"):
+        found.append((
+            _NOT_A_QUESTION, "cannotAccept",
+            "A control-plane read failed, so this is an unknown and not an absence. It cannot "
+            "be closed by accepting a loss: re-collect with the access it needs, or have the "
+            "operator state what is there.",
+        ))
+    if gap:
+        found.append((
+            _NOT_A_QUESTION, "plannerGap",
+            f"{gap} The plan commits to work it does not produce, which blocks `apply`. Read it "
+            "as a bug report against this tool; settling the item another way discards the work "
+            "rather than doing it.",
+        ))
+    if (item.get("evidence") or {}).get("targetSupports"):
+        found.append((
+            _ASK_DIFFERENTLY, "evidence.targetSupports",
+            "The gateway supports this and the installed CLI cannot author it. Say so: \"the "
+            "gateway does this, we cannot configure it from here\" is a different decision from "
+            "\"the target cannot do this\", and usually ends in a line in the final report "
+            "telling the operator what to set by hand.",
+        ))
+    if item.get("appliedByHand"):
+        command = (item["appliedByHand"] or {}).get("command") or "no command recorded"
+        found.append((
+            _ASK_DIFFERENTLY, "appliedByHand",
+            f"`apply` runs no step for this; the operator configures it themselves with "
+            f"`{command}`. The decision is still worth recording -- it is about how they will "
+            "do it, and the item must never be reported as migrated.",
+        ))
+    return found
+
+
+def _render_item(item: dict[str, Any], *, gap: str | None = None, fmt: str = "text") -> list[str]:
+    """One item, in the order somebody asking about it needs to read it."""
+    flags = _item_flags(item, gap)
+    markers = sorted({marker for marker, _, _ in flags})
+    source = item.get("source") or {}
+    asked = "/".join(filter(None, [source.get("assetId") or source.get("assetKind"),
+                                   source.get("aspect")]))
+
+    if fmt == "markdown":
+        lines = [f"### {item.get('id')}" + (f" -- {', '.join(markers)}" if markers else ""), ""]
+    else:
+        lines = [f"{item.get('id')}" + (f"  [{', '.join(markers)}]" if markers else "")]
+
+    state = [item.get("status")]
+    if item.get("blocking"):
+        state.append("blocking")
+    lines += _field("status", ", ".join(filter(None, state)), fmt=fmt)
+    # `kind` says only whether the answer is a pick or a form, so the question
+    # itself has to be named where it is asked: the asset and the aspect.
+    answered = {"choose": "choose one of the options below",
+                "supply": "supply the data the answer carries"}.get(item.get("kind"))
+    lines += _field("asks", asked + (f" -- {answered}" if answered else ""), fmt=fmt)
+    lines += _field(
+        "maps to",
+        f"{item.get('verdict')} -> {item.get('capabilityId') or 'no capability'}", fmt=fmt,
+    )
+    lines += _field("why", item.get("rationale") or "", fmt=fmt)
+
+    options = item.get("options") or []
+    if options:
+        lines += _list("options", [
+            (f"{option.get('value')}"
+             + (" (proposed)" if option.get("value") == item.get("proposal") else "")
+             + (f" -- {option['consequence']}" if option.get("consequence") else ""))
+            for option in options
+        ], fmt=fmt)
+    elif item.get("proposal") is not None:
+        lines += _field("proposal", _scalar(item["proposal"]), fmt=fmt)
+    if options and item.get("proposal") is None:
+        # Some items deliberately propose nothing: a read that failed, or a
+        # fragment nobody could open, knows nothing about what choosing costs.
+        # Silence there read as an item whose proposal had gone missing.
+        lines += _field("proposal", "none -- nothing is known about what choosing would cost",
+                        fmt=fmt)
+
+    if item.get("decision") is not None:
+        decided = _scalar(item["decision"])
+        if item.get("decidedAt"):
+            decided += f" (settled {item['decidedAt']})"
+        lines += _field("decision", decided, fmt=fmt)
+    if item.get("staleReason"):
+        lines += _field("stale", item["staleReason"], fmt=fmt)
+    if item.get("needsFact"):
+        fact = item["needsFact"]
+        lines += _field(
+            "needs a fact",
+            f"{fact.get('what')} -- {fact.get('how')}. Settled as it stands, the plan shapes no "
+            "object and the phase reports nothing wrong.",
+            fmt=fmt,
+        )
+    if item.get("capabilityUnavailable"):
+        lines += _field(
+            "cli",
+            "The catalog declares this capability and the installed extension does not expose "
+            "it. A limit of the local CLI, not of the target.",
+            fmt=fmt,
+        )
+    if item.get("unmappedAttributes"):
+        lines += _field(
+            "left behind", ", ".join(item["unmappedAttributes"])
+            + " -- the target has no field for these; applying this carries the rest.", fmt=fmt,
+        )
+    if item.get("capabilityLimitations"):
+        lines += _list("limits", item["capabilityLimitations"], fmt=fmt)
+
+    for marker in (_NOT_A_QUESTION, _ASK_DIFFERENTLY):
+        entries = [(label, text) for mark, label, text in flags if mark == marker]
+        if entries:
+            lines += _list(marker, [f"{label}: {text}" for label, text in entries], fmt=fmt)
+
+    # The source facts behind the item, so the proposal can be checked without
+    # re-reading the inventory -- which is the other half of what the one liners
+    # were digging out. Printed whole: truncating evidence is what sends the
+    # reader back to `json.load`.
+    if item.get("evidence"):
+        lines += _block("evidence", item["evidence"], fmt=fmt)
+    return lines
+
+
+_LABEL = 13
+
+
+def _wrap(value: str, width: int) -> list[str]:
+    """Wrap prose without taking anything apart that has to be copied whole.
+
+    `break_on_hyphens` is on by default and split `--foundry-subscription`
+    across two lines, which is a flag the reader is meant to go and type. A
+    backticked span is held together for the same reason: `az aigateway model
+    policy set` is four words and one command, and this view exists so that
+    nobody has to reassemble what the plan already says.
+    """
+    held = re.sub(r"`[^`]*`", lambda m: m.group(0).replace(" ", "\x00"), value)
+    wrapped = textwrap.wrap(
+        held, width=width, break_on_hyphens=False, break_long_words=False,
+    ) or [""]
+    return [line.replace("\x00", " ") for line in wrapped]
+
+
+def _field(label: str, value: str, *, fmt: str) -> list[str]:
+    """One labelled line, wrapped so a long rationale stays readable."""
+    if fmt == "markdown":
+        return [f"- **{label}**: {value}"]
+    body = _wrap(value, 96)
+    pad = " " * (2 + _LABEL)
+    return [f"  {label:<{_LABEL}}{body[0]}"] + [f"{pad}{line}" for line in body[1:]]
+
+
+def _list(label: str, values: list[str], *, fmt: str) -> list[str]:
+    """A labelled list, one entry per bullet."""
+    if fmt == "markdown":
+        return [f"- **{label}**:"] + [f"  - {value}" for value in values]
+    lines = [f"  {label}"]
+    for value in values:
+        body = _wrap(value, 92)
+        lines.append(f"    - {body[0]}")
+        lines += [f"      {line}" for line in body[1:]]
+    return lines
+
+
+def _block(label: str, value: Any, *, fmt: str) -> list[str]:
+    """A nested structure, printed whole rather than flattened or cut."""
+    rendered = json.dumps(value, indent=2, sort_keys=True, default=str).splitlines()
+    if fmt == "markdown":
+        return [f"- **{label}**:", "", "  ```json"] + [f"  {line}" for line in rendered] \
+            + ["  ```", ""]
+    return [f"  {label}"] + [f"    {line}" for line in rendered]
+
+
+def _scalar(value: Any) -> str:
+    """A decision or a proposal, which is a bare string or an object carrying one."""
+    return value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
 
 
 def _item_source(item: dict[str, Any]) -> str:

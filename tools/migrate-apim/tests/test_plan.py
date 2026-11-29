@@ -929,6 +929,252 @@ class TestTheSummaryShowsBadNews:
         assert "Settled decisions with no item" not in rendered
 
 
+def explain(plan, *tokens, unsettled=False, fmt="text"):
+    from migrate_apim.summary import render_items, select_items
+
+    items, problems = select_items(plan, tokens, unsettled=unsettled)
+    return render_items(plan, items, unsettled=unsettled, fmt=fmt), problems
+
+
+class TestReadingOneItem:
+    """The view somebody needs to put an item to the operator.
+
+    It did not exist as a command, so every session wrote its own `python3 -c`
+    over `plan.json` -- once for the options, again for the proposal, again for
+    the one item somebody asked after.
+    """
+
+    def test_it_names_the_question_the_proposal_and_what_each_option_costs(self, plan):
+        item = item_for(plan, "model:aoai-api", "publishedSurface")
+        rendered, problems = explain(plan, item["id"])
+
+        assert problems == []
+        assert item["id"] in rendered
+        # The asset and the aspect, because `kind` says only picker or form.
+        assert "model:aoai-api/publishedSurface" in rendered
+        assert item["rationale"].split(".")[0] in rendered
+        for option in item["options"]:
+            assert option["value"] in rendered
+            assert option["consequence"] in rendered
+        assert f"{item['proposal']} (proposed)" in rendered
+        assert "blocking" in rendered if item["blocking"] else True
+
+    def test_the_evidence_is_printed_whole(self, plan):
+        """Truncating it is what sends the reader back to `json.load`."""
+        item = item_for(plan, "model:aoai-api", "publishedSurface")
+        rendered, _ = explain(plan, item["id"])
+
+        groups = item["evidence"]["surface"]["unpublishable"]
+        assert groups, "fixture no longer exercises nested evidence"
+        for group in groups:
+            assert f'"group": "{group["group"]}"' in rendered
+            # Four levels down, which is where a flattening renderer stops.
+            for sample in group["samples"]:
+                assert sample in rendered
+
+    def test_a_fragment_naming_exactly_one_item_picks_it(self, plan):
+        rendered, problems = explain(plan, "aoai-api/surface")
+
+        assert problems == []
+        assert "item:model/aoai-api/surface" in rendered
+
+    def test_a_fragment_naming_several_is_reported_not_resolved(self, plan):
+        """Answering about one of four answers about an item nobody asked after."""
+        rendered, problems = explain(plan, "surface")
+
+        assert len(problems) == 1
+        assert "matches" in problems[0]
+        assert "item:model/aoai-api/surface" in problems[0]
+        assert "Plan items (0)" in rendered
+
+    def test_a_fragment_naming_nothing_is_reported(self, plan):
+        _, problems = explain(plan, "item:does-not-exist")
+
+        assert problems and "no plan item matches" in problems[0]
+
+    def test_unsettled_is_the_same_set_the_short_view_counts(self, plan):
+        """One definition of open, or the two views disagree about what is left."""
+        from migrate_apim.summary import render_plan, unsettled_items
+
+        rendered, _ = explain(plan, unsettled=True)
+        open_items = unsettled_items(plan)
+        assert f"Unsettled items ({len(open_items)})" in rendered
+        assert f"Needs a decision ({len(open_items)}," in render_plan(plan)
+        for item in open_items:
+            assert item["id"] in rendered
+
+    def test_a_settled_plan_says_nothing_is_waiting(self, plan):
+        settled = copy.deepcopy(plan)
+        for item in settled["items"]:
+            if item["status"] == "needs-decision":
+                item["status"], item["decision"] = "adapted", "accept"
+        rendered, _ = explain(settled, unsettled=True)
+
+        assert "Unsettled items (0)" in rendered
+        assert "Nothing is waiting on a decision." in rendered
+
+    def test_nothing_waiting_is_not_permission_to_apply(self, plan):
+        """A planner gap blocks `apply` and is raised on no item at all."""
+        gapped = copy.deepcopy(plan)
+        for item in gapped["items"]:
+            item["status"] = "ready"
+        gapped["plannerGaps"] = [{"id": "item:model/x/models", "gap": "names no models"}]
+        gapped["orphanedDecisions"] = [{"id": "item:gone", "decision": "split"}]
+        rendered, _ = explain(gapped, unsettled=True)
+
+        assert "Unsettled items (0)" in rendered
+        assert "Will not happen as planned (1)" in rendered
+        assert "Settled decisions with no item (1)" in rendered
+
+    def test_markdown_fences_the_evidence(self, plan):
+        """Markdown is for pasting into a report, and raw JSON does not survive it."""
+        item = item_for(plan, "model:aoai-api", "publishedSurface")
+        rendered, _ = explain(plan, item["id"], fmt="markdown")
+
+        assert f"### {item['id']}" in rendered
+        assert "```json" in rendered
+        assert "- **options**:" in rendered
+
+    def test_the_catalogue_it_was_planned_against_is_on_every_view(self, plan):
+        """Which extension runs the commands is a fact about any item read."""
+        rendered, _ = explain(plan, "aoai-api/surface")
+
+        assert "Migration plan:" in rendered
+        assert "catalog" in rendered
+
+
+class TestADefectIsNotADecision:
+    """Mistaking a tool defect for an operator decision is the error to prevent.
+
+    Each of these is a flag that changes what the item *is*. Put to an operator
+    as a choice, it buries engineering work under an answer -- or asks a real
+    question on the false premise that the target cannot do something it can.
+    """
+
+    def _one(self, plan, **fields):
+        altered = copy.deepcopy(plan)
+        item = next(i for i in altered["items"] if i["status"] == "needs-decision")
+        item.update(fields)
+        return altered, item
+
+    def test_a_rules_gap_is_marked_not_a_question(self, plan):
+        altered, item = self._one(plan, rulesGap="No options are defined for this item.")
+        rendered, _ = explain(altered, item["id"])
+
+        assert "[not a question]" in rendered
+        assert "capabilities/rules.json" in rendered
+
+    def test_an_unknown_from_a_failed_read_is_marked_not_a_question(self, plan):
+        altered, item = self._one(plan, cannotAccept=True)
+        rendered, _ = explain(altered, item["id"])
+
+        assert "[not a question]" in rendered
+        assert "cannot be closed by accepting a loss" in rendered
+
+    def test_a_planner_gap_reaches_the_item_it_names(self, plan):
+        """It is recorded on the plan and nowhere on the item it will not build."""
+        altered = copy.deepcopy(plan)
+        item = altered["items"][0]
+        altered["plannerGaps"] = [{"id": item["id"], "gap": "names no models"}]
+        rendered, _ = explain(altered, item["id"])
+
+        assert "[not a question]" in rendered
+        assert "names no models" in rendered
+        assert "bug report" in rendered
+
+    def test_what_the_cli_cannot_author_is_asked_differently(self, plan):
+        altered, item = self._one(plan)
+        item["evidence"] = dict(item["evidence"], targetSupports=True)
+        rendered, _ = explain(altered, item["id"])
+
+        assert "[ask it differently]" in rendered
+        assert "we cannot configure it from here" in rendered
+
+    def test_what_this_tool_has_no_builder_for_is_asked_differently(self, plan):
+        altered, item = self._one(plan, appliedByHand={
+            "phase": "policies", "command": "az aigateway model policy set",
+            "reason": "migrate-apim has no builder for this capability.",
+        })
+        rendered, _ = explain(altered, item["id"])
+
+        assert "[ask it differently]" in rendered
+        assert "az aigateway model policy set" in rendered
+        assert "never be reported as migrated" in rendered
+
+    def test_a_plain_decision_carries_no_marker(self, plan):
+        item = item_for(plan, "model:aoai-api", "publishedSurface")
+        rendered, _ = explain(plan, item["id"])
+
+        assert "not a question" not in rendered
+        assert "ask it differently" not in rendered
+
+
+class TestSummaryReadsTheArtifactItWasGiven:
+    """It rendered every file as an inventory, including the ones that were not."""
+
+    def _written(self, tmp_path, document, name="artifact.json"):
+        path = tmp_path / name
+        path.write_text(json.dumps(document))
+        return str(path)
+
+    def test_a_plan_gets_the_plan_view(self, tmp_path, plan, capsys):
+        from migrate_apim.cli import main
+
+        assert main(["summary", self._written(tmp_path, plan)]) == 0
+        out = capsys.readouterr().out
+        assert "Migration plan:" in out
+        # The report it used to give instead: an APIM instance with nothing on it.
+        assert "APIM AI inventory" not in out
+        assert "0 APIs on the service" not in out
+
+    def test_an_inventory_still_gets_the_inventory_view(self, tmp_path, inventory, capsys):
+        from migrate_apim.cli import main
+
+        assert main(["summary", self._written(tmp_path, inventory)]) == 0
+        assert "APIM AI inventory" in capsys.readouterr().out
+
+    def test_a_journal_is_refused_and_points_at_the_command_that_reads_it(
+        self, tmp_path, capsys
+    ):
+        from migrate_apim.cli import main
+
+        journal = {"kind": "apimMigrationJournal", "target": "/subscriptions/s", "steps": []}
+        assert main(["summary", self._written(tmp_path, journal)]) == 2
+        assert "apply --status" in capsys.readouterr().err
+
+    def test_something_this_tool_did_not_write_is_refused(self, tmp_path, capsys):
+        from migrate_apim.cli import main
+
+        assert main(["summary", self._written(tmp_path, {"kind": "openapi"})]) == 2
+        err = capsys.readouterr().err
+        assert "not an artifact this tool writes" in err
+
+    def test_the_item_flags_refuse_an_inventory(self, tmp_path, inventory, capsys):
+        from migrate_apim.cli import main
+
+        path = self._written(tmp_path, inventory)
+        assert main(["summary", path, "--unsettled"]) == 2
+        assert "read a migration plan" in capsys.readouterr().err
+
+    def test_an_item_that_is_not_there_exits_non_zero(self, tmp_path, plan, capsys):
+        """`summary --item x` exiting 0 would read as `x says nothing`."""
+        from migrate_apim.cli import main
+
+        assert main(["summary", self._written(tmp_path, plan), "--item", "nope"]) == 2
+        assert "no plan item matches" in capsys.readouterr().err
+
+    def test_one_good_name_beside_a_bad_one_still_prints_the_good_one(
+        self, tmp_path, plan, capsys
+    ):
+        from migrate_apim.cli import main
+
+        path = self._written(tmp_path, plan)
+        assert main(["summary", path, "--item", "aoai-api/surface", "--item", "nope"]) == 2
+        captured = capsys.readouterr()
+        assert "item:model/aoai-api/surface" in captured.out
+        assert "no plan item matches" in captured.err
+
+
 class TestAProbeThatCouldNotRun:
     """An unanswerable probe is not evidence the CLI lacks a command."""
 

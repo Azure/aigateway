@@ -203,9 +203,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict", action="store_true", help="Fail on warnings as well as errors"
     )
 
-    summarize = subparsers.add_parser("summary", help="Print a readable summary of an inventory")
-    summarize.add_argument("file", help="Path to inventory.json")
+    summarize = subparsers.add_parser(
+        "summary", help="Print a readable view of an inventory or a plan"
+    )
+    summarize.add_argument("file", help="Path to inventory.json or plan.json")
     summarize.add_argument("--format", choices=["text", "markdown"], default="text")
+    summarize.add_argument(
+        "--item", action="append", default=[], metavar="ID",
+        help=(
+            "Explain one plan item in full: the question, what each option costs, the proposal, "
+            "the evidence, and whether it is a question at all. Any fragment naming exactly one "
+            "item will do; repeatable"
+        ),
+    )
+    summarize.add_argument(
+        "--unsettled", action="store_true",
+        help="Explain every item still waiting on a decision, in that same detail",
+    )
 
     for name, description in NOT_IMPLEMENTED.items():
         stub = subparsers.add_parser(name, help=f"(planned) {description.split('.')[0]}")
@@ -683,13 +697,75 @@ def _validate(args: argparse.Namespace) -> int:
 
 
 def _summary(args: argparse.Namespace) -> int:
+    """Read an artifact aloud, dispatching on the `kind` it declares.
+
+    It used to render every file as an inventory. Pointed at a plan that
+    produced `APIM AI inventory: None`, `0 model providers`, `0 APIs on the
+    service` and exit code 0 -- a confident report of an empty instance, from
+    an artifact that is nothing of the sort. Refusing by kind is the only
+    reading that cannot be believed by mistake.
+    """
+    path = Path(args.file)
     try:
-        document = read_json(Path(args.file))
+        document = read_json(path)
     except (OSError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(summary_mod.render(document, fmt=args.format))
-    return 0
+    kind = document.get("kind") if isinstance(document, dict) else None
+    detail = bool(args.item or args.unsettled)
+
+    if kind == summary_mod.PLAN_KIND:
+        if not detail:
+            print(summary_mod.render_plan(document, fmt=args.format))
+            return 0
+        items, problems = summary_mod.select_items(
+            document, args.item, unsettled=args.unsettled
+        )
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        # Nothing matched and something was wrong with the asking: an empty
+        # view on stdout under that is noise a reader can take for the answer.
+        # `--unsettled` finding nothing is the opposite -- that is the answer.
+        if items or not problems:
+            print(summary_mod.render_items(
+                document, items, unsettled=args.unsettled, fmt=args.format
+            ))
+        # A name that matched nothing is a bad invocation, not an empty answer.
+        # Exiting 0 would let "no such item" read as "that item says nothing".
+        return 2 if problems else 0
+
+    if detail:
+        print(
+            f"error: --item and --unsettled read a migration plan; {path} is "
+            f"{_artifact_phrase(kind)}",
+            file=sys.stderr,
+        )
+        return 2
+    if kind == summary_mod.INVENTORY_KIND:
+        print(summary_mod.render(document, fmt=args.format))
+        return 0
+    if kind == summary_mod.JOURNAL_KIND:
+        print(
+            f"error: {path} is a migration journal. Its readable view is `apply --status`, "
+            "which needs the plan and the inventory to say what is left to run.",
+            file=sys.stderr,
+        )
+        return 2
+    print(
+        f"error: {path} is {_artifact_phrase(kind)}. `summary` reads an inventory from "
+        "`collect` or a plan from `plan`.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def _artifact_phrase(kind: Any) -> str:
+    """What the file turned out to be, named the way the operator would name it."""
+    return {
+        summary_mod.INVENTORY_KIND: "an APIM AI inventory",
+        summary_mod.PLAN_KIND: "a migration plan",
+        summary_mod.JOURNAL_KIND: "a migration journal",
+    }.get(kind, f"not an artifact this tool writes (kind {kind!r})")
 
 
 # ------------------------------------------------------------------ helpers

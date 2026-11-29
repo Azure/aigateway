@@ -83,10 +83,10 @@ not and why, the secret references and which are retrievable, and the policy sur
 Rebuilding that with `jq` or `python3 -c` over `inventory.json` costs a dozen calls and hands the
 operator a worse answer.
 
-It reads an inventory and nothing else — pointed at `plan.json` it reports an empty instance rather
-than refusing, and the plan's own readable view is the one `plan` writes to stderr. Nor is it the
-coverage check: a `failed` read appears under **Gaps in collection**, a `notCollected` one appears
-nowhere, so a summary with no such heading is not an inventory with no gaps.
+It dispatches on the artifact's `kind` and refuses one it does not read, so `summary plan.json` is
+the plan's view (§2) and never an empty instance. Nor is it the coverage check: a `failed` read
+appears under **Gaps in collection**, a `notCollected` one appears nowhere, so a summary with no
+such heading is not an inventory with no gaps.
 
 Check `collection.coverage` before trusting the result, for **two** statuses and not one. A
 `failed` read is an unknown, not an absence. A `notCollected` read is also an unknown — the tool
@@ -105,8 +105,21 @@ fail, report its message as written rather than working around it: it names the 
 ## 2. Adapt the plan
 
 Every item arrives **proposed**, with a rationale and the options spelled out. `needs-decision`
-means "confirm or change this", not "the tool has no opinion". Read `plan.json`, then work through
-the unsettled items with `AskUserQuestion`.
+means "confirm or change this", not "the tool has no opinion".
+
+**Read the items with `summary`, not by hand.**
+
+```
+migrate-apim summary plan.json                     # counts, what is open, what is ready, prerequisites
+migrate-apim summary plan.json --unsettled         # every open item in full, in one call
+migrate-apim summary plan.json --item telemetry    # one item; any fragment naming exactly one
+```
+
+The detail is what you need to put an item to the operator: the question, why it is asked, what
+each option costs, which one the tool proposes, whether it is blocking, the evidence behind it, and
+the flags below that say it is not a question at all. Rebuilding that with `jq` or `python3 -c`
+over `plan.json` costs a call per field and loses the flags. Then work through the unsettled items
+with `AskUserQuestion`.
 
 **Group by kind, ask one dependency-ready question at a time.** The plan already batches identical
 things — three identical rate limits are one item. Do not unbatch them.
@@ -154,6 +167,10 @@ produces no object is the plan telling you one is still missing:
 
 > An item needs a human only when the target cannot do something, or when the answer exists only in
 > a caller's head. **If the answer is derivable from APIM configuration, it is a collector bug.**
+
+`summary --item` and `--unsettled` mark them: **not a question** for `rulesGap`, `cannotAccept` and
+an item named in `plannerGaps`; **ask it differently** for `evidence.targetSupports` and
+`appliedByHand`.
 
 So: a provider you cannot identify, a dialect you cannot read, a tool list you did not fetch — these
 are engineering work on `migrate-apim`, not questions for the operator. An item carrying `rulesGap`
