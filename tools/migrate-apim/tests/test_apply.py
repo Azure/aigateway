@@ -377,6 +377,7 @@ class TestWriteOnlyFields:
     def test_an_api_key_provider_verifies_against_a_real_read_back(self, inventory, settled):
         observed = {
             "name": "meta-ai-openai-endpoint",
+            "displayName": "meta-ai-openai-endpoint",
             "properties": {"kind": "Custom", "custom": {
                 "endpoint": "https://api.meta.ai",
                 "authentication": {"kind": "ApiKey", "apiKey": {"headerName": "Authorization"}}}},
@@ -400,6 +401,7 @@ class TestCredentialsAreReadLate:
         # secret for a step that needs no write -- the commonest case on a re-run.
         observed = {
             "name": "meta-ai-openai-endpoint",
+            "displayName": "meta-ai-openai-endpoint",
             "properties": {"kind": "Custom", "custom": {
                 "endpoint": "https://api.meta.ai",
                 "authentication": {"kind": "ApiKey", "apiKey": {"headerName": "Authorization"}}}},
@@ -1839,7 +1841,7 @@ class TestAModelWithNoRoutesIsNotRegisteredOnADefault:
         from migrate_apim.apply import _model_create
         executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
         argv, _ = _model_create(executor, None, {
-            "name": "gpt-5", "providerName": "p",
+            "name": "gpt-5", "displayName": "gpt-5", "providerName": "p",
             "supportedEndpoints": ["/openai/v1/chat/completions", "/openai/v1/responses"],
         })
         joined = " ".join(argv)
@@ -1872,3 +1874,81 @@ class TestPreflightSaysWhenTheCliWasNeverAsked:
         probed = copy.deepcopy(settled)
         probed["target"]["capabilities"]["probed"] = True
         assert "capabilitiesNotProbed" not in self.codes(preflight(probed, inventory))
+
+
+class TestNothingIsCreatedWithoutTheTitleTheServiceRequires:
+    """`displayName` is required on a provider and on a model.
+
+    Neither `model-provider create` nor `model create` marks `--display-name`
+    required, so both argvs built without it and both were rejected by the
+    service with `(ValidationError) The displayName property is required` --
+    which made the providers and models phases impossible to complete, every
+    object, every run.
+    """
+
+    def _argv_for(self, settled, inventory, capability):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        steps = [s for s in executor.run_phase(PHASE_FOR_CAPABILITY[capability])
+                 if s.capability_id == capability]
+        assert steps
+        return [cmd for s in steps for cmd in s.commands]
+
+    def _titles(self, argvs):
+        return {argv[argv.index("--display-name") + 1]
+                for argv in argvs if "--display-name" in argv}
+
+    def test_every_provider_is_created_with_a_title(self, settled, inventory):
+        argvs = self._argv_for(settled, inventory, "provider.create")
+        for argv in argvs:
+            assert "--display-name" in argv, " ".join(argv)
+        # The backend APIM names, not the workspace-qualified registration name.
+        assert "aoai-east" in self._titles(argvs)
+
+    def test_every_model_is_created_with_a_title(self, settled, inventory):
+        argvs = self._argv_for(settled, inventory, "model.create")
+        for argv in argvs:
+            assert "--display-name" in argv, " ".join(argv)
+        assert "gpt-5" in self._titles(argvs)
+
+    def test_building_a_provider_without_one_refuses_rather_than_omitting_the_flag(
+        self, inventory, settled
+    ):
+        from migrate_apim.apply import _provider_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError) as caught:
+            _provider_create(executor, None, {"name": "aoai-east", "kind": "Foundry",
+                                              "foundry": {"endpoint": "https://x"}})
+        assert "displayName property is required" in str(caught.value)
+        assert "aoai-east" in str(caught.value)
+
+    def test_building_a_model_without_one_refuses_too(self, inventory, settled):
+        from migrate_apim.apply import _model_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError) as caught:
+            _model_create(executor, None, {
+                "name": "gpt-5", "providerName": "p",
+                "supportedEndpoints": ["/openai/v1/chat/completions"],
+            })
+        assert "displayName property is required" in str(caught.value)
+
+    def test_a_blank_title_is_no_title(self, inventory, settled):
+        # The service rejects an empty string the same way it rejects an absent
+        # field, so reading one as "supplied" only moves the failure to Azure.
+        from migrate_apim.apply import _provider_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError):
+            _provider_create(executor, None, {"name": "aoai-east", "displayName": "  ",
+                                              "kind": "Foundry", "foundry": {}})
+
+    def test_a_refused_provider_writes_no_settings_file(self, inventory, settled):
+        # Refused before the settings are written, like a model short of its
+        # routes: a step that cannot be built leaves no temp file behind, and
+        # the file holds a credential often enough for that to matter.
+        from migrate_apim.apply import _provider_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        written = []
+        executor._json_file = lambda payload: written.append(payload) or "/tmp/never"
+        with pytest.raises(ApplyError):
+            _provider_create(executor, None, {"name": "aoai-east", "kind": "Foundry",
+                                              "foundry": {"endpoint": "https://x"}})
+        assert written == []

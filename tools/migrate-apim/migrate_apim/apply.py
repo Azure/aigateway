@@ -937,15 +937,39 @@ def _identity_assign(executor: Executor, step: Step, obj: dict[str, Any]) -> tup
     return argv + ["-o", "json"], []
 
 
+def _display_name(spec: dict[str, Any], what: str) -> str:
+    """The title the service will not create a provider or a model without.
+
+    Both `model-provider create` and `model create` are rejected with
+    "(ValidationError) The displayName property is required" when the flag is
+    absent, so omitting it is not a sparser registration -- it is a phase that
+    cannot complete a single object. Refused here rather than sent: the
+    service's message names no plan item, and an operator reading it off a
+    stopped phase has nothing to go on.
+    """
+    value = str(spec.get("displayName") or "").strip()
+    if not value:
+        raise ApplyError(
+            f"`{spec.get('name')}` carries no display name, and the service rejects a {what} "
+            'created without one -- "The displayName property is required". The planner titles '
+            "every provider and model it builds, so re-plan from a current inventory."
+        )
+    return value
+
+
 def _provider_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[list[str], list[str]]:
     spec = obj
     kind = spec.get("kind") or "Custom"
+    # Before the settings are written out, so a refused step leaves no file
+    # behind.
+    display_name = _display_name(spec, "model provider")
     settings = spec.get("foundry") if kind == "Foundry" else spec.get("custom")
     path = executor._json_file(settings or {})
     flag = "--foundry" if kind == "Foundry" else "--custom"
     return ([
         "az", "aigateway", "model-provider", "create", *executor.target.selectors,
         "--gateway-name", executor.target.name, "-n", spec["name"],
+        "--display-name", display_name,
         "--kind", kind, flag, f"@{path}", "-o", "json",
     ], [path])
 
@@ -964,11 +988,13 @@ def _model_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[
             f"`{spec.get('name')}` has no supported endpoints, so `model create` would fall back "
             "to the gateway's default route for a model nothing established it can serve."
         )
+    display_name = _display_name(spec, "model")
     path = executor._json_file(spec.get("deploymentConfig") or {})
     argv = [
         "az", "aigateway", "model", "create", *executor.target.selectors,
         "--gateway-name", executor.target.name, "--provider-name", provider,
-        "-n", spec["name"], "--deployment-config", f"@{path}",
+        "-n", spec["name"], "--display-name", display_name,
+        "--deployment-config", f"@{path}",
     ]
     if spec.get("apiFormat"):
         argv += ["--api-format", spec["apiFormat"]]

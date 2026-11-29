@@ -309,6 +309,14 @@ class PlanBuilder:
             for provider in (inventory.get("assets") or {}).get("modelProviders") or []
             if (provider.get("origin") or {}).get("backendId")
         }
+        # The provider asset records which backend it came from and nothing of
+        # what that backend was called for people; the title stayed on the APIM
+        # record, which is where a display name has to be read from.
+        self._backend_by_id: dict[str, dict[str, Any]] = {
+            str(backend.get("id")): backend
+            for backend in (inventory.get("apim") or {}).get("backends") or []
+            if backend.get("id")
+        }
 
     def _settled(self, item_id: str) -> dict[str, Any] | None:
         """The decision a previous run settled for this item, as a mapping.
@@ -584,10 +592,44 @@ class PlanBuilder:
             },
         )
 
+    def _provider_display_name(self, provider: dict[str, Any]) -> str:
+        """What this provider is called, for people rather than for the API.
+
+        The service requires one: `model-provider create` without
+        `--display-name` is rejected with "The displayName property is
+        required", so the only question is what it says, never whether to send
+        it.
+
+        The backend's title first, because APIM carries it for no other purpose
+        than to be read -- an operator who titled a backend has already said how
+        they refer to this upstream. Most backends have none, so the usual
+        answer is the backend's own name, which is what the hand-written
+        migrated-gateway template titles a provider with and what somebody
+        comparing the two services will search APIM for.
+
+        The registration name is the last resort, for a provider that came from
+        an API's serviceUrl and so has no backend behind it to be named after.
+        It is last because it is a slug: workspace-qualified and
+        punctuation-stripped, so a `claude-backend` in the `finance` workspace
+        registers as `finance-claude-backend`, and titling it that shows the
+        operator a name APIM does not use anywhere.
+        """
+        origin = provider.get("origin") or {}
+        backend = self._backend_by_id.get(str(origin.get("backendId") or "")) or {}
+        return (
+            str(backend.get("title") or "").strip()
+            or str(origin.get("backendName") or "").strip()
+            or _slug(provider["id"])
+        )
+
     def _provider(self, provider: dict[str, Any]) -> None:
         kind = provider.get("targetProviderKind") or "Custom"
         auth = provider.get("auth") or {}
-        objects: dict[str, Any] = {"name": _slug(provider["id"]), "kind": kind}
+        objects: dict[str, Any] = {
+            "name": _slug(provider["id"]),
+            "displayName": self._provider_display_name(provider),
+            "kind": kind,
+        }
         if kind == "Foundry":
             azure = provider.get("azure") or {}
             objects["foundry"] = {
@@ -1003,6 +1045,15 @@ class PlanBuilder:
                 "capability": "model.create",
                 "objects": [{
                     "name": _slug(name),
+                    # The service requires a display name -- `model create`
+                    # without one is rejected with "The displayName property is
+                    # required" -- and the deployment name as the source spells
+                    # it is the one an operator will recognise, which is what
+                    # the hand-written migrated-gateway template titles a model
+                    # with too. Not the slug above: `_slug` keeps only what
+                    # follows a colon, so a deployment named `gpt-4o:2024-08-06`
+                    # would be titled `2024-08-06` and read as nothing at all.
+                    "displayName": name,
                     "providerName": provider_name,
                     # A resolved deployment implies its format from the routes it
                     # serves; an enumerated model carries the one its provider's

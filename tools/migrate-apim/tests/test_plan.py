@@ -3030,3 +3030,76 @@ class TestNamingASecretIsNotRegisteringIt:
         mode cannot be made a gap in one and registered in the other."""
         for mode in plan_mod.UNREGISTRABLE_PROVIDER_AUTH:
             assert plan_mod._custom_auth({"mode": mode, "secretRefs": ["x"]}) is None
+
+
+class TestEveryRegistrationIsTitled:
+    """The service will not create a provider or a model without a title.
+
+    `displayName` is required on both resources -- a create without it comes
+    back `(ValidationError) The displayName property is required` -- so an
+    object the plan builds without one is an object no phase can apply. The
+    planner is where that is settled, because the service's message names
+    neither the item nor what the title should have been.
+    """
+
+    def _objects(self, plan, capability):
+        return [
+            (item, obj)
+            for item in plan["items"] if item.get("capabilityId") == capability
+            for obj in (item.get("target") or {}).get("objects") or []
+        ]
+
+    def test_every_provider_and_model_carries_one(self, plan):
+        built = self._objects(plan, "provider.create") + self._objects(plan, "model.create")
+        assert built, "the fixture should plan providers and models"
+        for item, obj in built:
+            assert str(obj.get("displayName") or "").strip(), f"{item['id']} has no display name"
+
+    def test_a_provider_is_titled_with_the_backend_title_apim_carries(
+        self, inventory, capabilities
+    ):
+        # A title is what somebody wrote for people to read, so it outranks
+        # every name derived from it.
+        titled = copy.deepcopy(inventory)
+        backend = next(b for b in titled["apim"]["backends"] if b["id"] == "backend:aoai-east")
+        backend["title"] = "East US OpenAI"
+        [(_, obj)] = [
+            pair for pair in self._objects(build_plan(titled, capabilities), "provider.create")
+            if pair[1]["name"] == "aoai-east"
+        ]
+        assert obj["displayName"] == "East US OpenAI"
+
+    def test_an_untitled_backend_lends_its_own_name(self, inventory, capabilities):
+        # Which is what the hand-written migrated-gateway template titles a
+        # provider with, and what an operator will search APIM for.
+        [(_, obj)] = [
+            pair for pair in self._objects(build_plan(inventory, capabilities), "provider.create")
+            if pair[1]["name"] == "aoai-east"
+        ]
+        assert obj["displayName"] == "aoai-east"
+
+    def test_a_workspace_provider_is_titled_as_apim_names_it_not_as_the_slug(
+        self, inventory, capabilities
+    ):
+        # The registration name is qualified so two workspaces cannot collide;
+        # titling it that shows a name APIM does not use anywhere.
+        [(_, obj)] = [
+            pair for pair in self._objects(build_plan(inventory, capabilities), "provider.create")
+            if pair[1]["name"] == "finance-claude-backend"
+        ]
+        assert obj["displayName"] == "claude-backend"
+
+    def test_a_model_is_titled_with_the_deployment_name_not_its_slug(
+        self, inventory, capabilities
+    ):
+        # `_slug` keeps only what follows a colon, so a versioned deployment
+        # name registers under its version -- and would be titled that.
+        versioned = copy.deepcopy(inventory)
+        asset = next(a for a in versioned["assets"]["models"] if a["id"] == "model:aoai-api")
+        resolved = next(r for r in asset["models"]["resolved"] if r["deploymentName"] == "gpt-5")
+        resolved["deploymentName"] = "gpt-5:2025-08-07"
+        [(_, obj)] = [
+            pair for pair in self._objects(build_plan(versioned, capabilities), "model.create")
+            if pair[1]["displayName"] == "gpt-5:2025-08-07"
+        ]
+        assert obj["name"] == "2025-08-07"
