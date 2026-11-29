@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import ids
+from . import ids, secrets as secrets_mod
 from .azcli import CLI_MISSING, az_argv
 from .resolve import ResolveError, resolve_secret
 
@@ -128,6 +128,14 @@ class Step:
     # many objects -- seven aliases under a single naming decision. Showing one
     # command asked them to approve six they never saw.
     commands: list[list[str]] = field(default_factory=list)
+    # What the `@file` arguments of `commands[i]` stand for, redacted for
+    # display. A builder that writes its payload to a temporary file leaves the
+    # command saying `@<tempfile>`, and the fields the step is being approved
+    # for -- an endpoint, a resource id, an authentication mode -- are all in
+    # that file. Held beside the command and kept out of `to_dict`: the journal
+    # records what ran, and a payload on disk is one more place a credential
+    # could end up, where printing it is bounded by the run that prints it.
+    payloads: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -139,6 +147,19 @@ class Step:
             "argv": self.argv,
             "commands": self.commands,
         }
+
+    def rehearsal(self) -> list[tuple[list[str], dict[str, Any]]]:
+        """Every command this step would run, each with what its `@file` carries.
+
+        Paired here rather than by the caller, because the two lists are only
+        parallel by construction: a command built before this field existed, or
+        read back off a journal, has no payload and must still print.
+        """
+        commands = self.commands or ([self.argv] if self.argv else [])
+        return [
+            (argv, self.payloads[index] if index < len(self.payloads) else {})
+            for index, argv in enumerate(commands)
+        ]
 
 
 # ------------------------------------------------------------------ preflight
@@ -699,6 +720,11 @@ class Executor:
         # None means established as absent; a string is the reason the question
         # could not be answered.
         self._lookup_failures: dict[tuple[str | None, str | None], str | None] = {}
+        # What each temporary payload file holds, in a form fit to print, keyed
+        # by the path the command names. Written where the file is, because
+        # that is the last point the payload is still the builder's own shape
+        # rather than the resolved one.
+        self._payloads: dict[str, Any] = {}
         self.target = Target.parse((plan.get("target") or {}).get("resourceId") or "")
         self.secrets = {entry["id"]: entry for entry in inventory.get("secrets") or []}
 
@@ -804,10 +830,11 @@ class Executor:
         outcomes: list[str] = []
         details: list[str] = []
         for obj in step.objects:
-            status, detail, argv = self._run_object(step, obj)
+            status, detail, argv, payloads = self._run_object(step, obj)
             outcomes.append(status)
             if argv:
                 step.commands.append(argv)
+                step.payloads.append(payloads)
                 if not step.argv:
                     step.argv = argv
             if detail:
@@ -832,7 +859,8 @@ class Executor:
             self._record(step)
         return step
 
-    def _run_object(self, step: Step, obj: dict[str, Any]) -> tuple[str, str, list[str]]:
+    def _run_object(self, step: Step, obj: dict[str, Any]
+                    ) -> tuple[str, str, list[str], dict[str, Any]]:
         desired = _DESIRED.get(step.capability_id, lambda _e, o: o)(self, obj)
         # The settled decision, which `steps_for` writes onto every object of an
         # item that carries one so a builder can reach it. It is this tool's own
@@ -881,20 +909,21 @@ class Executor:
         try:
             observed = self._read(step, obj)
         except (ApplyError, ResolveError) as exc:
-            return "failed", str(exc), []
+            return "failed", str(exc), [], {}
         if observed is not None:
             settled = _already_there(step.capability_id, desired, observed, checkable, note)
             if settled:
-                return settled
+                return (*settled, {})
 
         try:
             argv, files = self._build(step, obj)
         except (ApplyError, ResolveError) as exc:
-            return "failed", str(exc), []
+            return "failed", str(exc), [], {}
         redacted = _redact(argv)
+        payloads = self._payload_map(argv)
         try:
             if not self.execute:
-                return "planned", "dry run; not executed", redacted
+                return "planned", "dry run; not executed", redacted, payloads
 
             result = self.runner(argv, None)
             if not result.ok:
@@ -918,8 +947,9 @@ class Executor:
                 # nothing in it could be compared" counts as done elsewhere,
                 # which it is not when the write it would stand for was refused.
                 if settled and settled[0] in {"verified", "conflict"}:
-                    return settled[0], f"{settled[1]} (the write was refused: {refused})", redacted
-                return "failed", refused, redacted
+                    return (settled[0], f"{settled[1]} (the write was refused: {refused})",
+                            redacted, payloads)
+                return "failed", refused, redacted, payloads
 
             observed = self._read(step, obj)
             if observed is None:
@@ -928,18 +958,23 @@ class Executor:
                     # back. That is not the same as not knowing whether it
                     # happened, and conflating them blocked the phase forever.
                     return ("unverified",
-                            "written, but this tool cannot read it back to confirm it", redacted)
+                            "written, but this tool cannot read it back to confirm it",
+                            redacted, payloads)
                 return ("mutationUnknown",
                         "the write returned success but the object could not be read back",
-                        redacted)
+                        redacted, payloads)
             if not checkable:
-                return "unverified", "written, and read back; nothing in it could be " \
-                                     "compared against the plan" + note, redacted
+                return ("unverified", "written, and read back; nothing in it could be "
+                        "compared against the plan" + note, redacted, payloads)
             if _matches(desired, observed):
-                return "verified", "created and read back" + note, redacted
-            return "failed", _mismatch(desired, observed), redacted
+                return "verified", "created and read back" + note, redacted, payloads
+            return "failed", _mismatch(desired, observed), redacted, payloads
         finally:
             for path in files:
+                # The printable copy goes with the file it describes: the run
+                # holds one per object it builds, and only the step that is
+                # about to display it still needs it.
+                self._payloads.pop(path, None)
                 try:
                     os.unlink(path)
                 except OSError:
@@ -1011,12 +1046,32 @@ class Executor:
         Secrets reach `az` only as `@file` with mode 0600, never as scalar flags,
         because scalar flags expose values in process arguments.
         """
+        # Kept before the resolution, not after. The resolved copy is the only
+        # thing that ever holds a real credential, and it goes straight to the
+        # file; what a rehearsal prints is taken from the builder's own payload
+        # and cannot reach it.
+        shown = _shown_payload(payload)
         resolved = self._resolve_secrets(payload)
         handle, path = tempfile.mkstemp(suffix=".json")
         os.close(handle)
         os.chmod(path, 0o600)
         Path(path).write_text(json.dumps(resolved), encoding="utf-8")
+        self._payloads[path] = shown
         return path
+
+    def _payload_map(self, argv: list[str]) -> dict[str, Any]:
+        """Which flag of this command carries which payload, for display.
+
+        Read off the built argv rather than returned by each builder: a builder
+        already writes `--foundry @{path}` side by side, and asking every one of
+        them to hand the pairing back is a second thing to remember and a second
+        place for it to be forgotten.
+        """
+        pairs: dict[str, Any] = {}
+        for index, part in enumerate(argv):
+            if index and part.startswith("@") and part[1:] in self._payloads:
+                pairs[argv[index - 1]] = self._payloads[part[1:]]
+        return pairs
 
     def _resolve_secrets(self, value: Any) -> Any:
         if isinstance(value, dict):
@@ -1748,6 +1803,52 @@ def _objects_digest(objects: list[dict[str, Any]]) -> str:
 def _redact(argv: list[str]) -> list[str]:
     """Record what was run without recording what it carried."""
     return [part if not part.startswith("@/") else "@<tempfile>" for part in argv]
+
+
+# Payload fields whose value is a credential whatever it looks like. The plan's
+# own shape for a credential is a `$secretRef`, which `write_only` answers for;
+# this answers for one an operator writes straight into a decision, which the
+# telemetry item asks them to -- its `needsFact` names `connectionString`, and
+# an Application Insights connection string carries an instrumentation key. No
+# heuristic over the value finds that one: `InstrumentationKey=<guid>` matches
+# none of the key shapes in `secrets`, and the value a heuristic misses is the
+# value this would print.
+_CREDENTIAL_FIELDS = frozenset({"connectionstring"})
+
+
+def _shown_payload(value: Any, key: str | None = None) -> Any:
+    """A copy of a payload that can be printed beside the command carrying it.
+
+    Three guards, because each sees a credential the others cannot. A
+    `$secretRef` -- `write_only`, the notion the read-back comparator already
+    uses for a field no read returns -- becomes the reference id, which says
+    *which* credential is wired in without saying what it is, and that is the
+    reviewable half. A field in `_CREDENTIAL_FIELDS` is one no heuristic can
+    judge. Every other string goes to the collector's own literal detector, so
+    a credential some later builder puts in a payload is withheld by the rule
+    that already keeps one out of the inventory.
+
+    What makes this safe is where it is called from rather than what it
+    matches: `_json_file` hands it the builder's payload, upstream of
+    `_resolve_secrets`. A resolved credential exists only on an `--execute`
+    run, only between that call and the 0600 file it is written to, and is not
+    reachable from here.
+    """
+    if write_only(value):
+        ref = value.get("$secretRef") if isinstance(value, dict) else None
+        return f"<{ref}, resolved at apply time>" if ref else value
+    if isinstance(value, dict):
+        return {name: _shown_payload(item, name) for name, item in value.items()}
+    if isinstance(value, list):
+        # The key travels with the list, because a credential in one is named
+        # by the field holding it and not by its index.
+        return [_shown_payload(item, key) for item in value]
+    if isinstance(value, str) and (
+        (key or "").lower() in _CREDENTIAL_FIELDS
+        or secrets_mod.classify_literal(value, parameter_name=key)
+    ):
+        return secrets_mod.redact(value)
+    return value
 
 
 def _has_write_only(value: Any) -> bool:

@@ -242,8 +242,11 @@ migrate-apim apply --plan plan.json --inventory inventory.json --next-phase --ex
 ```
 
 Start with `--preflight` and resolve everything blocking. Then **rehearse each phase before
-executing it** — a run without `--execute` prints the exact commands, which is what you show the
-operator. A rehearsal writes nothing and advances nothing, so rehearse the same phase you are about
+executing it** — a run without `--execute` prints the exact commands, quoted so they can be pasted
+and with the JSON behind each `@<tempfile>` printed under them, which is what you show the
+operator. Read that payload: the endpoint, the resource ids and the authentication mode are only
+there, and a credential in it shows as its reference id, never its value. A rehearsal writes
+nothing and advances nothing, so rehearse the same phase you are about
 to execute; `--execute` refuses a phase you have not. Phases are `gateway → identity → providers → models → aliases → toolServers → policies →
 keys`; run one per turn, report what it produced, and stop before the next.
 

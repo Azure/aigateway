@@ -600,9 +600,13 @@ def _apply(args: argparse.Namespace) -> int:
         if step.detail:
             print(f"                   {step.detail}", file=sys.stderr)
         if not args.execute:
-            # Every command, because this is the gate the phase is approved from.
-            for argv in step.commands or ([step.argv] if step.argv else []):
-                print(f"                   $ {' '.join(argv)}", file=sys.stderr)
+            # Every command, and what every `@file` in one carries, because this
+            # is the gate the phase is approved from. Only here: an `--execute`
+            # run has already written, so printing the payload then would be a
+            # disclosure in exchange for a review nobody can still act on.
+            for argv, payloads in step.rehearsal():
+                for line in summary_mod.render_command(argv, payloads, indent=" " * 19):
+                    print(line, file=sys.stderr)
     _write_journal(journal, journal_path)
 
     stuck = [s for s in steps if s.status in STUCK]

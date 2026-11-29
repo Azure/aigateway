@@ -795,6 +795,152 @@ class TestRehearsalShowsEveryCommand:
                 assert len(recorded[step.item_id]["commands"]) == len(step.commands)
 
 
+class _Vault:
+    """An ARM that hands back a real credential, the way `--execute` gets one."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def request(self, _method, _url, **_kwargs):
+        from migrate_apim.arm import ArmResponse
+
+        return ArmResponse(200, {"value": self.value}, "")
+
+
+class TestTheRehearsedCommandCanBePasted:
+    """A printed command an operator cannot run is not the command they approved.
+
+    Every argv here is executed as a list and never through a shell, so these
+    are display defects only -- and the display is the whole review surface.
+    """
+
+    def _rehearse(self, settled, inventory, phase, capability):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        steps = [s for s in executor.run_phase(phase) if s.capability_id == capability]
+        assert steps
+        return [pair for step in steps for pair in step.rehearsal()]
+
+    def test_an_argument_with_a_space_is_quoted(self, settled, inventory):
+        # `--location Sweden Central` is two words when pasted, and `az` reads
+        # the second as a stray positional argument.
+        [(argv, _)] = self._rehearse(settled, inventory, "gateway", "gateway.create")
+        line = summary.quoted(argv)
+        assert "--location 'West US 2'" in line
+
+    def test_the_line_splits_back_into_the_argv_it_came_from(self, settled, inventory):
+        import shlex
+
+        for argv, _ in self._rehearse(settled, inventory, "gateway", "gateway.create"):
+            assert shlex.split(summary.quoted(argv)) == argv
+
+    def test_an_ordinary_word_is_left_alone(self, settled, inventory):
+        # Quoting everything would wrap a whole command in punctuation nobody
+        # reads past, so the common case has to stay bare.
+        [(argv, _)] = self._rehearse(settled, inventory, "gateway", "gateway.create")
+        line = summary.quoted(argv)
+        assert line.startswith("az aigateway create --subscription ")
+        assert "'az'" not in line and "'--subscription'" not in line
+
+    def test_the_backend_model_shorthand_is_quoted(self, settled, inventory):
+        # `{resource-id:...,priority:0,weight:100}` is brace expansion: bash
+        # turns one argument into three before `az` sees any of them.
+        lines = [summary.quoted(argv)
+                 for argv, _ in self._rehearse(settled, inventory, "aliases", "alias.create")]
+        assert any("--backend-model '{resource-id:" in line for line in lines)
+
+
+class TestTheRehearsedCommandShowsItsPayload:
+    """A `@file` argument hides the fields the step is being approved for.
+
+    The provider endpoint that kept APIM's `/openai` suffix -- and would have
+    404'd every inference call -- sat behind one of these through a whole
+    rehearsal, and was found by reading this tool's source instead.
+    """
+
+    def _provider(self, settled, inventory, name):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        step = next(s for s in executor.run_phase("providers")
+                    if s.capability_id == "provider.create" and name in s.item_id)
+        [(argv, payloads)] = step.rehearsal()
+        return argv, payloads
+
+    def test_the_endpoint_behind_a_file_argument_is_printed(self, settled, inventory):
+        argv, payloads = self._provider(settled, inventory, "aoai-east")
+        assert payloads["--foundry"]["endpoint"] == "https://aif.cognitiveservices.azure.com/"
+        shown = "\n".join(summary.render_command(argv, payloads))
+        assert "--foundry @<tempfile> is:" in shown
+        assert '"endpoint": "https://aif.cognitiveservices.azure.com/"' in shown
+
+    def test_a_command_with_no_file_argument_prints_one_line(self, settled, inventory):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        step = next(s for s in executor.run_phase("gateway") if s.capability_id == "gateway.create")
+        [(argv, payloads)] = step.rehearsal()
+        assert payloads == {}
+        assert len(summary.render_command(argv, payloads)) == 1
+
+    def test_a_step_read_back_without_payloads_still_prints(self):
+        # `commands` outlives a run in the journal and `payloads` does not, so
+        # the pairing has to tolerate a command that arrives without one.
+        from migrate_apim.apply import Step
+
+        step = Step("item:x", "provider.create", "providers",
+                    commands=[["az", "aigateway", "create"]])
+        assert step.rehearsal() == [(["az", "aigateway", "create"], {})]
+
+    def test_a_credential_is_named_and_not_shown(self, settled, inventory):
+        _, payloads = self._provider(settled, inventory, "meta-ai")
+        shown = payloads["--custom"]["authentication"]["apiKey"]
+        # Which credential is wired in is the reviewable half; the value is not.
+        assert shown["value"] == (
+            "<secret:namedValue/meta-ai-Authorization-LLM, resolved at apply time>"
+        )
+        # And the field beside it still reads, or the block answers nothing.
+        assert shown["headerName"] == "Authorization"
+
+    def test_the_resolved_credential_goes_to_the_file_and_nowhere_else(self, settled, inventory):
+        # The one case that matters: an `--execute` run really does resolve the
+        # secret. What is printed is taken upstream of that, from the builder's
+        # own payload, so the value has no path to the display at all.
+        from pathlib import Path
+
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner(),
+                            execute=True, skip_rehearsal=True,
+                            arm_client=_Vault("sk-ant-liveCredentialNobodyShouldPrint"))
+        path = executor._json_file({"authentication": {"kind": "ApiKey", "apiKey": {
+            "headerName": "api-key",
+            "value": {"$secretRef": "secret:namedValue/finance/claude-key"}}}})
+        try:
+            assert "sk-ant-liveCredentialNobodyShouldPrint" in Path(path).read_text()
+            shown = json.dumps(executor._payloads[path])
+            assert "sk-ant-liveCredentialNobodyShouldPrint" not in shown
+            assert "secret:namedValue/finance/claude-key" in shown
+        finally:
+            Path(path).unlink()
+
+    def test_a_credential_written_straight_into_a_decision_is_redacted(self, inventory, settled):
+        # The telemetry item asks the operator for a `connectionString`, so a
+        # payload can carry a credential that is no `$secretRef` and matches no
+        # key pattern -- `InstrumentationKey=<guid>` looks like configuration.
+        from migrate_apim.apply import _shown_payload
+
+        shown = _shown_payload({"connectionString":
+                                "InstrumentationKey=00000000-0000-0000-0000-000000000000;"
+                                "IngestionEndpoint=https://x.in.applicationinsights.azure.com/"})
+        assert "InstrumentationKey" not in shown["connectionString"]
+        assert shown["connectionString"].startswith("<redacted:")
+
+    def test_the_payload_stays_out_of_the_journal(self, settled, inventory):
+        # Printing a payload is bounded by the run that prints it; writing one
+        # to disk is one more place a credential could end up.
+        journal = new_journal(settled)
+        executor = Executor(settled, inventory, journal, runner=_Runner(), execute=True,
+                            skip_rehearsal=True)
+        executor.run_phase("providers")
+        assert journal["steps"]
+        for entry in journal["steps"]:
+            assert "payloads" not in entry
+
+
 class TestAFailedCheckIsNotACleanCheck:
     """A check that could not run must not read as one that found nothing."""
 

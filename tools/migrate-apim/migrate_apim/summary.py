@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import textwrap
 from typing import Any
 
@@ -699,6 +700,50 @@ def render_verify(journal: dict[str, Any], plan: dict[str, Any] | None = None) -
         "Open it and see what the run provisioned:",
         f"  {url}" if url else f"  {PORTAL}   (then select the gateway in the top bar)",
     ]
+
+
+def quoted(argv: list[str]) -> str:
+    """An argv list as one shell line, quoting only the words that need it.
+
+    Display only: every command this tool runs is handed to `az` as a list and
+    never goes through a shell, so quoting changes nothing about what executes.
+    But the printed command is the artifact a phase is approved from, and an
+    operator who pastes it is running a different command from the one shown.
+    `--location Sweden Central` is two words in a terminal, which `az` reads as
+    a stray positional; `--backend-model {resource-id:...,priority:0}` is brace
+    expansion, which bash turns into two arguments before `az` sees either.
+
+    `shlex.quote` leaves an ordinary word alone, which is the point -- quoting
+    every part would wrap a whole command in single quotes nobody reads past.
+    """
+    return " ".join(shlex.quote(part) for part in argv)
+
+
+def render_command(argv: list[str], payloads: dict[str, Any] | None = None, *,
+                   indent: str = "") -> list[str]:
+    """One rehearsed command, and what each of its `@file` arguments stands for.
+
+    A builder that writes a structured argument to a temporary file leaves the
+    command reading `--foundry @<tempfile>`, and everything the step is being
+    approved for is in that file: the endpoint, the resource ids, the
+    authentication mode. Reviewing the command without it answers nothing --
+    a provider endpoint that kept APIM's `/openai` suffix, and would have
+    404'd every inference call, sat behind one of these through a whole
+    rehearsal and was found by reading this tool's source instead.
+
+    Printed in the order the builder wrote it rather than sorted, because that
+    is the file the command would read, and `endpoint` first is also how
+    somebody scans it.
+    """
+    lines = [f"{indent}$ {quoted(argv)}"]
+    for flag, payload in (payloads or {}).items():
+        # The token as the command shows it, so the block is anchored to the
+        # argument it explains rather than to a spelling of it kept here.
+        token = argv[argv.index(flag) + 1] if flag in argv else "@<file>"
+        lines.append(f"{indent}  {flag} {token} is:")
+        body = json.dumps(payload, indent=2, default=str).splitlines()
+        lines += [f"{indent}    {line}" for line in body]
+    return lines
 
 
 def render_phases(

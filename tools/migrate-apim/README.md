@@ -842,8 +842,29 @@ as before. Retiring anything from APIM is the operator's decision after validati
 this tool does not do it and will not offer to.
 
 **A run is a rehearsal unless you pass `--execute`.** The rehearsal prints the exact command each
-step would run, with `@file` arguments redacted, so the whole sequence can be reviewed before
-anything is written.
+step would run, so the whole sequence can be reviewed before anything is written. It is printed to
+be *reviewed*, which takes two things a bare `' '.join(argv)` does not give:
+
+- **Quoted to be pasted.** Every command is handed to `az` as a list and never goes through a
+  shell, so an argument with a space in it runs correctly and used to *display* as two words —
+  `--location Sweden Central`, which `az` reads as a stray positional. `--backend-model
+  {resource-id:…,priority:0}` was worse: bash brace-expands it into two arguments before `az` sees
+  either. `shlex.quote` is applied per word, so the common case stays bare.
+- **The payload shown, the credential not.** A builder that writes a structured argument to a
+  0600 temporary file leaves the command reading `--foundry @<tempfile>`, and the endpoint, the
+  resource ids and the authentication mode are all in that file. The rehearsal prints it under the
+  command. A provider endpoint that kept APIM's `/openai` suffix — and would have 404'd every
+  inference call — sat behind one of these through a whole rehearsal.
+
+What is printed is the builder's own payload, taken before credentials are resolved: a
+`$secretRef` shows as the reference id, which says *which* credential is wired in without saying
+what it is, a field whose name makes it a credential whatever it looks like (`connectionString`)
+is redacted, and every other string goes through the same literal-secret detector that keeps one
+out of the inventory. The resolved value exists only on an `--execute` run, only between the
+resolution and the file, and is not reachable from the display. Payloads are printed and never
+journalled — printing is bounded by the run that prints it, a file is not — and only on a
+rehearsal: after `--execute` has written, a payload is a disclosure in exchange for a review
+nobody can still act on.
 
 A rehearsal **makes no history**. It records only that it happened, and `--execute` refuses a phase
 that has not been rehearsed (`--skip-rehearsal` overrides). An earlier version recorded a rehearsed
