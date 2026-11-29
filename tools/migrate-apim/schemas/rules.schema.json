@@ -211,7 +211,11 @@
             "userAssignedIdentities": {"$ref": "#/$defs/predicate"},
             "disposition": {
               "$ref": "#/$defs/predicate",
-              "description": "What this migration makes of the fragment. The one predicate here that no record carries: `plan._policy_fragments` works it out, and the selection site says so, because a fragment the target must dissolve is not a fragment nothing includes, and neither is an `include-fragment` naming one this inventory does not hold."
+              "description": "What this migration makes of the fragment. One of the two predicates here that no record carries: `plan._policy_fragments` works it out, and the selection site says so, because a fragment the target must dissolve is not a fragment nothing includes, and neither is an `include-fragment` naming one this inventory does not hold."
+            },
+            "reportsToAppInsights": {
+              "$ref": "#/$defs/predicate",
+              "description": "Whether any logger reports to an Application Insights resource -- naming a `microsoft.insights/components` id, or typed `applicationInsights` and identifying its resource by a credential this tool will not read. `plan._appinsights` works it out, because no single field says it: `loggerType` alone cannot, since `azureMonitor` reports through diagnostic settings, and `resourceId` alone cannot, since an Event Hub logger carries a namespace id there and the property is optional on every type. False is what the live shape that added this predicate looked like, and it is the difference between offering to reuse a resource and sending an operator after one that does not exist."
             }
           }
         },

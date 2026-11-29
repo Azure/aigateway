@@ -942,6 +942,16 @@ other two. The answer decides what `prereq:appinsights-otlp` then asks the admin
 enable the endpoint, or create a resource with it enabled — and the exporter is built from the
 OTLP endpoint the settled decision carries.
 
+**Reuse is offered only when there is something to reuse.** `reuse-appinsights` appears when a
+logger names an Application Insights resource — a `microsoft.insights/components` id, or an
+`applicationInsights` logger identifying it by an instrumentation key this tool will not read.
+Where nothing does, the option is absent rather than merely unproposed and the proposal is
+`gateway-metrics-only`: an `azureMonitor` logger with no `resourceId` reports through the service's
+diagnostic settings, which is not a resource an OTLP endpoint can be enabled on. The item carries
+what was found — the loggers with their type and resource id, and the component ids that resolved —
+so the answer to "is there one?" is in the plan rather than two `az` reads away. It is a fact of
+the source, so a re-plan after the resource appears or goes makes the settled decision `stale`.
+
 The `emit-token-metric` policy item is about its **dimensions**, which do not carry over one for
 one, and nothing else: it stopped doubling as the destination's carrier, because an instance with
 a logger and no such policy had nothing to settle at all, and two carriers for one fact is how

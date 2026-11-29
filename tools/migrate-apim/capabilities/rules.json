@@ -761,8 +761,9 @@
       "rationale": "A policy includes a fragment this inventory does not hold, so what runs at that point is unknown rather than absent. It cannot be accepted as a loss: nobody has read it, so nobody can say what accepting it costs."
     },
     {
-      "id": "structural/loggers",
+      "id": "structural/loggers-appinsights",
       "selects": "apim.loggers",
+      "where": {"reportsToAppInsights": true},
       "verdict": "partial",
       "answer": "choose",
       "capabilityId": "telemetry.create",
@@ -788,6 +789,32 @@
       "rationale": "APIM reports to Azure Application Insights and the gateway exports OpenTelemetry. The only surface both support is the OTLP endpoint on an Application Insights resource. This question asks where that is: reuse the resource APIM already reports to, create a new one for the gateway alone, configure the gateway only, or keep both separate.",
       "note": "The `ApplicationInsights` exporter kind exists in the command but carries nothing across from APIM and is never offered. The mapping requires an explicit OTLP endpoint. When deciding, ask this question before the `emit-token-metric` dimensions question (which is separate).",
       "prerequisiteWhen": ["reuse-appinsights", "new-appinsights"]
+    },
+    {
+      "id": "structural/loggers-no-appinsights",
+      "selects": "apim.loggers",
+      "where": {"reportsToAppInsights": false},
+      "verdict": "partial",
+      "answer": "choose",
+      "capabilityId": "telemetry.create",
+      "options": [
+        {
+          "value": "new-appinsights",
+          "consequence": "Create an Application Insights resource with the OTLP endpoint enabled, for the gateway alone. With nothing to reuse it is the only way gateway telemetry reaches Application Insights at all, and nothing that exists today reports into it."
+        },
+        {
+          "value": "gateway-metrics-only",
+          "consequence": "No exporter. The gateway's own metrics are the only telemetry, and nothing reports into Application Insights -- which is already the case here."
+        },
+        {
+          "value": "retain-in-apim",
+          "consequence": "Keep this workload on APIM, reporting wherever its loggers reach today."
+        }
+      ],
+      "proposal": "gateway-metrics-only",
+      "rationale": "Something here is configured to report telemetry, but nothing names an Application Insights resource: an `azureMonitor` logger reports through the service's diagnostic settings, and an `emit-token-metric` policy names no sink of its own. Neither is a component an OTLP endpoint can be enabled on, and that endpoint is the only surface the gateway's exporter can reach, so there is nothing here to reuse. The gateway's own metrics are what the migration produces unless an Application Insights resource is created for it.",
+      "note": "`reuse-appinsights` is absent rather than merely unproposed: the resource it reuses does not exist, and an option the operator cannot take costs more than one never offered -- the live run that produced this rule spent two further reads establishing that the proposal was empty. The live shape was one `azureMonitor` logger with `resourceId: null`, no Application Insights component in the resource group, and no diagnostic settings on the service.",
+      "prerequisiteWhen": ["new-appinsights"]
     },
     {
       "id": "structural/identity-userassignedidentities",

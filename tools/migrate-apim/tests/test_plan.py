@@ -1530,17 +1530,39 @@ class TestWhichApplicationInsightsIsAQuestion:
 
     ITEM = "item:telemetry/destination"
 
-    def test_the_plan_asks_which_resource(self, plan):
-        item = next(i for i in plan["items"] if i["id"] == self.ITEM)
+    # Where APIM names an Application Insights resource: on the logger. The
+    # shipped fixture names one nowhere -- it reports through an
+    # `emit-token-metric` policy and has no loggers at all -- so a source that
+    # can be offered `reuse-appinsights` has to be built for the tests that are
+    # about the choosing rather than about the offering.
+    COMPONENT = ("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-apim"
+                 "/providers/Microsoft.Insights/components/apim-insights")
+
+    @classmethod
+    def reporting_to_appinsights(cls, inventory):
+        import copy
+
+        source = copy.deepcopy(inventory)
+        source["apim"]["loggers"] = [{
+            "name": "appinsights", "loggerType": "applicationInsights",
+            "resourceId": cls.COMPONENT, "isBuffered": True,
+            "credentialsReferenced": ["nv:appinsights-key"],
+        }]
+        return source
+
+    def test_the_plan_asks_which_resource(self, inventory, capabilities):
+        built = build_plan(self.reporting_to_appinsights(inventory), capabilities)
+        item = next(i for i in built["items"] if i["id"] == self.ITEM)
         assert item["status"] == "needs-decision"
         assert item["kind"] == "choose"
         assert item["proposal"] == "reuse-appinsights"
         assert {o["value"] for o in item["options"]} == {
             "reuse-appinsights", "new-appinsights", "gateway-metrics-only", "retain-in-apim"}
 
-    def test_each_option_says_what_it_changes(self, plan):
+    def test_each_option_says_what_it_changes(self, inventory, capabilities):
         """Both are free; they differ in what they disturb."""
-        item = next(i for i in plan["items"] if i["id"] == self.ITEM)
+        built = build_plan(self.reporting_to_appinsights(inventory), capabilities)
+        item = next(i for i in built["items"] if i["id"] == self.ITEM)
         options = {o["value"]: o["consequence"] for o in item["options"]}
         assert "other workloads may share" in options["reuse-appinsights"]
         assert "rebuilt" in options["new-appinsights"]
@@ -1558,7 +1580,7 @@ class TestWhichApplicationInsightsIsAQuestion:
                                     if "emit-token-metric" not in e["name"]]
         built = build_plan(logged, capabilities)
         item = next(i for i in built["items"] if i["id"] == self.ITEM)
-        assert item["evidence"]["apimLoggers"] == ["azuremonitor"]
+        assert [logger["name"] for logger in item["evidence"]["apimLoggers"]] == ["azuremonitor"]
 
     def test_the_metric_policy_no_longer_doubles_as_the_destination(self, plan):
         """It is about dimensions; two carriers for one fact is how they drift."""
@@ -1610,16 +1632,21 @@ class TestWhichApplicationInsightsIsAQuestion:
     def test_a_destination_that_needs_no_endpoint_withdraws_the_prerequisite(
         self, inventory, capabilities, decision
     ):
-        """Two of the four destinations touch an Application Insights resource
-        and two do not. Asking an administrator to enable an OTLP endpoint for a
-        plan that will never export to one is work invented by the tool."""
+        """Some destinations touch an Application Insights resource and the rest
+        do not. Asking an administrator to enable an OTLP endpoint for a plan
+        that will never export to one is work invented by the tool."""
         assert not self._asks_for_the_endpoint(
             self._settled_on(inventory, capabilities, decision))
 
     @pytest.mark.parametrize("decision", ["reuse-appinsights", "new-appinsights"])
     def test_a_destination_that_needs_one_still_asks(self, inventory, capabilities, decision):
+        # Reuse is settled against a source that has something to reuse: it is
+        # not an option anywhere else, and settling an item on an answer it
+        # never offered proves nothing about what the plan asks for.
+        source = (self.reporting_to_appinsights(inventory)
+                  if decision == "reuse-appinsights" else inventory)
         assert self._asks_for_the_endpoint(
-            self._settled_on(inventory, capabilities, decision))
+            self._settled_on(source, capabilities, decision))
 
     def test_an_undecided_plan_still_asks(self, plan):
         """Nothing is ruled out yet, and the endpoint takes an administrator and
@@ -1627,10 +1654,174 @@ class TestWhichApplicationInsightsIsAQuestion:
         assert self._asks_for_the_endpoint(plan)
 
     def test_which_destinations_need_it_is_the_rule_s_to_say(self, capabilities):
-        rule = next(r for r in capabilities.structural_rules()
-                    if r["selects"] == plan_mod.STRUCTURAL_TELEMETRY.selects)
-        assert set(rule["prerequisiteWhen"]) == {"reuse-appinsights", "new-appinsights"}
-        assert set(rule["prerequisiteWhen"]) <= {o["value"] for o in rule["options"]}
+        """Both rules, because the answer differs with what the source reports
+        to: withdrawing `reuse-appinsights` from the options has to withdraw it
+        from the prerequisite too, or the plan names a prerequisite for an
+        answer it will not accept."""
+        rules = [r for r in capabilities.structural_rules()
+                 if r["selects"] == plan_mod.STRUCTURAL_TELEMETRY.selects]
+        needed = {r["where"]["reportsToAppInsights"]: set(r["prerequisiteWhen"]) for r in rules}
+        assert needed == {
+            True: {"reuse-appinsights", "new-appinsights"},
+            False: {"new-appinsights"},
+        }
+        for rule in rules:
+            assert set(rule["prerequisiteWhen"]) <= {o["value"] for o in rule["options"]}
+
+
+class TestAResourceThatIsNotThereIsNotOfferedForReuse:
+    """`reuse-appinsights` was proposed without anything to reuse.
+
+    The lab 17 source had one logger -- `azureMonitor`, `resourceId: null` --
+    no Application Insights component in the resource group, and no diagnostic
+    settings on the service. The plan proposed enabling the OTLP endpoint on
+    "the Application Insights resource APIM already reports to", and the agent
+    driving the migration spent two further reads establishing that there was
+    no such resource before it could tell the operator anything.
+
+    The null `resourceId` was in the inventory the whole time, so the proposal
+    was derivable and wrong: an option the operator cannot take costs more than
+    one never offered.
+    """
+
+    ITEM = "item:telemetry/destination"
+    COMPONENT = TestWhichApplicationInsightsIsAQuestion.COMPONENT
+
+    @staticmethod
+    def _with_loggers(inventory, loggers, *, keep_metric_policy=True):
+        import copy
+
+        source = copy.deepcopy(inventory)
+        source["apim"]["loggers"] = loggers
+        if not keep_metric_policy:
+            for document in source["apim"]["policies"]:
+                document["elements"] = [e for e in document.get("elements") or []
+                                        if "emit-token-metric" not in e["name"]]
+        return source
+
+    # The live shape, field for field.
+    LIVE = [{"name": "azuremonitor", "loggerType": "azureMonitor", "resourceId": None,
+             "isBuffered": True, "credentialsReferenced": []}]
+
+    def _item(self, inventory, capabilities, loggers, **kwargs):
+        built = build_plan(self._with_loggers(inventory, loggers, **kwargs), capabilities)
+        return next(i for i in built["items"] if i["id"] == self.ITEM)
+
+    def test_the_option_is_gone_when_nothing_names_a_resource(self, inventory, capabilities):
+        item = self._item(inventory, capabilities, self.LIVE, keep_metric_policy=False)
+        assert {o["value"] for o in item["options"]} == {
+            "new-appinsights", "gateway-metrics-only", "retain-in-apim"}
+
+    def test_the_proposal_moves_to_one_the_operator_can_take(self, inventory, capabilities):
+        """Telemetry is configured and landing nowhere the gateway can follow,
+        so the gateway's own metrics are what this migration produces."""
+        item = self._item(inventory, capabilities, self.LIVE, keep_metric_policy=False)
+        assert item["proposal"] == "gateway-metrics-only"
+        assert item["proposal"] in {o["value"] for o in item["options"]}
+
+    def test_the_rationale_stops_claiming_apim_reports_to_application_insights(
+        self, inventory, capabilities
+    ):
+        item = self._item(inventory, capabilities, self.LIVE, keep_metric_policy=False)
+        assert "APIM reports to Azure Application Insights" not in item["rationale"]
+        assert "nothing names an Application Insights resource" in item["rationale"]
+
+    def test_the_evidence_says_what_was_found(self, inventory, capabilities):
+        """A list of names sent the agent back to Azure to find out whether the
+        proposal meant anything. The answer is the item's to carry."""
+        item = self._item(inventory, capabilities, self.LIVE, keep_metric_policy=False)
+        assert item["evidence"]["reportsToAppInsights"] is False
+        assert item["evidence"]["appInsightsComponentIds"] == []
+        assert item["evidence"]["apimLoggers"] == [
+            {"name": "azuremonitor", "loggerType": "azureMonitor", "resourceId": None}]
+
+    def test_an_event_hub_is_not_a_resource_to_reuse(self, inventory, capabilities):
+        """A logger's `resourceId` is a log target of some kind, not a component.
+        Read as merely non-empty, a namespace id would offer reuse of an Event
+        Hub as though an OTLP endpoint could be enabled on it."""
+        item = self._item(inventory, capabilities, [
+            *self.LIVE,
+            {"name": "events", "loggerType": "azureEventHub", "isBuffered": True,
+             "resourceId": "/subscriptions/0/resourceGroups/rg/providers/"
+                           "Microsoft.EventHub/namespaces/apim-events",
+             "credentialsReferenced": ["nv:eh-connection"]},
+        ], keep_metric_policy=False)
+        assert "reuse-appinsights" not in {o["value"] for o in item["options"]}
+        assert item["evidence"]["appInsightsComponentIds"] == []
+
+    def test_a_metric_policy_reporting_nowhere_is_the_same_answer(self, inventory, capabilities):
+        """`emit-token-metric` names no sink of its own: the logger does, and
+        this source has none. There is still nothing to reuse."""
+        item = self._item(inventory, capabilities, [])
+        assert "reuse-appinsights" not in {o["value"] for o in item["options"]}
+        assert item["proposal"] == "gateway-metrics-only"
+
+    def test_the_administrator_is_asked_to_create_one(self, inventory, capabilities):
+        """The prerequisite stands -- `new-appinsights` is still on offer -- but
+        enabling the endpoint "on the resource APIM reports to" names a resource
+        that is not there."""
+        built = build_plan(
+            self._with_loggers(inventory, self.LIVE, keep_metric_policy=False), capabilities)
+        prereq = next(p for p in built["prerequisites"] if p["id"] == "prereq:appinsights-otlp")
+        assert prereq["summary"].startswith("Create an Application Insights resource")
+
+    # ------------------------------------------------- and the case that does
+
+    REUSABLE = [{"name": "appinsights", "loggerType": "applicationInsights",
+                 "resourceId": COMPONENT, "isBuffered": True,
+                 "credentialsReferenced": ["nv:appinsights-key"]}]
+
+    def test_a_logger_naming_a_component_is_still_offered_reuse(self, inventory, capabilities):
+        item = self._item(inventory, capabilities, self.REUSABLE, keep_metric_policy=False)
+        assert item["proposal"] == "reuse-appinsights"
+        assert {o["value"] for o in item["options"]} == {
+            "reuse-appinsights", "new-appinsights", "gateway-metrics-only", "retain-in-apim"}
+
+    def test_the_component_it_found_is_the_evidence(self, inventory, capabilities):
+        """The id, so whoever enables the endpoint runs the command against the
+        resource the plan meant rather than the one they went looking for."""
+        item = self._item(inventory, capabilities, self.REUSABLE, keep_metric_policy=False)
+        assert item["evidence"]["appInsightsComponentIds"] == [self.COMPONENT]
+        assert item["evidence"]["reportsToAppInsights"] is True
+
+    def test_a_resource_named_only_by_a_credential_still_counts(self, inventory, capabilities):
+        """`resourceId` is optional on every logger type, and an
+        `applicationInsights` logger is as often identified by an instrumentation
+        key -- a named value this tool will not read. The resource is there and
+        the operator can name it, so the choice is theirs to make."""
+        item = self._item(inventory, capabilities, [
+            {"name": "appinsights", "loggerType": "applicationInsights", "resourceId": None,
+             "isBuffered": True, "credentialsReferenced": ["nv:appinsights-key"]},
+        ], keep_metric_policy=False)
+        assert "reuse-appinsights" in {o["value"] for o in item["options"]}
+        assert item["evidence"]["appInsightsComponentIds"] == []
+
+    def test_the_prerequisite_is_still_to_enable_it_on_what_is_there(
+        self, inventory, capabilities
+    ):
+        built = build_plan(
+            self._with_loggers(inventory, self.REUSABLE, keep_metric_policy=False), capabilities)
+        prereq = next(p for p in built["prerequisites"] if p["id"] == "prereq:appinsights-otlp")
+        assert prereq["summary"].startswith("Enable the OTLP endpoint")
+
+    def test_a_decision_settled_on_reuse_reopens_when_the_resource_goes(
+        self, inventory, capabilities
+    ):
+        """The options are part of what makes an answer valid, so a re-plan
+        against a source that no longer names a component asks again rather than
+        carrying forward a decision nothing can be applied for."""
+        first = build_plan(
+            self._with_loggers(inventory, self.REUSABLE, keep_metric_policy=False), capabilities)
+        for item in first["items"]:
+            if item["id"] == self.ITEM:
+                item["status"] = "adapted"
+                item["decision"] = "reuse-appinsights"
+        second = build_plan(
+            self._with_loggers(inventory, self.LIVE, keep_metric_policy=False),
+            capabilities, previous=first)
+        item = next(i for i in second["items"] if i["id"] == self.ITEM)
+        assert item["status"] == "stale"
+        assert item["staleReason"] == "The options for this item changed."
 
 
 class TestWhatWillNotTravelIsSaidWhileItIsStillAQuestion:

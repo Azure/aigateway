@@ -2164,34 +2164,32 @@
     "decidedAgainst": null,
     "decision": null,
     "evidence": {
-     "apimLoggers": []
+     "apimLoggers": [],
+     "appInsightsComponentIds": [],
+     "reportsToAppInsights": false
     },
     "id": "item:telemetry/destination",
     "kind": "choose",
     "memberDigests": {
-     "item:telemetry/destination": "sha256:44a76fab9f244e58d38ac8c4e3594b470748a2047f93320859ed42b7dc0626f0"
+     "item:telemetry/destination": "sha256:693f7a2b73205afaa7d61d066728c787aed1571ca9c705b9548e26d3f7de490a"
     },
     "options": [
      {
-      "consequence": "Enable the OTLP endpoint on the Application Insights resource APIM already reports to. Both products' telemetry stays in one place, and enabling it changes a resource other workloads may share.",
-      "value": "reuse-appinsights"
-     },
-     {
-      "consequence": "Create an Application Insights resource with the OTLP endpoint enabled, for the gateway alone. Nothing shared changes; existing dashboards and alerts do not cover the gateway until they are rebuilt.",
+      "consequence": "Create an Application Insights resource with the OTLP endpoint enabled, for the gateway alone. With nothing to reuse it is the only way gateway telemetry reaches Application Insights at all, and nothing that exists today reports into it.",
       "value": "new-appinsights"
      },
      {
-      "consequence": "No exporter. The gateway's own metrics are the only telemetry, and nothing reports into Application Insights.",
+      "consequence": "No exporter. The gateway's own metrics are the only telemetry, and nothing reports into Application Insights -- which is already the case here.",
       "value": "gateway-metrics-only"
      },
      {
-      "consequence": "Keep this workload on APIM, reporting as it does now.",
+      "consequence": "Keep this workload on APIM, reporting wherever its loggers reach today.",
       "value": "retain-in-apim"
      }
     ],
-    "proposal": "reuse-appinsights",
-    "rationale": "APIM reports to Azure Application Insights and the gateway exports OpenTelemetry. The only surface both support is the OTLP endpoint on an Application Insights resource. This question asks where that is: reuse the resource APIM already reports to, create a new one for the gateway alone, configure the gateway only, or keep both separate.",
-    "shapeDigest": "sha256:854c72016c08b472de7d7001c715feb13e9ba64c50b9308bc40d14e398f00f07",
+    "proposal": "gateway-metrics-only",
+    "rationale": "Something here is configured to report telemetry, but nothing names an Application Insights resource: an `azureMonitor` logger reports through the service's diagnostic settings, and an `emit-token-metric` policy names no sink of its own. Neither is a component an OTLP endpoint can be enabled on, and that endpoint is the only surface the gateway's exporter can reach, so there is nothing here to reuse. The gateway's own metrics are what the migration produces unless an Application Insights resource is created for it.",
+    "shapeDigest": "sha256:c8f95a2f613ce54d347182a245b03e4c7513a0aed4e37ead7b436214cedd504f",
     "source": {
      "aspect": "destination",
      "assetId": null,
@@ -2316,7 +2314,7 @@
     "detail": "APIM sends telemetry to Azure Application Insights; AI Gateway sends it through an OpenTelemetry exporter. The only surface both support is the OTLP endpoint on the Application Insights resource, which is off until someone turns it on. Enable it on the existing resource, or create one with it enabled, then settle the telemetry item on an OpenTelemetry exporter pointed at it. Without that endpoint there is no path at all, and the gateway's own metrics are the only telemetry the migration produces. The resource id is the Application Insights component's -- the APIM logger names it when there is one to reuse, and `az monitor app-insights component show --query id -o tsv` gives it for one you just created. A component with OTLP off returns null for OTLPMetricsEndpoint, which says the feature is unset rather than unavailable; it is absent from the portal blade and from `component update`, but it is an ARM property. If your shell mangles the inline JSON, write the body to a file and pass `--body @file`.",
     "id": "prereq:appinsights-otlp",
     "owner": "azure-administrator",
-    "summary": "Enable the OTLP endpoint on the Application Insights resource APIM reports to"
+    "summary": "Create an Application Insights resource with the OTLP endpoint enabled"
    },
    {
     "commands": [

@@ -205,8 +205,18 @@ STRUCTURAL_WORKSPACE = _structural_selector("apim.workspaces[]", "workspace", re
 STRUCTURAL_SUBSCRIPTIONS = _structural_selector(
     "apim.subscriptions", "subscriptions", reads=_DECIDED,
 )
-STRUCTURAL_TELEMETRY = _structural_selector(
-    "apim.loggers", "telemetry", reads=(*_DECIDED, "capabilityId", "prerequisiteWhen"),
+# Not built by the helper above, because this branch dispatches on a key:
+# which options exist depends on what the source reports to. `reuse-appinsights`
+# reuses a resource, and an instance whose only logger is `azureMonitor` with no
+# `resourceId` has none to reuse -- offered it anyway, the operator goes looking
+# for a component that is not there. The reading is the planner's, since no
+# field says it, so it is a `where` key and not a path segment.
+STRUCTURAL_TELEMETRY = selector(
+    "structural", selects="apim.loggers", keys=("reportsToAppInsights",),
+    values={"reportsToAppInsights": (True, False)},
+    computed=("reportsToAppInsights",),
+    site="plan._structural telemetry",
+    reads=(*_DECIDED, "capabilityId", "prerequisiteWhen"),
 )
 STRUCTURAL_CERTIFICATES = _structural_selector(
     "apim.certificates", "certificates",
@@ -249,6 +259,11 @@ ADAPTED = "adapted"
 
 # The one item that decides where gateway telemetry reports.
 _TELEMETRY_ITEM = "item:telemetry/destination"
+
+# How an Application Insights component is told from anything else an APIM
+# logger can point at. Matched lowercased: ARM returns the provider namespace
+# with whatever casing the resource was created with.
+_APPINSIGHTS_COMPONENT = "/providers/microsoft.insights/components/"
 
 # Which `collect` flag turns a deliberate skip back on. Naming the flag is the
 # difference between an unknown an operator can resolve and one they can only
@@ -1856,25 +1871,47 @@ class PlanBuilder:
 
         if self._reports_telemetry():
             # The options are spelled out in rules.json rather than here, because
-            # these four differ in what they *disturb* rather than in what they
-            # cost, and that is mapping knowledge: one touches a resource other
+            # they differ in what they *disturb* rather than in what they cost,
+            # and that is mapping knowledge: one touches a resource other
             # workloads may be reading, the next leaves every existing dashboard
-            # pointing at a gateway that no longer reports to it.
-            rule = STRUCTURAL_TELEMETRY.decide(structural) or {}
-            loggers = [
-                logger.get("name") for logger in
-                (self.inventory.get("apim") or {}).get("loggers") or []
-            ]
+            # pointing at a gateway that no longer reports to it. Which of them
+            # exist is the same kind of knowledge, so it is two rules in the file
+            # and one reading passed to them.
+            reports_to = self._reports_to_appinsights()
+            rule = STRUCTURAL_TELEMETRY.decide(
+                structural, reportsToAppInsights=reports_to,
+            ) or {}
             self._add(
                 item_id=_TELEMETRY_ITEM,
                 source={"assetId": None, "assetKind": "telemetry", "aspect": "destination"},
                 kind=rule.get("answer", "choose"),
                 verdict=rule.get("verdict", "partial"),
                 capability_id=rule.get("capabilityId", "telemetry.create"),
-                proposal=rule.get("proposal", "reuse-appinsights"),
+                # The default is the destination that needs nothing to exist. It
+                # is reached only if the rules go missing, and a default of
+                # `reuse-appinsights` would then be the defect this branch was
+                # built to stop: a proposal to reuse whatever happens to be there.
+                proposal=rule.get("proposal", "gateway-metrics-only"),
                 rationale=rule.get("rationale", ""),
                 options=_options_of(rule),
-                evidence={"apimLoggers": loggers},
+                # What was found, not only what it was called. Whoever settles
+                # this item asks one question -- is there an Application Insights
+                # resource to point the exporter at -- and a list of logger names
+                # answers it for nobody: the live run that moved this had to read
+                # the component and the diagnostic settings back out of Azure to
+                # find out that the answer was no.
+                evidence={
+                    "apimLoggers": [
+                        {
+                            "name": logger.get("name"),
+                            "loggerType": logger.get("loggerType"),
+                            "resourceId": logger.get("resourceId"),
+                        }
+                        for logger in self._loggers()
+                    ],
+                    "reportsToAppInsights": reports_to,
+                    "appInsightsComponentIds": self._appinsights_components(),
+                },
                 target=_objects_or_none("telemetry.create",
                                         self._telemetry_objects(_TELEMETRY_ITEM)),
                 blocking=False,
@@ -1996,17 +2033,62 @@ class PlanBuilder:
                 blocking=False,
             )
 
+    def _loggers(self) -> list[dict[str, Any]]:
+        """APIM's loggers, as the collector wrote them down."""
+        return (self.inventory.get("apim") or {}).get("loggers") or []
+
+    def _appinsights_components(self) -> list[str]:
+        """Every Application Insights component an APIM logger names.
+
+        The component and not the logger, because that is what the decision
+        needs: `reuse-appinsights` means enabling the OTLP endpoint on a
+        resource, so the question is which resource there is to enable it on.
+        A logger's `resourceId` is the only place the inventory records one, and
+        the segment is matched rather than the id merely being non-empty --
+        `resourceId` is where an `azureEventHub` logger carries its namespace,
+        and an Event Hub is not a component anything can be enabled on.
+        """
+        return sorted({
+            logger["resourceId"] for logger in self._loggers()
+            if _APPINSIGHTS_COMPONENT in str(logger.get("resourceId") or "").lower()
+        })
+
+    def _reports_to_appinsights(self) -> bool:
+        """Whether there is an Application Insights resource here to reuse at all.
+
+        Wider than naming a component, deliberately: an `applicationInsights`
+        logger identifies its resource by an instrumentation key or a connection
+        string as often as by a resource id, and both are named values this tool
+        will not read. The resource exists and the operator can name it, so
+        reusing it is a choice they can take even though the plan cannot fill
+        the id in for them.
+
+        What the live shape that moved this had was neither -- one `azureMonitor`
+        logger with `resourceId: null`, which reports through the service's
+        diagnostic settings and so names no Application Insights at all. Reading
+        that as a resource to reuse is how a plan comes to propose enabling an
+        endpoint on something that does not exist.
+        """
+        return bool(self._appinsights_components()) or any(
+            str(logger.get("loggerType") or "").lower() == "applicationinsights"
+            for logger in self._loggers()
+        )
+
     def _reports_telemetry(self) -> bool:
         """Whether anything here was reporting telemetry that has to find a new home.
 
         Either signal is enough and neither implies the other: a logger is the
         service-wide sink, while an `emit-token-metric` policy is an API asking
         for dimensions on it. An instance can carry one without the other.
+
+        Wider than `_reports_to_appinsights`, and a different question: this one
+        asks whether the item is raised, that one asks what the item may offer.
+        An `azureMonitor` logger reports telemetry the migration has to answer
+        for, and offers nothing to reuse while doing it.
         """
-        loggers = (self.inventory.get("apim") or {}).get("loggers") or []
         if any(
             str(logger.get("loggerType") or "").lower() in {"applicationinsights", "azuremonitor"}
-            for logger in loggers
+            for logger in self._loggers()
         ):
             return True
         # Read from the source rather than from the items built so far: the item
@@ -2068,11 +2150,20 @@ class PlanBuilder:
                 ),
             })
         settled = self._settled_value(_TELEMETRY_ITEM)
-        # Two of the four destinations create or touch an Application Insights
-        # resource, and two do not. Which is which is mapping knowledge, so the
-        # rule says it; until the item is settled nothing is ruled out and the
-        # administrator still has to know. An unsettled plan asks.
-        telemetry_rule = STRUCTURAL_TELEMETRY.decide(self.caps.structural_rules()) or {}
+        reuse_possible = self._reports_to_appinsights()
+        # Some of the destinations create or touch an Application Insights
+        # resource and the rest do not. Which is which is mapping knowledge, so
+        # the rule says it; until the item is settled nothing is ruled out and
+        # the administrator still has to know. An unsettled plan asks.
+        #
+        # Decided with the same reading the item was built from. Asked without
+        # it, every predicate is tested against nothing, and the rule that
+        # answers is the one for a source reporting to no Application Insights
+        # -- so an instance that has one would be told its prerequisite
+        # withdraws on `reuse-appinsights`, the one answer that needs it most.
+        telemetry_rule = STRUCTURAL_TELEMETRY.decide(
+            self.caps.structural_rules(), reportsToAppInsights=reuse_possible,
+        ) or {}
         needs_endpoint = telemetry_rule.get("prerequisiteWhen")
         if self._reports_telemetry() and (
             settled is None or not needs_endpoint or settled in needs_endpoint
@@ -2117,9 +2208,13 @@ class PlanBuilder:
                         ),
                     },
                 ],
+                # Creating one is also what an unsettled item asks for when the
+                # source reports to no Application Insights: there is no
+                # resource to enable the endpoint on, and naming one anyway
+                # sends the administrator looking for it.
                 "summary": (
                     "Create an Application Insights resource with the OTLP endpoint enabled"
-                    if settled == "new-appinsights" else
+                    if settled == "new-appinsights" or not reuse_possible else
                     "Enable the OTLP endpoint on the Application Insights resource APIM reports to"
                 ),
                 # The one fact that makes this mapping possible, and it is in
@@ -2490,6 +2585,12 @@ class PlanBuilder:
                 continue
             decision = item.get("decision")
             value = decision.get("value") if isinstance(decision, dict) else decision
+            # The two answers that build an exporter, whichever of them the item
+            # offered. Not `prerequisiteWhen`, which answers a neighbouring
+            # question -- what the administrator still has to do -- and narrows
+            # when `reuse-appinsights` is withdrawn: a decision settled on an
+            # answer the item no longer offers still commits to an exporter, and
+            # is exactly the one that should be told it carries no endpoint.
             if value not in {"reuse-appinsights", "new-appinsights"}:
                 continue
             item["needsFact"] = {
