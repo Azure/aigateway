@@ -656,7 +656,7 @@ Assets
   1 MCP servers
       learn-mcp [passthrough, confidence=high] tools=3 upstream=1
   0 A2A agents
-  0 APIs excluded as non-AI
+  2 APIs on the service, 2 inventoried, 0 not
 
 Secrets
   3 references, 3 retrievable automatically, 0 needing manual re-provisioning
@@ -699,21 +699,18 @@ migrate-apim plan --inventory inventory.json -o plan.json
 note: this plan says nothing about where it deploys, and `apply` refuses without it.
       Re-run with --target /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/aigateways/<gateway>
 Migration plan: apim-contoso-<suffix>
-  10 items against CLI 1.0.0b31 (declared, not probed)
+  10 items against catalog 1.0.0b31 (declared, installed CLI not probed)
   6 needs-decision, 4 ready
 
 Needs a decision (6, 3 blocking)
-  accept-loss: 1
-  name: 1
-  reduce-surface: 1
-  scope: 1
-  translate: 2
-    ! [reduce-surface] model:azure-openai -> proposal=split of split/inference-only/retain-in-apim/block
-      [name] model:azure-openai -> proposal=use-model-names of use-model-names/override
-      [translate] policy:llm-token-limit -> proposal=identity of identity/ipAddress/identity+ipAddress/pooled
-    ! [accept-loss] policy:set-header -> proposal=accept of accept/compensate/retain-in-apim/block
-    ! [scope] access:subscriptions -> proposal=entra-rbac of gateway-key-per-consumer/entra-rbac/retain-in-apim
-      [translate] telemetry:destination -> proposal=reuse-appinsights of reuse-appinsights/new-appinsights/gateway-metrics-only/retain-in-apim
+  choose: 5
+  supply: 1
+    ! [choose] model:azure-openai/publishedSurface -> proposal=split of split/inference-only/retain-in-apim/block
+      [supply] model:azure-openai/aliasNames -> proposal=use-model-names of use-model-names/override
+    ! [choose] policy/set-header -> proposal=accept of accept/compensate/retain-in-apim/block
+      [choose] policy/llm-token-limit -> proposal=identity of identity/ipAddress/identity+ipAddress/pooled
+    ! [choose] access/subscriptions -> proposal=entra-rbac of gateway-key-per-consumer/entra-rbac/retain-in-apim
+      [choose] telemetry/destination -> proposal=gateway-metrics-only of new-appinsights/gateway-metrics-only/retain-in-apim
 
 Ready to execute (4)
     identity.assign: identity [gatewayIdentity]
@@ -723,30 +720,33 @@ Ready to execute (4)
 
 Manual prerequisites (4)
   [azure-administrator] Grant the gateway identity data-plane access on each Foundry account
-  [azure-administrator] Enable the OTLP endpoint on the Application Insights resource APIM reports to
+  [azure-administrator] Create an Application Insights resource with the OTLP endpoint enabled
   [azure-administrator] Assign callers AI Gateway Models User / Tools User at the right scope
   [migrate-apim] Preflight the target name against Microsoft.ApiManagement/service
 
-Wrote plan.json (28,110 bytes)
+Wrote plan.json (30,972 bytes)
 ```
 
 A `!` marks a blocking item: nothing gets built until you settle it. Each item in `plan.json` has a `rationale`,
-its `options` with their consequences, and a `proposal`. Your agent presents them with its recommendation. This
-lab settles them as follows:
+its `options` with their consequences, and a `proposal`. Your agent presents them with its recommendation.
+`summary` reads a plan as well as an inventory: `migrate-apim summary plan.json --unsettled` prints every open
+item in full, and `migrate-apim summary plan.json --item publishedSurface` prints one, named the way the short
+list above prints it. This lab settles them as follows:
 
 | Item | Why it needs a decision | Options | This lab's choice |
 |---|---|---|---|
-| `model:azure-openai`, published surface | 2 of the 3 operations map to the gateway's routes: image generation has no target | `split`, `inference-only`, `retain-in-apim`, `block` | `split`: chat completions and embeddings move, image generation stays on API Management |
-| `model:azure-openai`, alias names | Apps send the alias as `model`, and API Management has none | `use-model-names`, `override` | `use-model-names`: apps keep sending `gpt-5-mini` |
-| `policy:llm-token-limit` | API Management counts tokens by subscription, and the gateway by identity, IP address, both, or one pool. `estimate-prompt-tokens` and `remaining-tokens-header-name` have no equivalent | `identity`, `ipAddress`, `identity+ipAddress`, `pooled` | `identity`: each key or Entra identity gets 5,000 tokens a minute |
-| `policy:set-header` | The gateway doesn't rewrite requests, so the `x-caller-app` header is lost | `accept`, `compensate`, `retain-in-apim`, `block` | `accept`: the sample's backend doesn't read the header |
-| `access:subscriptions` | Gateway keys are gateway-wide, and no key value can be imported, so every caller gets a new credential | `gateway-key-per-consumer`, `entra-rbac`, `retain-in-apim` | `gateway-key-per-consumer`: a key named after the `ticket-app` subscription |
-| `telemetry:destination` | API Management reports to Application Insights, and the gateway exports OpenTelemetry | `reuse-appinsights`, `new-appinsights`, `gateway-metrics-only`, `retain-in-apim` | `gateway-metrics-only`: the gateway's built-in metrics, with nothing to set up |
+| `model:azure-openai/publishedSurface` | 1 of the 3 operations moves: image generation has no route on the gateway, and no model behind the API serves embeddings | `split`, `inference-only`, `retain-in-apim`, `block` | `split`: chat completions moves, image generation and embeddings stay on API Management |
+| `model:azure-openai/aliasNames` | Apps send the alias as `model`, and API Management has none | `use-model-names`, `override` | `use-model-names`: apps keep sending `gpt-5-mini` |
+| `policy/set-header` | The gateway doesn't rewrite requests, so the `x-caller-app` header is lost | `accept`, `compensate`, `retain-in-apim`, `block` | `accept`: the sample's backend doesn't read the header |
+| `policy/llm-token-limit` | API Management counts tokens by subscription, and the gateway by identity, IP address, both, or one pool. `estimate-prompt-tokens` and `remaining-tokens-header-name` have no equivalent | `identity`, `ipAddress`, `identity+ipAddress`, `pooled` | `identity`: each key or Entra identity gets 5,000 tokens a minute |
+| `access/subscriptions` | Gateway keys are gateway-wide, and no key value can be imported, so every caller gets a new credential | `gateway-key-per-consumer`, `entra-rbac`, `retain-in-apim` | `gateway-key-per-consumer`: a key named after the `ticket-app` subscription |
+| `telemetry/destination` | Something reports telemetry, but nothing names an Application Insights resource: the `azureMonitor` logger reports through diagnostic settings, so there's no component to enable an OTLP endpoint on | `new-appinsights`, `gateway-metrics-only`, `retain-in-apim` | `gateway-metrics-only`: the gateway's built-in metrics, with nothing to set up |
 
 Your agent may recommend otherwise, and for production it should. When this lab was tested, the agent recommended
 `entra-rbac`, so that callers sign in instead of holding keys, `compensate` or `retain-in-apim` for the header,
-and `new-appinsights`, so that no shared resource changes. The lab picks keys and built-in metrics to stay
-self-contained: [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) and
+and `new-appinsights`, which is the only option that gets gateway telemetry into Application Insights at all. The
+lab picks keys and built-in metrics to stay self-contained:
+[Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) and
 [Attribute tokens and cost with OpenTelemetry](../14-otel-chargeback/README.md) cover the other options.
 
 Tell your agent your decisions, and it records them. It sets only each item's `status` to `adapted` and its
@@ -811,8 +811,8 @@ It prints the six items that it settled:
 ```text
 📝 item:model/azure-openai/surface: split
 📝 item:model/azure-openai/aliasNames: use-model-names
-📝 item:policy/52c23f672ef3: identity
-📝 item:policy/800b18024fa2: accept
+📝 item:policy/da79943af481: accept
+📝 item:policy/ea1ffb3ae788: identity
 📝 item:access/subscriptions: gateway-key-per-consumer
 📝 item:telemetry/destination: gateway-metrics-only
 ```
@@ -843,7 +843,7 @@ migrate-apim plan --inventory inventory.json -o plan.json
 note: this plan says nothing about where it deploys, and `apply` refuses without it.
       Re-run with --target /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/aigateways/<gateway>
 Migration plan: apim-contoso-<suffix>
-  10 items against CLI 1.0.0b31 (declared, not probed)
+  10 items against catalog 1.0.0b31 (declared, installed CLI not probed)
   6 adapted, 4 ready
 
 Needs a decision (0, 0 blocking)
@@ -859,19 +859,19 @@ Manual prerequisites (3)
   [azure-administrator] Assign callers AI Gateway Models User / Tools User at the right scope
   [migrate-apim] Preflight the target name against Microsoft.ApiManagement/service
 
-Wrote plan.json (30,035 bytes)
+Wrote plan.json (31,706 bytes)
 ```
 
 Nothing needs a decision anymore, so every asset is ready to migrate:
 
 - **Ready** items map one to one: the gateway's identity, the Foundry provider, the `gpt-5-mini` model, and the
   `learn-mcp` MCP server.
-- **Adapted** items, which `plan.json` holds but the summary doesn't list, carry your decisions: the chat completions and embeddings routes under the alias `gpt-5-mini`,
-  the token limit for each identity, and the `ticket-app` key. The header and the image generation operation stay
-  behind, as decided.
-- **Manual prerequisites** are what only an administrator can do, outside the gateway. The telemetry prerequisite
-  is gone, because no exporter needs it. The gateway's identity needs a role on the Foundry account, and the
-  callers need a role on the gateway if they sign in with Entra ID.
+- **Adapted** items, which `plan.json` holds but the summary doesn't list, carry your decisions: the chat
+  completions route under the alias `gpt-5-mini`, the token limit for each identity, and the `ticket-app` key. The
+  header, the image generation operation, and the embeddings operation stay behind, as decided.
+- **Manual prerequisites** are what happens outside the gateway: two for an administrator, one for the tool
+  itself. The telemetry prerequisite is gone, because no exporter needs it. The gateway's identity needs a role on
+  the Foundry account, and the callers need a role on the gateway if they sign in with Entra ID.
 
 <!-- /steps -->
 
@@ -921,7 +921,7 @@ migrate-apim plan --inventory inventory.json -o plan.json --target $TARGET_ID
 ```text
 🆔 Target gateway: /subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>
 Migration plan: apim-contoso-<suffix>
-  11 items against CLI 1.0.0b31 (declared, not probed)
+  11 items against catalog 1.0.0b31 (declared, installed CLI not probed)
   6 adapted, 5 ready
 
 Needs a decision (0, 0 blocking)
@@ -938,7 +938,7 @@ Manual prerequisites (3)
   [azure-administrator] Assign callers AI Gateway Models User / Tools User at the right scope
   [migrate-apim] Preflight the target name against Microsoft.ApiManagement/service
 
-Wrote plan.json (31,769 bytes)
+Wrote plan.json (33,440 bytes)
 ```
 
 The plan now has 11 items: `gateway.create` comes first.
@@ -972,8 +972,13 @@ migrate-apim apply --plan plan.json --inventory inventory.json --preflight
 
 ```text
 Preflight:
-  [ note] prerequisites: 3 step(s) only an administrator can do: prereq:foundry-rbac, prereq:caller-rbac, prereq:name-collision
-          Acknowledge each with --acknowledge <id> once it is done. Acknowledgement is recorded and does not gate writing. Where the grant is readable it is checked as well -- see foundryRoleMissing -- but a gateway builds cleanly without any of them while failing to serve traffic.
+  [ note] capabilitiesNotProbed: The plan was built against catalog 1.0.0b31 as declared; the installed `az aigateway` was not asked what it exposes. A command this catalog declares and your extension lacks will fail when its step runs.
+          Re-run plan with --probe-cli to reconcile the two before writing anything.
+  [ note] prerequisites: 3 step(s) outside this tool, none acknowledged yet:
+      outstanding   [azure-administrator] prereq:foundry-rbac: Grant the gateway identity data-plane access on each Foundry account
+      outstanding   [azure-administrator] prereq:caller-rbac: Assign callers AI Gateway Models User / Tools User at the right scope
+      outstanding   [migrate-apim] prereq:name-collision: Preflight the target name against Microsoft.ApiManagement/service -- checked here: no Microsoft.ApiManagement/service has that name
+          Acknowledge each with --acknowledge <id> once it is done, on its own or alongside any other apply flag. Acknowledgement is recorded and does not gate writing: a gateway builds cleanly without any of them while failing to serve traffic. Where the grant is readable it is read as well -- see foundryRoleMissing -- and a line that disagrees with its acknowledgement is marked CONTRADICTED.
 
 Phases to run:
   gateway      pending    (1 steps)
@@ -1033,7 +1038,7 @@ the command, and an execution reads the result back. This excerpt shows the rest
 Phase gateway -- rehearsal (pass --execute to write)
   planned          item:gateway/create
                    aigw-contoso-<suffix>: dry run; not executed
-                   $ az aigateway create --subscription <subscription-id> -g rg-aigw-lab17mig -n aigw-contoso-<suffix> --location Sweden Central -o json
+                   $ az aigateway create --subscription <subscription-id> -g rg-aigw-lab17mig -n aigw-contoso-<suffix> --location 'Sweden Central' -o json
 
 Rehearsed gateway. Nothing was written. Run the same phase with --execute to apply it.
 
@@ -1213,14 +1218,14 @@ subscription maps to the `master` key that every gateway has, and the `ticket-ap
 ### Check the migration status
 
 Acknowledge the Foundry role, which `az aigateway` granted when it created the provider. Your agent never
-acknowledges a prerequisite for you. Add `--preflight`: with migrate-apim 0.1.0, `--acknowledge` alone prints the
-status but doesn't record the acknowledgement in `journal.json`. Then print where the run is.
+acknowledges a prerequisite for you. `--acknowledge` records on its own, alongside any other `apply` flag or none
+at all, and prints what it recorded and which prerequisites are still outstanding. Then print where the run is.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
 # Record in journal.json that the gateway's identity has its role on the Foundry account
-migrate-apim apply --plan plan.json --inventory inventory.json --preflight --acknowledge prereq:foundry-rbac
+migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
 
 # Print the state of each phase, from journal.json
 migrate-apim apply --plan plan.json --inventory inventory.json --status
@@ -1236,7 +1241,7 @@ echo "🌐 Migrated gateway: $MIG_URL"
 
 ```powershell title="PowerShell"
 # Record in journal.json that the gateway's identity has its role on the Foundry account
-migrate-apim apply --plan plan.json --inventory inventory.json --preflight --acknowledge prereq:foundry-rbac
+migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
 
 # Print the state of each phase, from journal.json
 migrate-apim apply --plan plan.json --inventory inventory.json --status
@@ -1302,7 +1307,7 @@ server, and the `ticket-app` key.
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/migrated-gateway.bicep`](infra/migrated-gateway.bicep)
 
-<details><summary>Show all 185 lines</summary>
+<details><summary>Show all 186 lines</summary>
 
 ```bicep
 // The infrastructure-as-code path of the migration: the AI Gateway that the settled plan.json describes for the
@@ -1316,8 +1321,9 @@ server, and the `ticket-app` key.
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
 // - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). Every gateway also has a
 //   built-in master key.
-// What stays out, as decided: the image generation operation stays on APIM (split), the x-caller-app header has
-// no equivalent (accept), and telemetry uses the gateway's built-in metrics (gateway-metrics-only).
+// What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
+// x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
+// (gateway-metrics-only).
 // Deploy it with "az deployment group create". It takes about 2 minutes.
 targetScope = 'resourceGroup'
 
@@ -1595,7 +1601,7 @@ module "gateway" {
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/migrated-gateway.tf`](terraform/migrated-gateway.tf)
 
-<details><summary>Show all 152 lines</summary>
+<details><summary>Show all 153 lines</summary>
 
 ```tf
 # What the settled plan maps, written as Terraform:
@@ -1607,8 +1613,9 @@ module "gateway" {
 # - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 # - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
 # - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer)
-# What stays out, as decided: the image generation operation stays on APIM (split), the x-caller-app header has no
-# equivalent (accept), and telemetry uses the gateway's built-in metrics (gateway-metrics-only).
+# What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
+# x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
+# (gateway-metrics-only).
 locals {
   workspace_id         = "${module.gateway.gateway_id}/workspaces/default"
   foundry_user_role_id = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
