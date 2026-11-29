@@ -27,7 +27,7 @@ import copy
 import pytest
 
 from migrate_apim.capability import CapabilityMap
-from migrate_apim.dispatch import matches
+from migrate_apim.dispatch import holds_all
 from migrate_apim.collect import Collector, CollectOptions
 from migrate_apim.plan import build_plan
 from migrate_apim import plan as plan_mod
@@ -64,80 +64,81 @@ def expected(verdict, answer=None, capabilityId=None, proposal=None, options=(),
 
 class TestTheDecisionsThatMovedAreTheOnesThatWereThere:
     def test_a_provider_registers_directly(self, caps):
-        rule = plan_mod.PROVIDER_RULE.first(caps.asset_rules())
+        rule = plan_mod.PROVIDER_RULE.decide(caps.asset_rules())
         assert decision(rule) == expected("native", capabilityId="provider.create")
 
     def test_a_model_registers_directly(self, caps):
-        rule = plan_mod.MODEL_REGISTRATION_RULE.first(caps.asset_rules())
+        rule = plan_mod.MODEL_REGISTRATION_RULE.decide(
+            caps.asset_rules(), inferenceRoutes=["/openai/v1/chat/completions"])
         assert decision(rule) == expected("native", capabilityId="model.create")
 
     def test_an_unbounded_surface_publishes_inference_only(self, caps):
-        rule = plan_mod.SURFACE_BY_STATUS.first(caps.asset_rules(), group="wildcard")
+        rule = plan_mod.SURFACE_BY_STATUS.decide(caps.asset_rules(), group="wildcard")
         assert decision(rule) == expected(
             "partial", "choose", "alias.create", "inference-only",
             ["inference-only", "retain-in-apim", "block"], blocking=True)
 
     def test_a_partly_publishable_surface_splits(self, caps):
-        rule = plan_mod.SURFACE_PARTIALLY_PUBLISHABLE.first(
-            caps.asset_rules(), publishable=False)
+        rule = plan_mod.SURFACE_PARTIALLY_PUBLISHABLE.decide(
+            caps.asset_rules(), publishable=False, anyPublishable=True)
         assert decision(rule) == expected(
             "partial", "choose", "alias.create", "split",
             ["split", "inference-only", "retain-in-apim", "block"], blocking=True)
 
     def test_a_translating_dialect_moves_callers(self, caps):
-        rule = plan_mod.DIALECT_TRANSLATING.first(caps.asset_rules(), translation="translating")
+        rule = plan_mod.DIALECT_TRANSLATING.decide(caps.asset_rules(), translation="translating")
         assert decision(rule) == expected(
             "partial", "choose", "alias.create", "move-callers",
             ["move-callers", "retain-in-apim", "block"], blocking=True)
 
     def test_an_indeterminate_dialect_asks_and_proposes_nothing(self, caps):
-        rule = plan_mod.DIALECT_INDETERMINATE.first(caps.asset_rules(), translation="indeterminate")
+        rule = plan_mod.DIALECT_INDETERMINATE.decide(caps.asset_rules(), translation="indeterminate")
         assert decision(rule) == expected(
             "partial", "supply", "alias.create", None,
             ["confirm-dialect", "retain-in-apim"], blocking=True)
 
     def test_session_affinity_keeps_the_option_that_stops_a_migration(self, caps):
         """The one the fixture does not reach, and the one that moved wrongly."""
-        rule = plan_mod.SESSION_AFFINITY_RULE.first(caps.asset_rules())
+        rule = plan_mod.SESSION_AFFINITY_RULE.decide(caps.asset_rules())
         assert decision(rule) == expected(
             "gap", "choose", "alias.create", "accept-loss",
             ["accept-loss", "retain-in-apim", "block"])
 
     def test_a_read_catalogue_is_published_as_listed(self, caps):
-        rule = plan_mod.CATALOGUE_RULE.first(caps.asset_rules(), catalogueFetched=True)
+        rule = plan_mod.CATALOGUE_RULE.decide(caps.asset_rules(), catalogueFetched=True)
         assert decision(rule) == expected(
             "partial", "supply", "model.create", "list-models",
             ["list-models", "retain-in-apim"], blocking=True)
 
     def test_an_unread_catalogue_with_an_endpoint_proposes_resolving_it(self, caps):
-        rule = plan_mod.CATALOGUE_RULE.first(
+        rule = plan_mod.CATALOGUE_RULE.decide(
             caps.asset_rules(), catalogueFetched=False, discoverySource="modelsEndpoint")
         assert decision(rule) == expected(
             "partial", "supply", "model.create", "resolve-models",
             ["resolve-models", "list-models", "retain-in-apim"], blocking=True)
 
     def test_an_unread_catalogue_without_one_proposes_naming_them(self, caps):
-        rule = plan_mod.CATALOGUE_RULE.first(
+        rule = plan_mod.CATALOGUE_RULE.decide(
             caps.asset_rules(), catalogueFetched=False, discoverySource=None)
         assert decision(rule) == expected(
             "partial", "supply", "model.create", "list-models",
             ["resolve-models", "list-models", "retain-in-apim"], blocking=True)
 
     def test_alias_names_default_to_the_model_names(self, caps):
-        rule = plan_mod.ALIAS_NAMES_RULE.first(caps.asset_rules())
+        rule = plan_mod.ALIAS_NAMES_RULE.decide(caps.asset_rules(), role="modelApi")
         assert decision(rule) == expected(
             "partial", "supply", "alias.create", "use-model-names",
             ["use-model-names", "override"])
 
     def test_a_bypassed_tool_list_is_a_decision(self, caps):
-        rule = plan_mod.TOOL_EXPOSURE_BYPASSED.first(
+        rule = plan_mod.TOOL_EXPOSURE_BYPASSED.decide(
             caps.asset_rules(), type="mcp", toolsFromGateway=False)
         assert decision(rule) == expected(
             "partial", "supply", None, "accept-as-listed",
             ["accept-as-listed", "verify-through-gateway", "retain-in-apim"])
 
     def test_a_user_assigned_identity_is_a_choice(self, caps):
-        rule = plan_mod.IDENTITY_RULE.first(
+        rule = plan_mod.IDENTITY_RULE.decide(
             caps.structural_rules(), userAssignedIdentities=[{"resourceId": "/uai/one"}])
         # The reuse options are one per identity the source carries, so they are
         # built where the inventory is read; `system-assigned` is the choice
@@ -146,13 +147,13 @@ class TestTheDecisionsThatMovedAreTheOnesThatWereThere:
             "partial", "choose", "identity.assign", "system-assigned", ["system-assigned"])
 
     def test_without_one_the_gateway_takes_its_own(self, caps):
-        rule = plan_mod.IDENTITY_RULE.first(
+        rule = plan_mod.IDENTITY_RULE.decide(
             caps.structural_rules(), userAssignedIdentities=[])
         assert decision(rule) == expected(
             "native", capabilityId="identity.assign", proposal="system-assigned")
 
     def test_backends_needing_a_subnet_propose_one(self, caps):
-        rule = plan_mod.REACHABILITY_BY_SUBNET.first(caps.structural_rules(), needsSubnet=True)
+        rule = plan_mod.REACHABILITY_BY_SUBNET.decide(caps.structural_rules(), needsSubnet=True)
         assert decision(rule) == expected(
             "partial", "choose", "network.update", "new-delegated-subnet",
             ["new-delegated-subnet", "public-egress", "retain-in-apim", "block"])
@@ -166,7 +167,7 @@ class TestTheDecisionsThatMovedAreTheOnesThatWereThere:
         `proposal-is-an-option` says that cannot be written down, so the
         proposal joins the options rather than the four being narrowed.
         """
-        rule = plan_mod.REACHABILITY_BY_SUBNET.first(caps.structural_rules(), needsSubnet=False)
+        rule = plan_mod.REACHABILITY_BY_SUBNET.decide(caps.structural_rules(), needsSubnet=False)
         assert decision(rule) == expected(
             "partial", "choose", "network.update", "private-ingress",
             ["private-ingress", "new-delegated-subnet", "public-egress",
@@ -185,19 +186,24 @@ def saying(caps, site, overrides, **predicates):
     be made to win.
     """
     rules = copy.deepcopy(caps.rules)
+    rewritten = 0
     for section in ("assets", "structural"):
-        for rule in rules[section]:
-            # `selects` alone stopped identifying a site once several of them
-            # named the same APIM object -- an API is asked about by the MCP
-            # registration site, the agent site and the alias-naming site, which
-            # are told apart by what they narrow on. `governs` is what "this
-            # site reads this rule" means, so it is what this asks.
-            if not site.governs(rule):
-                continue
-            if matches(rule.get("where") or {}, predicates):
-                rule.update(overrides)
-                return CapabilityMap(caps.catalog, rules)
-    raise AssertionError(f"no {site.selects} rule matching {predicates}")
+        # `selects` alone stopped identifying a site once several of them named
+        # the same APIM object -- an API is asked about by the MCP registration
+        # site, the agent site and the alias-naming site, which are told apart
+        # by what they narrow on. `governs` is what "this site reads this rule"
+        # means, and `all` is the selection the planner itself performs.
+        #
+        # Every rule the site picks is rewritten, not the first. Several can
+        # apply to one subject now, and the planner reads what they say
+        # together -- so rewriting one and leaving the other tests a decision
+        # the file does not make.
+        for rule in site.all(rules[section], **predicates):
+            rule.update(overrides)
+            rewritten += 1
+    if not rewritten:
+        raise AssertionError(f"no {site.selects} rule matching {predicates}")
+    return CapabilityMap(caps.catalog, rules)
 
 
 def item_with(plan, aspect):
@@ -218,7 +224,8 @@ class TestThePlannerOffersWhatTheFileSays:
 
     def test_a_model_registration_takes_its_verdict_from_the_rule(self, inventory, caps):
         built = build_plan(inventory, saying(
-            caps, plan_mod.MODEL_REGISTRATION_RULE, {"verdict": "handled"}))
+            caps, plan_mod.MODEL_REGISTRATION_RULE, {"verdict": "handled"},
+            inferenceRoutes=["/openai/v1/chat/completions"]))
         item = next(i for i in built["items"] if i["source"]["aspect"].startswith("model:"))
         assert item["verdict"] == "handled"
 
@@ -235,7 +242,7 @@ class TestThePlannerOffersWhatTheFileSays:
     def test_a_partly_publishable_surface_offers_the_rules_choices(self, inventory, caps):
         built = build_plan(inventory, saying(
             caps, plan_mod.SURFACE_PARTIALLY_PUBLISHABLE, {"options": OFFERED},
-            publishable=False))
+            publishable=False, anyPublishable=True))
         item = next(i for i in built["items"]
                     if i["source"]["aspect"] == "publishedSurface" and i["proposal"] == "split")
         assert offered(item) == OFFERED
@@ -278,7 +285,7 @@ class TestThePlannerOffersWhatTheFileSays:
 
     def test_alias_naming_offers_the_rules_choices(self, inventory, caps):
         built = build_plan(inventory, saying(
-            caps, plan_mod.ALIAS_NAMES_RULE, {"options": OFFERED}))
+            caps, plan_mod.ALIAS_NAMES_RULE, {"options": OFFERED}, role="modelApi"))
         assert offered(item_with(built, "aliasNames")) == OFFERED
 
     def test_a_bypassed_tool_list_offers_the_rules_choices(self, inventory, caps):

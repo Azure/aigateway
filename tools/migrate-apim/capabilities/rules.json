@@ -12,6 +12,7 @@
   "publishableRoutes": ["/openai/v1/chat/completions", "/openai/v1/responses", "/openai/v1/embeddings", "/v1/messages"],
   "assets": [
     {
+      "id": "assets/apis-type-pattern",
       "selects": "apim.apis[]",
       "where": {"type": "mcp", "pattern": "passthrough"},
       "verdict": "native",
@@ -19,12 +20,14 @@
       "note": "The target takes streamableHttp or sse transports, and authorizationCode for OAuth2. Nothing checks a collected server against that here: a transport or grant type outside it is a gap the apply step surfaces, not a rule this file can select on. Recorded so the limit is written down where the mapping is."
     },
     {
+      "id": "assets/apis-type-pattern-2",
       "selects": "apim.apis[]",
       "where": {"type": "mcp", "pattern": "federationRouter"},
       "verdict": "native",
       "capabilityId": "mcp.create"
     },
     {
+      "id": "assets/apis-type-pattern-3",
       "selects": "apim.apis[]",
       "where": {"type": "mcp", "pattern": "toolProjection"},
       "verdict": "partial",
@@ -35,6 +38,7 @@
       "rationale": "The REST contract becomes an openApi tool-server source, but APIM's per-tool policies and tool name overrides do not survive."
     },
     {
+      "id": "assets/apis-type-pattern-4",
       "selects": "apim.apis[]",
       "where": {"type": "mcp", "pattern": "unconfigured"},
       "verdict": "gap",
@@ -44,6 +48,7 @@
       "proposal": "retain-in-apim"
     },
     {
+      "id": "assets/apis-type-tooldiscovery",
       "selects": "apim.apis[]",
       "where": {"type": "mcp", "toolDiscovery": "runtimeOnly"},
       "verdict": "gap",
@@ -66,6 +71,7 @@
       "rationale": "APIM stores no tool names for a passthrough server, and the CLI cannot author allowList/blocked in this baseline regardless."
     },
     {
+      "id": "assets/apis-type",
       "selects": "apim.apis[]",
       "where": {"type": "a2a"},
       "verdict": "gap",
@@ -75,12 +81,14 @@
       "rationale": "AI Gateway exposes no A2A building block. A2A is listed outside the confirmed typed-gateway surface."
     },
     {
+      "id": "assets/modelproviders",
       "selects": "assets.modelProviders[]",
       "verdict": "native",
       "capabilityId": "provider.create",
       "note": "Not an APIM path, and deliberately. A model provider is an upstream model endpoint, which APIM reaches either through a backend or through an API's serviceUrl -- so there is no single APIM object that is all of them. Selecting apim.backends[] would quietly drop every provider reached by a service URL, which is the kind of false tidiness this vocabulary exists to avoid."
     },
     {
+      "id": "assets/auth-mode",
       "selects": "assets.modelProviders[].auth",
       "where": {"mode": ["basic", "clientCertificate", "credentialManager"]},
       "verdict": "gap",
@@ -97,6 +105,7 @@
       "note": "The decision the `backendAuthentication` family rule used to raise on the policy element, moved to the object that registers the upstream -- which is where accepting or retaining it has its effect. `mode` is a field of the auth record, so the nesting is in `selects` and the predicate names a real field. The modes listed here are plan.INEXPRESSIBLE_PROVIDER_AUTH; `_custom_auth` refuses to invent an object for these and for the two rules below."
     },
     {
+      "id": "assets/auth-mode-2",
       "selects": "assets.modelProviders[].auth",
       "where": {"mode": ["authorizationHeader"]},
       "verdict": "gap",
@@ -113,6 +122,7 @@
       "note": "Apart from the rule above because the obstacle is the value and not the field: this one has a target shape and a correct workaround, which is why it proposes `compensate` where a credential with no field at all proposes `retain-in-apim`. plan.UNCOMPOSABLE_PROVIDER_AUTH."
     },
     {
+      "id": "assets/auth-mode-3",
       "selects": "assets.modelProviders[].auth",
       "where": {"mode": ["undetermined"]},
       "verdict": "partial",
@@ -129,6 +139,7 @@
       "note": "Not a `plannerGap`, whose schema reserves that field for defects in this tool rather than decisions for the operator. An unreadable fragment is arguably such a defect, but an upstream no API routes to is a real unknown about the source, and both end in the same place: the plan cannot produce the object and the operator has real options. Blocking, because a provider registered with a credential nobody established is the failure mode this vocabulary exists to surface before the first write. plan.UNREAD_PROVIDER_AUTH."
     },
     {
+      "id": "assets/operations-group",
       "selects": "apim.apis[].operations[]",
       "where": {"group": "wildcard"},
       "verdict": "partial",
@@ -150,6 +161,7 @@
       "rationale": "The exposed surface cannot be read from configuration."
     },
     {
+      "id": "assets/operations-publishable-anypublishable",
       "selects": "apim.apis[].operations[]",
       "where": {"publishable": false, "anyPublishable": true},
       "verdict": "partial",
@@ -169,6 +181,7 @@
       "note": "`split` is bare because what it costs is the number of operations that stay behind, which only this API's surface knows; the planner composes that sentence. The item's rationale is composed there too, for the same reason. `anyPublishable` is pinned because splitting presumes there is something to split off: an API where nothing moves is the rule below."
     },
     {
+      "id": "assets/operations-publishable-anypublishable-2",
       "selects": "apim.apis[].operations[]",
       "where": {"publishable": false, "anyPublishable": false},
       "verdict": "partial",
@@ -183,6 +196,7 @@
       "note": "Nothing on this API both maps to a publishable route and has a model behind it that serves the route, so there is no inference to move and `split` would name a half that does not exist. An API reaches this through an operation with no target route, or through a model that does not serve the route its operations use -- an OpenAI-shaped API in front of an Anthropic deployment, for instance."
     },
     {
+      "id": "assets/apis-translation",
       "selects": "apim.apis[]",
       "where": {"translation": "translating"},
       "verdict": "partial",
@@ -199,6 +213,7 @@
       "note": "`move-callers` is bare because what it costs is the dialect this backend speaks, which the planner reads off the asset. The rationale is used only when the collector left no note of its own."
     },
     {
+      "id": "assets/apis-translation-2",
       "selects": "apim.apis[]",
       "where": {"translation": "indeterminate"},
       "verdict": "partial",
@@ -212,6 +227,7 @@
       "rationale": "Which dialect callers speak could not be established from configuration, so whether the gateway can publish it is unknown rather than settled."
     },
     {
+      "id": "assets/sessionaffinity",
       "selects": "apim.backends[].pool.sessionAffinity",
       "verdict": "gap",
       "answer": "choose",
@@ -231,6 +247,7 @@
       "note": "`block` is here because stopping the migration is the option an operator loses if nobody writes it down: this is a gap the target does not have, only the tooling. The item's sentence names which CLI gap it is, so it is composed in the planner rather than stated here."
     },
     {
+      "id": "assets/apis-cataloguefetched",
       "selects": "apim.apis[]",
       "where": {"catalogueFetched": true},
       "verdict": "partial",
@@ -242,6 +259,7 @@
       "note": "The catalogue has been read. It lists what exists, not what each one can serve, which is why this is still a decision. `list-models` is bare and the item's rationale is composed in the planner: both name how many models came back and where from."
     },
     {
+      "id": "assets/apis-cataloguefetched-discoverysource",
       "selects": "apim.apis[]",
       "where": {"catalogueFetched": false, "discoverySource": "modelsEndpoint"},
       "verdict": "partial",
@@ -260,6 +278,7 @@
       "rationale": "The model catalogue could not be resolved."
     },
     {
+      "id": "assets/apis-cataloguefetched-2",
       "selects": "apim.apis[]",
       "where": {"catalogueFetched": false},
       "verdict": "partial",
@@ -278,6 +297,7 @@
       "rationale": "The model catalogue could not be resolved."
     },
     {
+      "id": "assets/resolved-inferenceroutes",
       "selects": "assets.models[].models.resolved[]",
       "where": {"inferenceRoutes": {"nonEmpty": true}},
       "verdict": "native",
@@ -285,6 +305,7 @@
       "note": "Not an APIM path, and deliberately. What is registered is one model deployment, read from Microsoft.CognitiveServices. APIM has the API in front of it, which is a different object and already has its own rules. `inferenceRoutes` is what `model create --supported-endpoints` takes, so this rule asks the question the command asks."
     },
     {
+      "id": "assets/resolved-inferenceroutes-2",
       "selects": "assets.models[].models.resolved[]",
       "where": {"inferenceRoutes": {"nonEmpty": false}},
       "verdict": "gap",
@@ -306,6 +327,7 @@
       "note": "The routes are the model's own declaration, not a guess. Foundry reports capabilities as the strings \"true\" and \"false\", so a deployment saying `chatCompletion: \"false\"` is stating it cannot serve that route -- which is why the value is compared rather than the key tested. An empty list is that claim; a backend whose dialect could not be read carries null instead and is a plannerGap, not this decision, because nothing established what it serves."
     },
     {
+      "id": "assets/apis-role",
       "selects": "apim.apis[]",
       "where": {"role": "modelApi"},
       "verdict": "partial",
@@ -323,6 +345,7 @@
       "note": "The planner follows this sentence with the names it proposes for this API's models, which is the only part of the item that is not the same for every API."
     },
     {
+      "id": "assets/apis-type-toolsfromgateway",
       "selects": "apim.apis[]",
       "where": {"type": "mcp", "toolsFromGateway": false},
       "verdict": "partial",
@@ -338,6 +361,7 @@
   ],
   "policies": [
     {
+      "id": "policies/azure-openai-token-limit",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["azure-openai-token-limit", "llm-token-limit"]},
       "verdict": "native",
@@ -353,6 +377,7 @@
       "batchOn": ["counter-key"]
     },
     {
+      "id": "policies/ip-filter",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["ip-filter"]},
       "verdict": "native",
@@ -361,14 +386,24 @@
       "batchOn": ["action"]
     },
     {
+      "id": "policies/authentication-managed-identity",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["authentication-managed-identity"]},
-      "verdict": "handled",
+      "verdict": "native",
       "capabilityId": "provider.create",
       "target": "provider.authentication.ManagedIdentity",
-      "rationale": "Becomes provider authentication configuration. Carried by the model provider item rather than raised again here."
+      "carriedBy": "modelProviderIdentity",
+      "rationale": "Becomes provider authentication configuration.",
+      "uncarried": {
+        "verdict": "gap",
+        "answer": "choose",
+        "proposal": "retain-in-apim",
+        "rationale": "This identity authenticates an upstream that no model provider registers, so there is nothing to configure it on. `mcp create` registers a tool server, not a credentialed model endpoint, and an identity named here would not travel."
+      },
+      "note": "`native` and carried, rather than `handled`. The two were one word before: the verdict said it maps and also said another item raises it, so neither could be read without the other. `carriedBy` is the second half, checked against the items actually added."
     },
     {
+      "id": "policies/set-header",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["set-header", "set-query-parameter"], "credentialParameter": {"nonEmpty": true}},
       "verdict": "handled",
@@ -378,6 +413,7 @@
       "note": "The one rule in this file that pins a second `where` key, which is what separates it from the `transform` family rule that still answers for every other `set-header`. `credentialParameter` is the field the collector writes when the parameter name is a credential name and its value is a named value or a redacted literal; an element without it never reaches this rule. Ordered before nothing in particular -- the family pass runs after the element pass either way -- but it must stay above any future unconditional `set-header` rule, which would shadow it."
     },
     {
+      "id": "policies/rate-limit-by-key",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["rate-limit-by-key", "rate-limit"]},
       "verdict": "partial",
@@ -390,6 +426,7 @@
       "batchOn": ["counter-key"]
     },
     {
+      "id": "policies/azure-openai-emit-token-metric",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["azure-openai-emit-token-metric", "llm-emit-token-metric"]},
       "verdict": "partial",
@@ -399,6 +436,7 @@
       "rationale": "Token metrics are emitted by the gateway, but custom dimensions do not carry over one for one. Where the telemetry goes is a separate decision, on the telemetry destination item."
     },
     {
+      "id": "policies/validate-jwt",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["validate-jwt", "validate-azure-ad-token"]},
       "verdict": "partial",
@@ -411,6 +449,7 @@
       "batchOn": []
     },
     {
+      "id": "policies/quota",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["quota", "quota-by-key", "limit-concurrency"]},
       "verdict": "gap",
@@ -419,6 +458,7 @@
       "proposal": "retain-in-apim"
     },
     {
+      "id": "policies/azure-openai-semantic-cache-lookup",
       "selects": "apim.policies[].elements[]",
       "where": {
         "name": [
@@ -438,6 +478,7 @@
       "proposal": "accept"
     },
     {
+      "id": "policies/azure-openai-content-safety",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["azure-openai-content-safety", "llm-content-safety"]},
       "verdict": "gap",
@@ -446,6 +487,7 @@
       "proposal": "retain-in-apim"
     },
     {
+      "id": "policies/transform",
       "selects": "apim.policies[].elements[]",
       "where": {"family": "transform"},
       "verdict": "gap",
@@ -454,6 +496,7 @@
       "proposal": "accept"
     },
     {
+      "id": "policies/validation",
       "selects": "apim.policies[].elements[]",
       "where": {"family": "validation"},
       "verdict": "gap",
@@ -462,22 +505,24 @@
       "proposal": "retain-in-apim"
     },
     {
+      "id": "policies/backendauthentication",
       "selects": "apim.policies[].elements[]",
-      "where": {"family": "backendAuthentication"},
+      "where": {"name": ["authentication-basic", "authentication-certificate", "get-authorization-context"]},
       "verdict": "handled",
       "capabilityId": "provider.create",
       "target": "provider.authentication",
       "carriedBy": "modelProvider",
-      "rationale": "The credential this sets becomes the model provider's authentication, so what it costs is decided on the model provider item rather than raised again here. `authentication-managed-identity` is the member of this family that maps, and it has a rule of its own.",
+      "rationale": "The credential this sets becomes the model provider's authentication, so what it costs is decided on the model provider item rather than raised again here.",
       "uncarried": {
         "verdict": "gap",
         "answer": "choose",
         "proposal": "retain-in-apim",
-        "rationale": "A model provider authenticates with a managed identity or an API key. `model-provider create` and `model-provider update` expose no basic credential, no client certificate, and nothing equivalent to an APIM credential manager, so a backend secured any other way has no target. `authentication-managed-identity` is the one member of this family that does map, and it has a rule of its own."
+        "rationale": "A model provider authenticates with a managed identity or an API key. `model-provider create` and `model-provider update` expose no basic credential, no client certificate, and nothing equivalent to an APIM credential manager, so a backend secured any other way has no target."
       },
-      "note": "`handled` is a promise that another item carries this, and it only holds where the asset has a model provider. An MCP server authenticating its upstream with a client certificate has none -- `mcp create` registers a tool server, not a credentialed model endpoint -- so for those the planner falls back to `uncarried` and raises the decision here. Without that check the flip to `handled` would delete the element from the plan, which is the defect the managed-identity rule had."
+      "note": "Named rather than selected by family. As a family rule this also matched `authentication-managed-identity`, which does map -- so the sentence was false of the one member that mattered most, and held only because a name rule shadowed it. Naming the three it is about says the same thing without depending on what else exists. `carriedBy` is a promise that another item raises this, and it only holds where the asset has a model provider; an MCP server reaching its upstream over mTLS has none, so for those the planner falls back to `uncarried` and raises the decision here."
     },
     {
+      "id": "policies/authentication",
       "selects": "apim.policies[].elements[]",
       "where": {"family": "authentication"},
       "verdict": "gap",
@@ -486,6 +531,7 @@
       "proposal": "retain-in-apim"
     },
     {
+      "id": "policies/observability",
       "selects": "apim.policies[].elements[]",
       "where": {"family": "observability"},
       "verdict": "gap",
@@ -494,6 +540,7 @@
       "proposal": "accept"
     },
     {
+      "id": "policies/mcp-server",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["mcp-server"]},
       "verdict": "handled",
@@ -501,22 +548,27 @@
       "rationale": "The tool server this policy exposes is collected as an MCP asset from the API that carries it, and registered by the MCP server item rather than raised again here."
     },
     {
+      "id": "policies/mcp",
       "selects": "apim.policies[].elements[]",
-      "where": {"family": "mcp"},
+      "where": {"name": ["validate-mcp-request"]},
       "verdict": "gap",
       "answer": "choose",
-      "rationale": "`mcp create` registers a tool server, its endpoints and its supported versions. Guarding a tool call on the way through is not part of that surface. `mcp-server`, which declares the server itself, is carried by the MCP server item and has a rule of its own.",
-      "proposal": "retain-in-apim"
+      "rationale": "`mcp create` registers a tool server, its endpoints and its supported versions. Guarding a tool call on the way through is not part of that surface.",
+      "proposal": "retain-in-apim",
+      "note": "Named rather than selected by family. The family holds two elements and they go opposite ways: `mcp-server` declares the server and is carried by the MCP server item, while this guards a call in flight and has no target. Said of the family, the sentence was false of half of it."
     },
     {
+      "id": "policies/routing",
       "selects": "apim.policies[].elements[]",
-      "where": {"family": "routing"},
+      "where": {"name": ["set-service-url"]},
       "verdict": "gap",
       "answer": "choose",
-      "rationale": "An alias backend pool holds backends the gateway knows, with a priority and a weight each. Overriding the destination URL outright names no backend, so there is nothing for the pool to hold. `set-backend-service` and `forward-request` choose among backends and have a rule of their own.",
-      "proposal": "retain-in-apim"
+      "rationale": "An alias backend pool holds backends the gateway knows, with a priority and a weight each. Overriding the destination URL outright names no backend, so there is nothing for the pool to hold.",
+      "proposal": "retain-in-apim",
+      "note": "Named rather than selected by family. As a family rule it also matched `set-backend-service` and `forward-request`, which choose among backends the gateway does know and do map -- a claim that was false of two of the family's three members and only ever held because a name rule shadowed it. `set-service-url` is the one this sentence was always about."
     },
     {
+      "id": "policies/send-request",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["send-request", "send-one-way-request", "return-response", "wait"]},
       "verdict": "gap",
@@ -525,6 +577,7 @@
       "proposal": "accept"
     },
     {
+      "id": "policies/set-backend-service",
       "selects": "apim.policies[].elements[]",
       "where": {"name": ["set-backend-service", "forward-request"]},
       "verdict": "handled",
@@ -552,6 +605,7 @@
       }
     },
     {
+      "id": "policies/base",
       "selects": "apim.policies[].elements[]",
       "where": {
         "name": [
@@ -570,15 +624,18 @@
       "rationale": "Composition, control flow, and gateway plumbing with no target object."
     },
     {
+      "id": "policies/elements-expressionids",
       "selects": "apim.policies[].elements[]",
+      "fallback": true,
       "where": {"expressionIds": {"nonEmpty": true}},
       "verdict": "gap",
       "answer": "choose",
-      "note": "Third of the four passes in capability.policy_rule, so it is reached only by an element with no rule of its own and no family rule. The ordering is in the code, not in a priority here.",
+      "note": "A fallback, which is what it always was: its own note used to say it was \"reached only by an element with no rule of its own and no family rule. The ordering is in the code, not in a priority here.\" Now the flag says it, so the ordering is in the data. Without it, collecting every applicable rule would attach this to every element carrying an expression -- including a token limit whose `counter-key` is one, which maps and whose partitioning is a separate decision.",
       "rationale": "A policy expression doing more than reading a well-known context property has no equivalent. The target's policy surface is six declarative types.",
       "proposal": "retain-in-apim"
     },
     {
+      "id": "policies/terminal",
       "selects": "apim.policies[].elements[]",
       "fallback": true,
       "verdict": "gap",
@@ -590,6 +647,7 @@
   ],
   "structural": [
     {
+      "id": "structural/workspaces",
       "selects": "apim.workspaces[]",
       "verdict": "partial",
       "answer": "choose",
@@ -598,6 +656,7 @@
       "rationale": "AI Gateway configures the implicit default workspace only. Flattening can collide with same-named assets in other workspaces."
     },
     {
+      "id": "structural/subscriptions",
       "selects": "apim.subscriptions",
       "verdict": "partial",
       "answer": "choose",
@@ -606,6 +665,7 @@
       "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. AI Gateway keys are gateway-wide and no key value can be imported, so every caller is re-keyed."
     },
     {
+      "id": "structural/certificates",
       "selects": "apim.certificates",
       "verdict": "gap",
       "answer": "choose",
@@ -613,6 +673,7 @@
       "proposal": "accept"
     },
     {
+      "id": "structural/authorizationproviders",
       "selects": "apim.authorizationProviders",
       "verdict": "gap",
       "answer": "choose",
@@ -620,12 +681,14 @@
       "proposal": "accept"
     },
     {
+      "id": "structural/policyfragments-disposition",
       "selects": "apim.policyFragments[]",
       "where": {"disposition": "dissolved"},
       "verdict": "handled",
       "rationale": "AI Gateway has no policy composition: no fragments, no includes, no inheritance. A fragment is therefore dissolved into every scope that includes it, and what it carries is assessed as the elements of that scope. Listed so a reader can see the fragment reached the plan rather than having to infer it from the policies it contributed."
     },
     {
+      "id": "structural/policyfragments-disposition-2",
       "selects": "apim.policyFragments[]",
       "where": {"disposition": "conditional"},
       "verdict": "partial",
@@ -648,6 +711,7 @@
       "rationale": "A `choose` branch at the include site decides whether this fragment runs at all, and dissolving it into the including scope keeps what it carries and not the condition on it. The target has nowhere to put the branch: its policy surface is six declarative types with no predicate."
     },
     {
+      "id": "structural/policyfragments-disposition-3",
       "selects": "apim.policyFragments[]",
       "where": {"disposition": "splitSection"},
       "verdict": "partial",
@@ -670,12 +734,14 @@
       "rationale": "The same fragment is included into more than one section, so what it does depends on where it was pulled in -- a check on the way in is not the same check on the way out. One dissolution cannot be both."
     },
     {
+      "id": "structural/policyfragments-disposition-4",
       "selects": "apim.policyFragments[]",
       "where": {"disposition": "unreferenced"},
       "verdict": "notApplicable",
       "rationale": "Nothing includes this fragment, so it governs no traffic and there is nothing to dissolve it into. Reported rather than dropped: a fragment that governs nothing and a fragment nobody looked for are the same silence, and operation policies are not collected unless asked for."
     },
     {
+      "id": "structural/policyfragments-disposition-5",
       "selects": "apim.policyFragments[]",
       "where": {"disposition": "unresolved"},
       "verdict": "gap",
@@ -695,6 +761,7 @@
       "rationale": "A policy includes a fragment this inventory does not hold, so what runs at that point is unknown rather than absent. It cannot be accepted as a loss: nobody has read it, so nobody can say what accepting it costs."
     },
     {
+      "id": "structural/loggers",
       "selects": "apim.loggers",
       "verdict": "partial",
       "answer": "choose",
@@ -723,6 +790,7 @@
       "prerequisiteWhen": ["reuse-appinsights", "new-appinsights"]
     },
     {
+      "id": "structural/identity-userassignedidentities",
       "selects": "service.identity",
       "where": {"userAssignedIdentities": {"nonEmpty": true}},
       "verdict": "partial",
@@ -738,6 +806,7 @@
       "note": "The source authenticates to its backends as a user-assigned identity, and the gateway can carry the same one or take a system-assigned identity of its own; the grants differ. `system-assigned` is the choice that exists whether or not the source carries any, so it is stated here; the reuse options are one per identity it does carry, so they are built where the inventory is read. The item's sentence counts the providers that need one, so it is composed there too."
     },
     {
+      "id": "structural/identity-userassignedidentities-2",
       "selects": "service.identity",
       "where": {"userAssignedIdentities": {"nonEmpty": false}},
       "verdict": "native",
@@ -746,6 +815,7 @@
       "note": "A system-assigned identity is created with the gateway and granted on each provider. Nothing is offered because there is nothing to choose between: the verdict is what says so, rather than a planner branch emitting an empty option list."
     },
     {
+      "id": "structural/service-needssubnet",
       "selects": "service",
       "where": {"needsSubnet": true},
       "verdict": "partial",
@@ -770,6 +840,7 @@
       "rationale": "Backends are reachable only over private networking, which the gateway joins differently from APIM."
     },
     {
+      "id": "structural/service-needssubnet-2",
       "selects": "service",
       "where": {"needsSubnet": false},
       "verdict": "partial",

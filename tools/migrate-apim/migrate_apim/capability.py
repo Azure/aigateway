@@ -25,95 +25,71 @@ from . import dispatch
 from .azcli import az_argv
 from .dispatch import selector
 
-# `policy_rule` runs four passes in order: an element-specific rule wins, then a
-# family rule, then the expression fallback, then a terminal rule that matches
-# anything. Each pass is its own selection site, so each declares what it looks
-# at.
+# Everything a policy rule may narrow on, declared once. There used to be four
+# sites here -- an element-name pass, a family pass, an expression pass and a
+# terminal one -- tried in order, with the first to answer winning and every
+# later rule discarded. That ordering lived in code and nothing in the data
+# showed it, so a family rule could state something false about one of its
+# members and compile clean because a name rule shadowed it.
 #
-# All four hand the chosen rule back to the same reader in `plan._policies`, so
-# they read the same fields; they differ only in how the rule is found.
+# Now every applicable rule applies and `dispatch.combine` adds them up.
 _POLICY_FIELDS = (
     "verdict", "answer", "capabilityId", "target", "proposal", "rationale",
     "options", "partial", "partialWhen", "batchOn",
-    # A `handled` rule names what carries it, and what to say when nothing
-    # does. Read in `plan._policies`, which checks the promise rather than
-    # taking it: an element excluded on the strength of an item that was
-    # never raised leaves no trace at all.
+    # A rule that hands its subject to another object names what carries it,
+    # and what to say when nothing does. Read in `plan._policies`, which checks
+    # the promise rather than taking it: an element excluded on the strength of
+    # an item that was never raised leaves no trace at all.
     "carriedBy", "uncarried",
 )
-POLICY_BY_ELEMENT = selector(
+POLICY_RULE = selector(
     "policies", selects="apim.policies[].elements[]",
-    keys=("name", "credentialParameter"),
-    site="capability.policy_rule element", reads=_POLICY_FIELDS,
+    keys=("name", "family", "expressionIds", "credentialParameter", "underConditional"),
+    # Whether a branch decides if this element runs is a property of how the
+    # element was reached, not of the element: a fragment included inside a
+    # `choose` runs conditionally however unconditionally its own body reads.
+    # The planner works it out from the policy graph, so there is no field for
+    # the path check to find.
+    computed=("underConditional",),
+    site="capability.policy_rules", reads=_POLICY_FIELDS,
 )
-POLICY_BY_FAMILY = selector(
-    "policies", selects="apim.policies[].elements[]", keys=("family",),
-    site="capability.policy_rule family", reads=_POLICY_FIELDS,
-)
-POLICY_BY_EXPRESSION = selector(
-    "policies", selects="apim.policies[].elements[]", keys=("expressionIds",),
-    site="capability.policy_rule expression", reads=_POLICY_FIELDS,
-)
-# The pass that makes "no rule" unreachable. Everything above it answers some
-# part of APIM's policy vocabulary; this answers the rest, including whatever
-# APIM ships next. Without it an element nothing matched was dropped where it
-# was classified, so a policy the tool did not recognise left no trace at all --
-# and the elements that reached it were the ones carrying no expression, since
-# an expression at least fell into the pass above. The simpler the policy, the
-# more completely it vanished.
-POLICY_TERMINAL = selector(
+# What answers when nothing else does. The one ordering-dependent construct
+# left, and it is a default rather than a search: a fallback applies only to a
+# subject no ordinary rule matched. Two rules are fallbacks -- the terminal one,
+# which makes an unmapped element impossible rather than merely unlikely, and
+# the expression rule, whose own note said it was "reached only by an element
+# with no rule of its own and no family rule. The ordering is in the code, not
+# in a priority here." Flagging it moves that ordering out of the code and into
+# the data, where it can be read.
+POLICY_FALLBACK = selector(
     "policies", selects="apim.policies[].elements[]", fallback=True,
-    site="capability.policy_rule terminal", reads=_POLICY_FIELDS,
+    keys=("expressionIds",),
+    site="capability.policy_rules fallback", reads=_POLICY_FIELDS,
 )
 
 
-def resolve_policy_rule(
+def resolve_policy_rules(
     rules: list[dict[str, Any]], element_name: str, *, family: str = "",
     has_expression: bool = False, credential_parameter: str | None = None,
-) -> dict[str, Any] | None:
-    """The rule governing one policy element, by the four passes in order.
+    under_conditional: bool = False,
+) -> list[dict[str, Any]]:
+    """Every rule that applies to one policy element, in file order.
 
     A module-level function because `compile` has to ask the same question of a
     raw rules document, and asking it a second way is how the two answers drift.
+
+    `has_expression` is `bool(element["expressionIds"])`, which is all the
+    `nonEmpty` form asks, so the bool stands in for the list.
     """
-    # What the element pass can be told about the element beyond its name. A
-    # by-name rule may pin one of these to separate two rules over the same
-    # element -- a `set-header` carrying the upstream credential from one
-    # rewriting a header -- and file order decides between them as it always has.
-    criteria = {"credentialParameter": credential_parameter}
-    for rule in rules:
-        if not POLICY_BY_ELEMENT.governs(rule):
-            continue
-        where = rule.get("where") or {}
-        names = where.get("name")
-        if not names or element_name not in names:
-            continue
-        # Only the keys this rule pins are tested, so a rule naming nothing but
-        # the element is matched exactly as before. A pinned key the caller did
-        # not ask about is answered with `None`, which no predicate form holds
-        # for: omission is not a wildcard, here as in `dispatch.matches`.
-        if all(
-            dispatch.holds(predicate, criteria.get(key))
-            for key, predicate in where.items()
-            if key != "name"
-        ):
-            return rule
-    for rule in rules:
-        if not POLICY_BY_FAMILY.governs(rule):
-            continue
-        where = rule.get("where") or {}
-        if where.get("family") and where["family"] == family:
-            return rule
-    if has_expression:
-        # `has_expression` is `bool(element["expressionIds"])`, which is all the
-        # `nonEmpty` form asks, so the bool stands in for the list here.
-        found = POLICY_BY_EXPRESSION.first(rules, expressionIds=has_expression)
-        if found:
-            return found
-    for rule in rules:
-        if POLICY_TERMINAL.governs(rule):
-            return rule
-    return None
+    criteria = {
+        "name": element_name,
+        "family": family,
+        "expressionIds": has_expression,
+        "credentialParameter": credential_parameter,
+        "underConditional": under_conditional,
+    }
+    matched = POLICY_RULE.all(rules, **criteria)
+    return matched or POLICY_FALLBACK.all(rules, **criteria)
 
 CAPABILITIES_DIR = Path(__file__).resolve().parent.parent / "capabilities"
 # Discovered rather than written down. The catalog is renamed on every CLI
@@ -285,38 +261,44 @@ class CapabilityMap:
     def structural_rules(self) -> list[dict[str, Any]]:
         return list(self.rules.get("structural") or [])
 
-    def policy_rule(self, element_name: str, *, family: str = "", has_expression: bool = False,
-                    credential_parameter: str | None = None) -> dict[str, Any] | None:
-        """The rule governing one policy element.
+    def policy_rules(self, element_name: str, *, family: str = "",
+                     has_expression: bool = False,
+                     credential_parameter: str | None = None,
+                     under_conditional: bool = False) -> list[dict[str, Any]]:
+        """Every rule that applies to one policy element.
 
-        Element-specific rules win. An expression does not by itself demote a
-        policy that has a real target: a token limit whose ``counter-key`` is
-        ``@(context.Subscription.Id)`` still maps to ``tokenLimit`` -- only the
-        partitioning needs choosing, which the rule expresses through
-        ``partialWhen``. The expression rule is the fallback for elements with no
-        mapping of their own, where arbitrary C# genuinely has no target, and the
-        terminal rule catches whatever reaches neither.
+        More than one is ordinary and is the point: a rule saying the element
+        maps and another saying some property of it does not are both true, and
+        `dispatch.combine` is what says what they amount to together.
 
-        ``credential_parameter`` is the element's own field of that name, which
-        only a parameter setter carrying the upstream credential has. Left
-        unsupplied it reads as absent, so a caller that does not know about it
-        gets the same rule it always did.
+        ``credential_parameter`` and ``under_conditional`` are the two things a
+        rule may narrow on that are not plain fields of the element -- the first
+        is written by the collector only for a parameter setter carrying the
+        upstream credential, the second is worked out from the policy graph.
+        Left unsupplied they read as absent.
         """
-        return resolve_policy_rule(
+        return resolve_policy_rules(
             self.rules.get("policies") or [], element_name,
             family=family, has_expression=has_expression,
             credential_parameter=credential_parameter,
+            under_conditional=under_conditional,
         )
+
+    def policy_decision(self, element_name: str, **criteria: Any) -> dict[str, Any]:
+        """What every applicable rule decides about one policy element."""
+        return dispatch.combine(self.policy_rules(element_name, **criteria))
 
     def terminal_policy_rule(self) -> dict[str, Any] | None:
         """The rule that answers for an element nothing else recognises.
 
         Named apart from the rest because reaching it is not the same as being
         mapped: `compile` holds every element the tool knows of to a rule of its
-        own, so arriving here means the vocabulary has grown.
+        own, so arriving here means the vocabulary has grown. It is the last
+        fallback in the file, which is the one that pins no predicate at all.
         """
         return next(
-            (rule for rule in self.rules.get("policies") or [] if POLICY_TERMINAL.governs(rule)),
+            (rule for rule in self.rules.get("policies") or []
+             if POLICY_FALLBACK.governs(rule) and not (rule.get("where") or {})),
             None,
         )
 

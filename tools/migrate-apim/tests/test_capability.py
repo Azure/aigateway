@@ -114,49 +114,106 @@ class TestProbeNeedsTheExtension:
 
 
 class TestPolicyRules:
-    def test_an_element_rule_wins_over_the_expression_fallback(self, caps):
-        # A token limit with an expression counter-key still maps to tokenLimit.
-        rule = caps.policy_rule("llm-token-limit", family="tokenLimit", has_expression=True)
-        assert rule["target"] == "tokenLimit"
-        assert rule["verdict"] == "native"
-        assert rule["partialWhen"] == {"attributeIsExpression": "counter-key"}
+    """Every applicable rule applies; there is no first.
 
-    def test_a_family_rule_catches_elements_with_no_rule_of_their_own(self, caps):
-        rule = caps.policy_rule("rewrite-uri", family="transform")
-        assert rule["verdict"] == "gap"
+    These used to pin an order -- an element rule beating a family rule beating
+    an expression fallback beating a terminal net -- which lived in code and
+    nowhere in the data. What they pin now is that collecting says the same
+    thing the ordering did, and says it from the rules alone.
+    """
 
-    def test_expression_is_the_fallback_for_unmapped_elements(self, caps):
-        rule = caps.policy_rule("some-future-policy", family="other", has_expression=True)
-        assert rule["verdict"] == "gap"
-        assert rule["where"] == {"expressionIds": {"nonEmpty": True}}
+    def test_an_expression_does_not_demote_an_element_that_maps(self, caps):
+        """A token limit with an expression `counter-key` still maps.
+
+        The expression rule is a fallback, so it answers only for an element no
+        ordinary rule matched. Were it an ordinary rule it would attach here
+        too and drag a mapped policy to `partial`, which is the reading the
+        flag exists to prevent.
+        """
+        matched = caps.policy_rules("llm-token-limit", family="tokenLimit", has_expression=True)
+        assert [rule["id"] for rule in matched] == ["policies/azure-openai-token-limit"]
+        decision = caps.policy_decision(
+            "llm-token-limit", family="tokenLimit", has_expression=True)
+        assert decision["target"] == "tokenLimit"
+        assert decision["verdict"] == "native"
+
+    def test_a_family_rule_answers_an_element_with_no_rule_of_its_own(self, caps):
+        decision = caps.policy_decision("rewrite-uri", family="transform")
+        assert decision["verdict"] == "gap"
+
+    def test_two_rules_about_one_element_both_apply(self, caps):
+        """`validate-jwt` is the case the whole model is for.
+
+        Its own rule says issuer and audience validation maps onto Entra auth
+        plus data-plane RBAC. The family rule says a gate on a shared secret or
+        a client certificate is neither. Both are true, and what they describe
+        together is native support with gaps -- `partial`, offering the choices
+        each of them named.
+        """
+        matched = caps.policy_rules("validate-jwt", family="authentication")
+        assert [rule["id"] for rule in matched] == [
+            "policies/validate-jwt", "policies/authentication"]
+        decision = caps.policy_decision("validate-jwt", family="authentication")
+        assert decision["verdict"] == "partial"
+        offered = [option["value"] if isinstance(option, dict) else option
+                   for option in decision["options"]]
+        assert offered == ["entra-rbac", "compensate", "retain-in-apim", "block"]
+        # Both sentences, so the item says every reason it holds.
+        assert "data-plane RBAC" in decision["rationale"]
+        assert "client certificate" in decision["rationale"]
+
+    def test_a_fallback_answers_only_what_no_rule_matched(self, caps):
+        """An unmapped element with an expression reaches both fallbacks.
+
+        They are the one ordering-dependent construct left, and it is a default
+        rather than a search: a fallback applies to a subject no ordinary rule
+        matched, and when two of them do, they combine like anything else.
+        """
+        matched = caps.policy_rules("some-future-policy", family="other", has_expression=True)
+        assert [rule["id"] for rule in matched] == [
+            "policies/elements-expressionids", "policies/terminal"]
+        assert caps.policy_decision(
+            "some-future-policy", family="other", has_expression=True)["verdict"] == "gap"
 
     def test_an_unmapped_element_without_an_expression_reaches_the_terminal_rule(self, caps):
         # It used to match nothing, and `plan._policies` dropped what matched
         # nothing where it stood. An element carrying an expression at least
         # reached the pass above, so the policies that vanished most completely
         # were the simplest ones.
-        rule = caps.policy_rule("some-future-policy", family="other")
-        assert rule is caps.terminal_policy_rule()
-        assert rule["verdict"] == "gap"
+        matched = caps.policy_rules("some-future-policy", family="other")
+        assert matched == [caps.terminal_policy_rule()]
+        assert matched[0]["verdict"] == "gap"
 
-    def test_only_an_element_outside_the_vocabulary_reaches_the_terminal_rule(self, caps):
-        # The terminal rule is the net, not the mapping. `compile` holds every
+    def test_only_an_element_outside_the_vocabulary_reaches_a_fallback(self, caps):
+        # The fallbacks are the net, not the mapping. `compile` holds every
         # element in policy.FAMILIES to a rule of its own or a family rule.
         from migrate_apim.policy import FAMILIES, family_of
 
-        terminal = caps.terminal_policy_rule()
+        assert len(FAMILIES) > 1
         reached = sorted(
             name for name in FAMILIES
-            if caps.policy_rule(name, family=family_of(name)) is terminal
+            if any(rule.get("fallback")
+                   for rule in caps.policy_rules(name, family=family_of(name)))
         )
         assert reached == []
 
     def test_plumbing_is_explicitly_not_applicable(self, caps):
         for name in ("base", "include-fragment", "choose", "set-variable", "cors"):
-            assert caps.policy_rule(name, family="composition")["verdict"] == "notApplicable"
+            assert caps.policy_decision(
+                name, family="composition")["verdict"] == "notApplicable"
 
-    def test_backend_selection_is_handled_by_the_alias(self, caps):
-        assert caps.policy_rule("set-backend-service", family="routing")["verdict"] == "handled"
+    def test_backend_selection_is_carried_by_the_alias(self, caps):
+        """One rule, now that the routing family rule names what it is about.
+
+        As a family rule it also caught `set-backend-service`, claiming an
+        alias pool had nothing to hold for a policy that names backends the
+        pool does hold -- false of two of the family's three members, and
+        invisible because a name rule shadowed it.
+        """
+        matched = caps.policy_rules("set-backend-service", family="routing")
+        assert [rule["id"] for rule in matched] == ["policies/set-backend-service"]
+        assert caps.policy_decision(
+            "set-backend-service", family="routing")["verdict"] == "handled"
 
 
 class TestTargetSurface:

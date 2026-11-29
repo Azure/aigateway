@@ -36,7 +36,7 @@ GOLDEN = pathlib.Path(__file__).parent / "golden" / "decisions.json"
 
 # How a rule is matched is what this refactor changes; what it decides is what
 # must not. Identify a rule by the second.
-_MATCHING = {"match", "selects", "where", "fallback", "note"}
+_MATCHING = {"match", "id", "selects", "where", "fallback", "note"}
 
 _UNKNOWN = ("some-future-policy", "quantum-shield")
 
@@ -52,12 +52,12 @@ def resolution_table(caps):
     for name in sorted(FAMILIES):
         for expr in (False, True):
             table[f"{name}|expr={expr}"] = rule_id(
-                caps.policy_rule(name, family=family_of(name), has_expression=expr)
+                caps.policy_decision(name, family=family_of(name), has_expression=expr)
             )
     for name in _UNKNOWN:
         for expr in (False, True):
             table[f"{name}|expr={expr}"] = rule_id(
-                caps.policy_rule(name, family="other", has_expression=expr)
+                caps.policy_decision(name, family="other", has_expression=expr)
             )
     return table
 

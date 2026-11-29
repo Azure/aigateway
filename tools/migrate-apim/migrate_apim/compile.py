@@ -26,6 +26,7 @@ instead of the first thing wrong.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from dataclasses import dataclass
@@ -37,8 +38,8 @@ from . import dispatch
 from .capability import (
     CAPABILITIES_DIR,
     DEFAULT_CATALOG,
-    POLICY_TERMINAL,
-    resolve_policy_rule,
+    POLICY_FALLBACK,
+    resolve_policy_rules,
 )
 from .policy import FAMILIES, family_of
 
@@ -382,7 +383,7 @@ def check_rules(catalog: dict[str, Any], rules: dict[str, Any], out: Compilation
                         f"rule reads. Sites that can: {[s.site for s in governing]}",
                     )
 
-    _check_uniqueness(rules, out)
+    _check_combination(rules, out)
     _check_required_fields(rules, out)
 
 
@@ -507,19 +508,25 @@ def check_policy_vocabulary(rules: dict[str, Any], out: Compilation) -> None:
         f"rule of its own or a family rule, none left to the terminal rule"
     )
 
-    terminal = next((rule for rule in policies if POLICY_TERMINAL.governs(rule)), None)
+    terminal = next(
+        (rule for rule in policies
+         if POLICY_FALLBACK.governs(rule) and not (rule.get("where") or {})),
+        None,
+    )
     if terminal is None:
         out.error(
             "policy-terminal",
-            "no rule matches `anyElement`, so an element outside the known vocabulary resolves "
-            "to nothing and is dropped where it is classified. Add the terminal rule.",
+            "no rule answers an element every other rule passed over, so one outside the known "
+            "vocabulary resolves to nothing and is dropped where it is classified. Add the "
+            "terminal rule.",
         )
         return
 
     unanswered: dict[str, list[str]] = {}
     for name in sorted(FAMILIES):
-        rule = resolve_policy_rule(policies, name, family=family_of(name), has_expression=False)
-        if rule is terminal:
+        matched = resolve_policy_rules(policies, name, family=family_of(name),
+                                       has_expression=False)
+        if not matched or matched == [terminal]:
             unanswered.setdefault(family_of(name), []).append(name)
 
     for family, names in sorted(unanswered.items()):
@@ -752,52 +759,97 @@ def _path_declared(path: str, declared: set[str]) -> bool:
     return path.replace("[]", "") in declared
 
 
-def _check_uniqueness(rules: dict[str, Any], out: Compilation) -> None:
-    """Selection is first-match or last-write; either way a tie is a silent bug.
+def _check_combination(rules: dict[str, Any], out: Compilation) -> None:
+    """What several rules may and may not say about one subject together.
 
-    Ties are judged per selection site, over exactly the keys that site reads:
-    two rules are indistinguishable when the site cannot tell them apart, not
-    when they happen to look alike. Every section is covered, including the
-    policy passes keyed on `family` and on whether the element carries an
-    expression -- they were not, and a second `family: transform` rule compiled
-    clean while never being reached.
+    Two rules a site cannot tell apart used to be an error: selection was
+    first-match, so the second was dead data. Now every applicable rule applies
+    and `dispatch.combine` adds them up, so alikeness is ordinary. What is left
+    to check is the part combining cannot do.
+
+    `capabilityId` and `target` name the command that builds the object and the
+    field it writes. A subject has one of each, so two rules naming different
+    ones is a contradiction rather than a sum -- combining would silently take
+    the first and the other would never be built.
+
+    A `proposal` has to be one of the `options` the combination offers, or the
+    item proposes an answer it will not accept. That could hold rule by rule
+    before and stop holding once two rules merge, which is exactly the kind of
+    thing only the combined view sees.
     """
+    counted = sum(len(rules.get(section) or []) for section in _SELECTED_SECTIONS)
+    out.cover(
+        f"{counted} rules combined pairwise per site: no two name different "
+        f"capabilities or targets for one subject, and every proposal survives the union"
+    )
     for section in _SELECTED_SECTIONS:
-        for selector in [s for s in dispatch.REGISTRY if s.section == section]:
-            seen: set[tuple] = set()
-            for rule in rules.get(section) or []:
-                if not selector.governs(rule):
+        for site in [s for s in dispatch.REGISTRY if s.section == section]:
+            governed = [r for r in rules.get(section) or [] if site.governs(r)]
+            for first, second in itertools.combinations(governed, 2):
+                if not _can_co_apply(first, second):
                     continue
-                where = rule.get("where") or {}
-                # A `where` value may itself name several alternatives -- a
-                # policy rule naming several elements. Each alternative is its
-                # own way to reach the rule, so each is its own chance of a tie.
-                for key in _where_keys(where, selector.keys):
-                    if key in seen:
+                for field in ("capabilityId", "target"):
+                    one, other = first.get(field), second.get(field)
+                    if one and other and one != other:
                         out.error(
-                            "rule-unique",
-                            f"{section}: {selector.site} cannot tell two rules apart on "
-                            f"{dict(zip(selector.keys, key))}; "
-                            "only one of them is ever used",
+                            "rule-combination",
+                            f"{section}: {_rule_name(first)} and {_rule_name(second)} can both "
+                            f"apply to one subject at {site.site} and name different {field} "
+                            f"values ({one!r}, {other!r}). A subject has one; combining would "
+                            "take the first and never build the other.",
                         )
-                    seen.add(key)
+                combined = dispatch.combine([first, second])
+                offered = {
+                    option["value"] if isinstance(option, dict) else option
+                    for option in combined.get("options") or []
+                }
+                proposal = combined.get("proposal")
+                if proposal and offered and proposal not in offered:
+                    out.error(
+                        "rule-combination",
+                        f"{section}: {_rule_name(first)} and {_rule_name(second)} combine to "
+                        f"propose {proposal!r}, which is not among the options they offer "
+                        f"({sorted(offered)}).",
+                    )
 
 
-def _where_keys(where: dict[str, Any], keys: tuple[str, ...]) -> list[tuple]:
-    """Every distinct way a site keyed on `keys` can arrive at this rule."""
-    combinations: list[tuple] = [()]
-    for name in keys:
-        value = where.get(name)
-        alternatives = value if isinstance(value, list) else [value]
-        combinations = [
-            # A presence test is a dict, which cannot go in a set. Serialised
-            # rather than dropped: two rules alike in `where` and differing only
-            # in whether a field is there are two answers, and a tie judged
-            # without them called them one.
-            (*prefix, json.dumps(alt, sort_keys=True) if isinstance(alt, dict) else alt)
-            for prefix in combinations for alt in alternatives
-        ]
-    return combinations
+def _can_co_apply(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """Whether some subject could match both rules.
+
+    Conservative where it has to be: two rules can co-apply unless something
+    they both pin makes them exclusive. `{"catalogueFetched": true}` and
+    `{"catalogueFetched": false}` never meet.
+
+    `name` and `family` are the exception, and not pinning the same key is not
+    enough to tell. An element's family is a function of its name, so a rule
+    naming `ip-filter` and one naming family `transform` cannot both apply --
+    and read as though they could, every by-name policy rule pairs with every
+    family rule and the check drowns in its own noise.
+    """
+    if bool(first.get("fallback")) != bool(second.get("fallback")):
+        return False
+    one, other = first.get("where") or {}, second.get("where") or {}
+    for key in set(one) & set(other):
+        if not _predicates_can_agree(one[key], other[key]):
+            return False
+    for named, familied in ((one, other), (other, one)):
+        names, family = named.get("name"), familied.get("family")
+        if names and family and not any(family_of(name) == family for name in names):
+            return False
+    return True
+
+
+def _predicates_can_agree(first: Any, second: Any) -> bool:
+    """Whether one value could satisfy both predicates on the same key."""
+    if isinstance(first, dict) or isinstance(second, dict):
+        if isinstance(first, dict) and isinstance(second, dict):
+            return first.get("nonEmpty") == second.get("nonEmpty")
+        return True
+    return bool(set(dispatch.literals(first)) & set(dispatch.literals(second)))
+
+
+def _rule_name(rule: dict[str, Any]) -> str:
+    return rule.get("id") or _rule_label(rule)
 
 
 # What a `where` value may be, and nothing else. Three forms cover all of

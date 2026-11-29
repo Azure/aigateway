@@ -67,7 +67,6 @@ FAMILIES: dict[str, str] = {
     "set-header": "transform",
     "set-query-parameter": "transform",
     "set-body": "transform",
-    "set-variable": "transform",
     "rewrite-uri": "transform",
     "json-to-xml": "transform",
     "xml-to-json": "transform",
@@ -79,10 +78,17 @@ FAMILIES: dict[str, str] = {
     "cache-lookup-value": "cache",
     "cache-store-value": "cache",
     # observability
-    "trace": "observability",
     "emit-metric": "observability",
     "log-to-eventhub": "observability",
-    # control flow and composition
+    # control flow and composition. `set-variable` and `trace` are here
+    # rather than under transformation and observability: neither rewrites
+    # a request nor reports a metric. One binds a context variable for a
+    # later statement and the other writes a diagnostic line, and both are
+    # already listed as plumbing by the rule that names them. Filed with
+    # the transforms, the transform family rule claimed `set-variable` had
+    # no target -- true of rewriting and false of this.
+    "set-variable": "composition",
+    "trace": "composition",
     "choose": "controlFlow",
     "when": "controlFlow",
     "otherwise": "controlFlow",

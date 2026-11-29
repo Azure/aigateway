@@ -126,6 +126,10 @@
       "additionalProperties": false,
       "allOf": [{"$ref": "#/$defs/partialNeedsOptions"}],
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable name for this rule, for diagnostics and for saying which rules contributed to a combined decision. It decides nothing and selects nothing: a subject matches on `where`, never on this."
+        },
         "selects": {
           "description": "Where the object this rule judges lives, as a path into the inventory, with `[]` for \"each of these\". One asset raises several questions and they are decided separately, so they are several paths: an API's published surface, the dialect it translates, its model catalogue and its alias names are four objects, not one.",
           "enum": [
@@ -181,6 +185,10 @@
       "additionalProperties": false,
       "allOf": [{"$ref": "#/$defs/partialNeedsOptions"}, {"$ref": "#/$defs/decidedNeedsAnswer"}],
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable name for this rule, for diagnostics and for saying which rules contributed to a combined decision. It decides nothing and selects nothing: a subject matches on `where`, never on this."
+        },
         "selects": {
           "description": "Where the object this rule judges lives. A fragment is selected as `apim.policyFragments[]`, the APIM resource, rather than as a policy document narrowed by `scope.level`.",
           "enum": [
@@ -230,6 +238,10 @@
       "additionalProperties": false,
       "allOf": [{"$ref": "#/$defs/partialNeedsOptions"}],
       "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable name for this rule, for diagnostics and for saying which rules contributed to a combined decision. It decides nothing and selects nothing: a subject matches on `where`, never on this."
+        },
         "selects": {"const": "apim.policies[].elements[]"},
         "fallback": {
           "const": true,
@@ -269,8 +281,8 @@
         "partialWhen": {"$ref": "#/$defs/partialWhen"},
         "carriedBy": {
           "type": "string",
-          "enum": ["modelProvider"],
-          "description": "The asset kind whose item carries this element, for a `handled` verdict. `handled` excludes the element from the plan, so it is a claim that something else states the same fact -- and the claim is false wherever that item was not raised. `plan._policies` checks it against the items already added and falls back to `uncarried` when it does not hold. An enum because a carrier the planner cannot verify is not evidence of one."
+          "enum": ["modelProvider", "modelProviderIdentity"],
+          "description": "Which item carries this element, and so why it raises none of its own. A claim that something else states the same fact, and false wherever that item was not raised: `plan._policies` checks it against the items already added and falls back to `uncarried` when it does not hold. An enum because a carrier the planner cannot verify is not evidence of one, and the two differ in what verifies them. `modelProvider` is carried when the provider item *asks* about the credential, which is what a credential with no target needs; `modelProviderIdentity` is carried when the provider item *registers* it, which is what a managed identity needs -- tested the first way, an identity that migrates perfectly would read as uncarried and raise a loss."
         },
         "uncarried": {
           "$ref": "#/$defs/uncarriedOverlay",

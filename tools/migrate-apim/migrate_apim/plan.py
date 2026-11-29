@@ -22,6 +22,7 @@ from . import ids
 from . import policy as policy_mod
 from .capability import CapabilityMap
 from .detect import MCP_PATTERNS, dialect_target
+from . import dispatch
 from .dispatch import selector
 
 SCHEMA_VERSION = "1.0"
@@ -535,7 +536,7 @@ class PlanBuilder:
             return
         identity = (self.inventory.get("service") or {}).get("identity") or {}
         assigned = identity.get("userAssignedIdentities") or []
-        rule = IDENTITY_RULE.first(
+        rule = IDENTITY_RULE.decide(
             self.caps.structural_rules(), userAssignedIdentities=assigned
         ) or {}
         # Taking a new principal is the choice that exists either way, so the
@@ -605,11 +606,11 @@ class PlanBuilder:
             if authentication is not None:
                 custom["authentication"] = authentication
             objects["custom"] = custom
-        rule = PROVIDER_RULE.first(self.caps.asset_rules()) or {}
+        rule = PROVIDER_RULE.decide(self.caps.asset_rules()) or {}
         # The credential outranks the registration. A provider whose upstream
         # is reached a way `model-provider create` cannot express does not
         # register directly, whatever the shape of the rest of it.
-        auth_rule = PROVIDER_AUTH_RULE.first(
+        auth_rule = PROVIDER_AUTH_RULE.decide(
             self.caps.asset_rules(), mode=auth.get("mode")
         ) or {}
         label = provider.get("providerLabel") or provider.get("providerKind")
@@ -654,7 +655,7 @@ class PlanBuilder:
 
         # Scope: how much of what this API publishes can move at all.
         if surface.get("status") == "unbounded":
-            rule = SURFACE_BY_STATUS.first(self.caps.asset_rules(), group="wildcard") or {}
+            rule = SURFACE_BY_STATUS.decide(self.caps.asset_rules(), group="wildcard") or {}
             self._add(
                 item_id=ids.item(asset_id, "surface"),
                 source={"assetId": asset_id, "assetKind": "modelApi", "aspect": "publishedSurface"},
@@ -675,7 +676,7 @@ class PlanBuilder:
             # move, and the operator is owed the count that survives both.
             surface = _surface_against_models(surface, _served_routes(models))
             if surface.get("unpublishableCount"):
-                rule = SURFACE_PARTIALLY_PUBLISHABLE.first(
+                rule = SURFACE_PARTIALLY_PUBLISHABLE.decide(
                     self.caps.asset_rules(), publishable=False,
                     anyPublishable=bool(surface.get("publishableCount")),
                 ) or {}
@@ -722,7 +723,7 @@ class PlanBuilder:
         # Dialect translation.
         translation = endpoints.get("translation") or {}
         if translation.get("status") == "translating":
-            rule = DIALECT_TRANSLATING.first(self.caps.asset_rules(), translation="translating") or {}
+            rule = DIALECT_TRANSLATING.decide(self.caps.asset_rules(), translation="translating") or {}
             self._add(
                 item_id=ids.item(asset_id, "dialect"),
                 source={"assetId": asset_id, "assetKind": "modelApi", "aspect": "callerDialect"},
@@ -740,7 +741,7 @@ class PlanBuilder:
                 blocking=rule.get("blocking", True),
             )
         elif translation.get("status") == "indeterminate":
-            rule = DIALECT_INDETERMINATE.first(
+            rule = DIALECT_INDETERMINATE.decide(
                 self.caps.asset_rules(), translation="indeterminate") or {}
             self._add(
                 item_id=ids.item(asset_id, "dialect"),
@@ -776,7 +777,7 @@ class PlanBuilder:
         # someone else's.
         gap = (entry.get("cliGap") or "the installed CLI cannot author it").rstrip(". ")
         gap = gap[0].lower() + gap[1:] if gap else gap
-        rule = SESSION_AFFINITY_RULE.first(self.caps.asset_rules()) or {}
+        rule = SESSION_AFFINITY_RULE.decide(self.caps.asset_rules()) or {}
         self._add(
             item_id=ids.item(asset_id, "sessionAffinity"),
             source={"assetId": asset_id, "assetKind": "modelApi", "aspect": "sessionAffinity"},
@@ -825,7 +826,7 @@ class PlanBuilder:
             # detail. Confirming is one step; pruning is an edit to the same list.
             sample = ", ".join(str(name) for name in catalogue[:6])
             more = f" and {len(catalogue) - 6} more" if len(catalogue) > 6 else ""
-            rule = CATALOGUE_RULE.first(self.caps.asset_rules(), catalogueFetched=True) or {}
+            rule = CATALOGUE_RULE.decide(self.caps.asset_rules(), catalogueFetched=True) or {}
             # Listing them costs nothing to say except how many there are, which
             # is this catalogue's count.
             options = _options_of(rule, {
@@ -844,14 +845,16 @@ class PlanBuilder:
             # A provider with a catalogue endpoint has an actionable default:
             # fetch it rather than ask someone to type model names. Which is
             # which is the rule's to say, so the two cases are two rules.
-            rule = CATALOGUE_RULE.first(
+            # One call. It used to be two: ask with this provider's source, and
+            # if no rule named it, ask again with None to reach the rule that
+            # pins no source. That second call was how the file emulated
+            # specificity -- a rule saying nothing about `discoverySource` could
+            # only be reached by claiming the provider had none. Both rules
+            # apply now, and what they say together is the decision.
+            rule = CATALOGUE_RULE.decide(
                 self.caps.asset_rules(), catalogueFetched=False,
                 discoverySource=models.get("discoverySource"),
-            ) or CATALOGUE_RULE.first(
-                # The rule that pins no source, which is the one that answers
-                # when this provider's is not one a rule names.
-                self.caps.asset_rules(), catalogueFetched=False, discoverySource=None,
-            ) or {}
+            )
             options = _options_of(rule)
             proposal = rule.get("proposal", "list-models")
             rationale = (" ".join(models.get("notes") or []) or rule.get("rationale", ""))
@@ -963,7 +966,7 @@ class PlanBuilder:
         routes = resolved.get("inferenceRoutes")
         known = isinstance(routes, list)
         registration_rule = (
-            MODEL_REGISTRATION_RULE.first(self.caps.asset_rules(), inferenceRoutes=routes) or {}
+            MODEL_REGISTRATION_RULE.decide(self.caps.asset_rules(), inferenceRoutes=routes) or {}
         ) if known else {}
         # A model with no route is a loss to settle, not an object to build.
         # Emitting the registration anyway is what published
@@ -1111,7 +1114,7 @@ class PlanBuilder:
                     f"{'...' if len(partial) > 3 else ''}), so those route to that member alone "
                     "instead of being split."
                 )
-        rule = ALIAS_NAMES_RULE.first(self.caps.asset_rules(), role="modelApi") or {}
+        rule = ALIAS_NAMES_RULE.decide(self.caps.asset_rules(), role="modelApi") or {}
         item = self._add(
             item_id=item_id,
             source={"assetId": asset_id, "assetKind": "modelApi", "aspect": "aliasNames"},
@@ -1172,7 +1175,7 @@ class PlanBuilder:
     def _mcp(self, server: dict[str, Any]) -> None:
         asset_id = server["id"]
         pattern = server.get("pattern")
-        rule = MCP_BY_PATTERN.first(
+        rule = MCP_BY_PATTERN.decide(
             self.caps.asset_rules(), type="mcp", pattern=pattern
         )
         if rule:
@@ -1199,7 +1202,7 @@ class PlanBuilder:
             # The list came from the upstream with the API's policies bypassed, so
             # it can be broader than what callers reach through the gateway.
             # Treating it as settled would publish tools APIM currently withholds.
-            bypass_rule = TOOL_EXPOSURE_BYPASSED.first(
+            bypass_rule = TOOL_EXPOSURE_BYPASSED.decide(
                 self.caps.asset_rules(), type="mcp",
                 toolsFromGateway=discovery_record.get("policiesApplied"),
             ) or {}
@@ -1220,7 +1223,7 @@ class PlanBuilder:
                 blocking=True,
             )
         if discovery == "runtimeOnly":
-            tool_rule = MCP_BY_TOOL_DISCOVERY.first(
+            tool_rule = MCP_BY_TOOL_DISCOVERY.decide(
                 self.caps.asset_rules(), type="mcp", toolDiscovery="runtimeOnly"
             ) or {}
             self._add(
@@ -1235,7 +1238,7 @@ class PlanBuilder:
             )
 
     def _agent(self, agent: dict[str, Any]) -> None:
-        rule = AGENT_RULE.first(self.caps.asset_rules(), type="a2a") or {}
+        rule = AGENT_RULE.decide(self.caps.asset_rules(), type="a2a") or {}
         self._add(
             item_id=ids.item(agent["id"], "registration"),
             source={"assetId": agent["id"], "assetKind": "agent", "aspect": "registration"},
@@ -1289,31 +1292,41 @@ class PlanBuilder:
             if not _is_policy_statement(element):
                 continue
             has_expression = bool(element.get("expressionIds"))
-            rule = self.caps.policy_rule(
+            # Every rule that applies, added up. `underConditional` is the
+            # caller's, not the element's: a fragment included inside a
+            # `choose` runs conditionally however unconditionally its own body
+            # reads, which is why it is keyed into `governed` above.
+            matched = self.caps.policy_rules(
                 element["name"], family=element.get("family", ""), has_expression=has_expression,
                 credential_parameter=element.get("credentialParameter"),
+                under_conditional=conditional,
             )
+            rule = dispatch.combine(matched)
             if not rule:
                 # Unreachable while rules.json carries a terminal rule, and
                 # counted rather than deleted because that is a property of
                 # the data, which `compile` enforces and this does not.
                 _note(dispositions, element_id, "unresolved")
                 continue
-            # Analysed before it is excluded, because `handled` is a claim
-            # about the element and not every element it covers makes it
-            # true. A backend chosen inside a `choose` was excluded on the
-            # strength of an alias pool that holds the backends and not the
-            # logic that picked among them, and left no trace in the plan.
+            # Analysed before it is excluded, because carriage is a claim about
+            # this migration and not every element it covers makes it true. A
+            # backend chosen inside a `choose` was excluded on the strength of
+            # an alias pool that holds the backends and not the logic that
+            # picked among them, and left no trace in the plan.
             rule = _apply_partial_when(rule, element, under_conditional=conditional)
             rule = self._apply_uncarried(rule, hits)
-            if rule["verdict"] in {"notApplicable", "handled"}:
-                _note(dispositions, element_id, rule["verdict"])
+            if rule["verdict"] in {"notApplicable", "handled"} or rule.get("carriedBy"):
+                # `carriedBy` survived `_apply_uncarried`, so the promise held
+                # and another item raises this. The bucket is named for the
+                # verdict that used to carry both meanings at once.
+                _note(dispositions, element_id,
+                      "handled" if rule.get("carriedBy") else rule["verdict"])
                 continue
             # An unrecognised element still becomes an item -- it is counted
             # apart because reaching the terminal rule says the vocabulary
             # has grown, which is not the same as having been mapped.
             _note(dispositions, element_id,
-                  "unrecognised" if rule is terminal else "classified")
+                  "unrecognised" if matched == [terminal] else "classified")
             signature = _policy_signature(element, rule, has_expression)
             batch = batches.setdefault(signature, {"rule": rule, "element": element,
                                                     "hasExpression": has_expression, "members": []})
@@ -1421,7 +1434,7 @@ class PlanBuilder:
                 disposition = "splitSection"
             else:
                 disposition = "dissolved"
-            rule = STRUCTURAL_POLICY_FRAGMENTS.first(
+            rule = STRUCTURAL_POLICY_FRAGMENTS.decide(
                 structural, disposition=disposition
             ) or {}
             self._add(
@@ -1459,7 +1472,7 @@ class PlanBuilder:
         # reported here -- the two are not the same fragment, and matching them
         # by name left the unknown policy unmentioned.
         for missing in sorted(set(self._unresolved_fragments)):
-            rule = STRUCTURAL_POLICY_FRAGMENTS.first(
+            rule = STRUCTURAL_POLICY_FRAGMENTS.decide(
                 structural, disposition="unresolved"
             ) or {}
             self._add(
@@ -1596,16 +1609,31 @@ class PlanBuilder:
         One element is one decision, and the members name which assets it
         reaches; asking about one asset too many is the recoverable direction.
         """
-        if rule.get("verdict") != "handled" or not rule.get("carriedBy"):
+        carrier = rule.get("carriedBy")
+        if not carrier:
             return rule
-        if rule["carriedBy"] != "modelProvider":
-            # Nothing else declares a carrier yet. An unknown one is not
-            # evidence that the item exists, so it is not treated as proof.
-            return {**rule, **(rule.get("uncarried") or {})}
-        carried = self._provider_carried_assets()
-        if {asset["id"] for asset, _ in hits} <= carried:
+        reaches = {asset["id"] for asset, _ in hits}
+        if carrier == "modelProvider":
+            carried = self._provider_carried_assets()
+        elif carrier == "modelProviderIdentity":
+            # A different promise from the one above, and it needs a different
+            # test. A credential the target cannot express is carried when the
+            # provider item *asks* about it; a managed identity is carried when
+            # the provider item *registers* it, which it does whatever verdict
+            # it ends up with. Tested against the gap test, an identity that
+            # migrates perfectly would read as uncarried and raise a loss.
+            carried = self._provider_registered_assets()
+        else:
+            # Nothing else declares a carrier. An unknown one is not evidence
+            # that the item exists, so it is not treated as proof.
+            carried = set()
+        if reaches <= carried:
             return rule
-        return {**rule, **(rule.get("uncarried") or {})}
+        # The promise failed, so the element answers for itself -- and stops
+        # claiming a carrier, which is what `_policies` reads to suppress it.
+        demoted = {**rule, **(rule.get("uncarried") or {})}
+        demoted.pop("carriedBy", None)
+        return demoted
 
     def _provider_carried_assets(self) -> set[str]:
         """Assets whose upstream credential a model provider item speaks for.
@@ -1622,10 +1650,28 @@ class PlanBuilder:
             if (item.get("source") or {}).get("assetKind") == "modelProvider"
             and item.get("verdict") == "gap"
         }
+        return self._assets_behind(raised)
+
+    def _provider_registered_assets(self) -> set[str]:
+        """Assets a model provider item registers at all, whatever its verdict.
+
+        What carries a managed identity: the provider object is written with
+        `authentication.kind: ManagedIdentity`, so the identity travels as
+        configuration and needs no item of its own. Whether that provider also
+        turned out to be a gap for some other reason does not change it.
+        """
+        registered = {
+            item["source"]["assetId"] for item in self.items
+            if (item.get("source") or {}).get("assetKind") == "modelProvider"
+        }
+        return self._assets_behind(registered)
+
+    def _assets_behind(self, provider_ids: set[str]) -> set[str]:
+        """Model APIs whose providers are among `provider_ids`."""
         assets = (self.inventory.get("assets") or {}).get("models") or []
         return {
             asset["id"] for asset in assets
-            if any(provider_id in raised for provider_id in asset.get("providerIds") or [])
+            if any(provider_id in provider_ids for provider_id in asset.get("providerIds") or [])
         }
 
     def _count_policy_coverage(
@@ -1683,7 +1729,7 @@ class PlanBuilder:
         for workspace in apim.get("workspaces") or []:
             if workspace.get("name") == "default" or not workspace.get("collected"):
                 continue
-            rule = STRUCTURAL_WORKSPACE.first(structural) or {}
+            rule = STRUCTURAL_WORKSPACE.decide(structural) or {}
             self._add(
                 item_id=ids.item("workspace", workspace["name"]),
                 source={"assetId": None, "assetKind": "workspace", "aspect": workspace["name"]},
@@ -1698,7 +1744,7 @@ class PlanBuilder:
 
         subscriptions = apim.get("subscriptions") or []
         if subscriptions:
-            rule = STRUCTURAL_SUBSCRIPTIONS.first(structural) or {}
+            rule = STRUCTURAL_SUBSCRIPTIONS.decide(structural) or {}
             scopes = sorted({entry["scope"]["level"] for entry in subscriptions})
             self._add(
                 item_id=ids.item("access", "subscriptions"),
@@ -1727,7 +1773,7 @@ class PlanBuilder:
             # cost, and that is mapping knowledge: one touches a resource other
             # workloads may be reading, the next leaves every existing dashboard
             # pointing at a gateway that no longer reports to it.
-            rule = STRUCTURAL_TELEMETRY.first(structural) or {}
+            rule = STRUCTURAL_TELEMETRY.decide(structural) or {}
             loggers = [
                 logger.get("name") for logger in
                 (self.inventory.get("apim") or {}).get("loggers") or []
@@ -1758,7 +1804,7 @@ class PlanBuilder:
             entries = apim.get(collection) or []
             if not entries:
                 continue
-            rule = site.first(structural) or {}
+            rule = site.decide(structural) or {}
             verdict = rule.get("verdict", "gap")
             self._add(
                 item_id=ids.item("shared", aspect),
@@ -1774,7 +1820,7 @@ class PlanBuilder:
         networking = (self.inventory.get("service") or {}).get("networking") or {}
         requirement = networking.get("targetRequirement")
         if requirement:
-            rule = REACHABILITY_BY_SUBNET.first(
+            rule = REACHABILITY_BY_SUBNET.decide(
                 structural, needsSubnet=bool(requirement.get("needsSubnet"))
             ) or {}
             self._add(
@@ -1939,7 +1985,7 @@ class PlanBuilder:
         # resource, and two do not. Which is which is mapping knowledge, so the
         # rule says it; until the item is settled nothing is ruled out and the
         # administrator still has to know. An unsettled plan asks.
-        telemetry_rule = STRUCTURAL_TELEMETRY.first(self.caps.structural_rules()) or {}
+        telemetry_rule = STRUCTURAL_TELEMETRY.decide(self.caps.structural_rules()) or {}
         needs_endpoint = telemetry_rule.get("prerequisiteWhen")
         if self._reports_telemetry() and (
             settled is None or not needs_endpoint or settled in needs_endpoint

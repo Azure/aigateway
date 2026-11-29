@@ -146,30 +146,64 @@ class TestRulesThatCannotBeApplied:
         rules["assets"][0] = {**rules["assets"][0], "capabilityId": "mcp.teleport"}
         assert "rule-capability-exists" in codes(compile_with(rules=rules))
 
-    def test_two_rules_one_site_cannot_tell_apart_are_caught(self, compile_with, shipped):
+    def test_two_rules_a_site_cannot_tell_apart_are_fine(self, compile_with, shipped):
+        """What used to be an error is now the model.
+
+        Selection was first-match, so a second rule a site could not tell from
+        the first was dead data. Every applicable rule applies now, so two
+        alike rules are two contributions -- and the shipped file already holds
+        pairs that overlap on purpose.
+        """
         rules = copy.deepcopy(shipped[1])
         first = next(r for r in rules["assets"] if (r.get("where") or {}).get("pattern"))
-        rules["assets"].append(copy.deepcopy(first))
-        assert "rule-unique" in codes(compile_with(rules=rules))
+        rules["assets"].append({**copy.deepcopy(first), "id": "assets/duplicate"})
+        assert "rule-unique" not in codes(compile_with(rules=rules))
+        assert "rule-combination" not in codes(compile_with(rules=rules))
 
-    def test_two_rules_differing_only_in_whether_a_field_is_there_are_not_a_tie(
-        self, compile_with
+    def test_two_rules_naming_different_capabilities_for_one_subject_are_caught(
+        self, compile_with, shipped
     ):
-        """A presence test is a predicate like any other, and the tie check has
-        to read it as one. Judged on the literals alone, the two catalogue rules
-        and the two identity rules read as one rule written twice, and the
-        shipped file could not compile."""
-        assert "rule-unique" not in codes(compile_with())
-
-    def test_a_tie_on_a_presence_test_says_which_one(self, compile_with, shipped):
+        """A sum the combination cannot make. `capabilityId` names the command
+        that builds the object and a subject has one, so two rules naming
+        different ones is a contradiction -- combining would take the first and
+        the other would never be built."""
         rules = copy.deepcopy(shipped[1])
-        assigned = next(r for r in rules["structural"]
-                        if (r.get("where") or {}).get("userAssignedIdentities")
-                        == {"nonEmpty": True})
-        rules["structural"].append(copy.deepcopy(assigned))
-        [diagnostic] = [d for d in compile_with(rules=rules).errors if d.check == "rule-unique"]
-        assert "'userAssignedIdentities'" in diagnostic.message
-        assert "nonEmpty" in diagnostic.message
+        first = next(r for r in rules["assets"] if (r.get("where") or {}).get("pattern"))
+        rules["assets"].append({**copy.deepcopy(first), "id": "assets/rival",
+                                "capabilityId": "alias.create"})
+        [diagnostic] = [d for d in compile_with(rules=rules).errors
+                        if d.check == "rule-combination"]
+        assert "capabilityId" in diagnostic.message
+
+    def test_two_rules_naming_different_targets_for_one_subject_are_caught(
+        self, compile_with, shipped
+    ):
+        rules = copy.deepcopy(shipped[1])
+        first = next(r for r in rules["policies"]
+                     if (r.get("where") or {}).get("name") == ["ip-filter"])
+        rules["policies"].append({**copy.deepcopy(first), "id": "policies/rival",
+                                  "target": "somethingElse"})
+        [diagnostic] = [d for d in compile_with(rules=rules).errors
+                        if d.check == "rule-combination"]
+        assert "target" in diagnostic.message
+
+    def test_a_proposal_the_union_does_not_offer_is_caught(self, compile_with, shipped):
+        """A proposal can be one of its own rule's options and still not survive
+        the merge, which is the kind of thing only the combined view sees."""
+        rules = copy.deepcopy(shipped[1])
+        first = next(r for r in rules["policies"]
+                     if (r.get("where") or {}).get("name") == ["ip-filter"])
+        rules["policies"].append({
+            **copy.deepcopy(first), "id": "policies/rival", "target": None,
+            "verdict": "gap", "answer": "choose", "proposal": "teleport",
+            "options": ["retain-in-apim"],
+        })
+        [diagnostic] = [d for d in compile_with(rules=rules).errors
+                        if d.check == "rule-combination" and "propose" in d.message]
+        assert "teleport" in diagnostic.message
+
+    def test_the_shipped_rules_combine_cleanly(self, compile_with):
+        assert "rule-combination" not in codes(compile_with())
 
     def test_a_partial_rule_without_options_is_caught(self, compile_with, shipped):
         rules = copy.deepcopy(shipped[1])
@@ -393,33 +427,6 @@ class TestWhereTakesThreeFormsAndNoMore:
         assert "where-operator" not in codes(compile_with())
 
 
-class TestEveryPolicyPassIsCheckedForTies:
-    """Ties were checked for the element pass only. The family and expression
-    passes are first-match too, and a second rule there was simply never used."""
-
-    def test_two_rules_with_the_same_family_are_caught(self, compile_with, shipped):
-        rules = copy.deepcopy(shipped[1])
-        rules["policies"].append({"selects": "apim.policies[].elements[]",
-                                  "where": {"family": "transform"}, "verdict": "gap"})
-        assert "rule-unique" in codes(compile_with(rules=rules))
-
-    def test_two_expression_fallbacks_are_caught(self, compile_with, shipped):
-        rules = copy.deepcopy(shipped[1])
-        rules["policies"].append({"selects": "apim.policies[].elements[]",
-                                  "where": {"expressionIds": {"nonEmpty": True}},
-                                  "verdict": "gap"})
-        assert "rule-unique" in codes(compile_with(rules=rules))
-
-    def test_one_repeated_element_among_many_is_still_caught(self, compile_with, shipped):
-        rules = copy.deepcopy(shipped[1])
-        rules["policies"].append(
-            {"selects": "apim.policies[].elements[]",
-             "where": {"name": ["brand-new", "ip-filter"]}, "verdict": "gap"})
-        result = compile_with(rules=rules)
-        assert "rule-unique" in codes(result)
-        assert any("ip-filter" in str(d) for d in result.errors)
-
-
 class TestTheCatalogKeepsUpWithTheCli:
     def test_a_newer_release_than_the_catalog_is_reported(self, compile_with, shipped):
         newer = one_newer(shipped[0]["cliEvidence"]["documentedVersion"])
@@ -548,7 +555,9 @@ class TestTheKnownPolicyVocabularyIsAnswered:
 
     def test_an_element_left_to_the_terminal_rule_is_an_error(self, compile_with, shipped):
         _, rules, _ = shipped
-        result = compile_with(rules=self._without(rules, family="backendAuthentication"))
+        result = compile_with(rules=self._without(
+            rules, name=["authentication-basic", "authentication-certificate",
+                         "get-authorization-context"]))
         assert "policy-vocabulary" in codes(result)
         [diagnostic] = [d for d in result.errors if d.check == "policy-vocabulary"]
         # Named, because "something is unmapped" is not a fix.
@@ -565,13 +574,22 @@ class TestTheKnownPolicyVocabularyIsAnswered:
         result = compile_with(rules=self._trimmed_of_fallback(rules))
         assert "policy-terminal" in codes(result)
 
-    def test_a_second_terminal_rule_is_a_tie_and_rejected(self, compile_with, shipped):
-        # Selection is first-match, so two of them means one is never reached.
+    def test_a_second_terminal_rule_is_no_longer_a_tie(self, compile_with, shipped):
+        """Two fallbacks is the shipped arrangement, not a mistake.
+
+        The expression rule and the terminal rule are both fallbacks: each
+        answers a subject no ordinary rule matched, and when both do they
+        combine like any other pair. Selection was first-match when a second
+        one meant one was never reached.
+        """
         _, rules, _ = shipped
         doubled = copy.deepcopy(rules)
-        terminal = next(r for r in doubled["policies"] if r.get("fallback"))
-        doubled["policies"].append(copy.deepcopy(terminal))
-        assert "rule-unique" in codes(compile_with(rules=doubled))
+        terminal = next(r for r in doubled["policies"]
+                        if r.get("fallback") and not (r.get("where") or {}))
+        doubled["policies"].append({**copy.deepcopy(terminal), "id": "policies/terminal-2"})
+        result = compile_with(rules=doubled)
+        assert "rule-unique" not in codes(result)
+        assert "policy-terminal" not in codes(result)
 
 
 class TestACleanRunSaysWhatItChecked:
@@ -582,7 +600,7 @@ class TestACleanRunSaysWhatItChecked:
     def test_every_check_reports_what_it_covered(self, compile_with, shipped):
         documented = shipped[0]["cliEvidence"]["documentedVersion"]
         covered = compile_with(newest_release=f"cli-v{documented}").covered
-        assert len(covered) == 12, covered
+        assert len(covered) == 13, covered
 
     def test_the_counts_are_the_real_ones(self, compile_with, shipped):
         catalog, rules, surface = shipped

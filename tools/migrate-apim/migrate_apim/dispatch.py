@@ -51,7 +51,7 @@ own list satisfies the check and keeps the decision in the code.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 # Every selection site in the planner, in declaration order. Populated at import
 # time by the modules that declare selectors; `compile` imports those modules to
@@ -62,9 +62,18 @@ Rule = dict[str, Any]
 
 
 # Keys every rule carries that are not a field of the rule's own vocabulary:
-# the three that say how the rule is selected, and `note`, which is addressed to
-# whoever reads the file. None is expected to be consumed by a selection site.
-STRUCTURAL_KEYS = ("selects", "where", "fallback", "note")
+# the ones that say how the rule is selected or how to refer to it, and `note`,
+# which is addressed to whoever reads the file. None is expected to be consumed
+# by a selection site. `id` names the rule for diagnostics and for saying which
+# rules contributed to a combined decision; it decides nothing.
+STRUCTURAL_KEYS = ("id", "selects", "where", "fallback", "note")
+
+# How conservative a proposal is, most first. When several rules contribute a
+# proposal, the combination takes the safest of them: a decision assembled from
+# more than one rule should not be bolder than any single rule that made it.
+# A proposal outside this list ranks after all of them, ties broken by file
+# order -- it is a tiebreak and not a claim that the first rule is righter.
+PROPOSAL_CONSERVATISM = ("block", "retain-in-apim", "compensate", "accept")
 
 
 # Hashing is off because `values` is a Mapping, so the hash a frozen dataclass
@@ -147,8 +156,12 @@ class Selector:
                 return False
         return True
 
-    def first(self, rules: list[Rule], **criteria: Any) -> Rule | None:
-        """The first governed rule whose `where` holds for `criteria`. First wins.
+    def all(self, rules: list[Rule], **criteria: Any) -> list[Rule]:
+        """Every governed rule whose `where` holds, in file order.
+
+        There is no "first". A rule applies when every predicate it pins holds
+        for the subject, and a rule that pins nothing about a field says nothing
+        about it -- so several rules can apply to one subject and all of them do.
 
         A criterion is the value read off the record; which of the three forms
         the rule wrote it as is the rule's business. That is what lets
@@ -156,10 +169,19 @@ class Selector:
         where the caller used to have to compute `hasUnpublishable` itself and
         the rule had to carry a key no record has.
         """
-        for rule in rules:
-            if self.governs(rule) and matches(rule.get("where") or {}, criteria):
-                return rule
-        return None
+        return [
+            rule for rule in rules
+            if self.governs(rule) and holds_all(rule.get("where") or {}, criteria)
+        ]
+
+    def decide(self, rules: list[Rule], **criteria: Any) -> Rule:
+        """The decision every applicable rule makes together, or `{}` for none.
+
+        The one call a site makes. Collecting and combining are separate
+        functions so `compile` can ask what matched without asking what it adds
+        up to, but no planner site has a reason to see them apart.
+        """
+        return combine(self.all(rules, **criteria))
 
 
 def selector(
@@ -182,24 +204,140 @@ def selector(
     return entry
 
 
-def matches(where: Mapping[str, Any], criteria: Mapping[str, Any]) -> bool:
-    """Whether every named predicate holds for the value read off the record."""
-    return all(holds(where.get(key), value) for key, value in criteria.items())
+def holds_all(where: Mapping[str, Any], criteria: Mapping[str, Any]) -> bool:
+    """Whether every predicate the rule pins holds for the subject.
+
+    Driven by the rule's keys, not the caller's. A rule that pins nothing about
+    a field makes no claim about it and is not narrowed by it, which is what
+    lets two rules apply to one subject and both be right.
+
+    This used to be driven by the criteria instead, so a key the rule left out
+    was compared against `None` and the rule matched only a subject carrying
+    nothing there. That made omission a negative claim -- the general catalogue
+    rule could not match a provider whose source a specific rule also named --
+    and it was how the file emulated specificity without saying so. Collecting
+    every applicable rule is the thing that replaces it.
+    """
+    return all(holds(predicate, criteria.get(key)) for key, predicate in where.items())
 
 
 def holds(predicate: Any, value: Any) -> bool:
-    """One predicate against one value, in whichever of the three forms it took.
-
-    A key the rule does not pin reads as `None`, so a rule that says nothing
-    about a field only answers for a record that carries nothing there. That is
-    what separates the catalogue rule naming `modelsEndpoint` from the one that
-    names no source at all.
-    """
+    """One predicate against one value, in whichever of the three forms it took."""
     if isinstance(predicate, dict):
         return bool(value) is bool(predicate.get("nonEmpty"))
     if isinstance(predicate, list):
         return value in predicate
     return predicate == value
+
+
+def combine_verdicts(verdicts: Iterable[str]) -> str:
+    """What several rules say together about whether a subject maps.
+
+    `notApplicable` is dropped before the question is asked: plumbing claims
+    nothing, so it cannot outvote a rule that does. What is left decides:
+
+    * nothing          -> `notApplicable`, because only plumbing matched
+    * one verdict      -> that verdict, which is the ordinary single-rule case
+    * more than one    -> `partial`
+
+    The last line is the whole model. A rule saying a thing maps and another
+    saying some property of it does not are both true, and what they describe
+    together is native support with gaps -- which is what `partial` means. It
+    is commutative and associative, so there is no first rule and no order to
+    get wrong.
+
+    `handled` is phase-2 vocabulary that has not been retired yet. Alone it
+    passes through; mixed with anything it reads as `partial` like any other
+    disagreement, which is the honest answer while it still exists.
+    """
+    distinct = {verdict for verdict in verdicts if verdict and verdict != "notApplicable"}
+    if not distinct:
+        return "notApplicable"
+    if len(distinct) == 1:
+        return next(iter(distinct))
+    return "partial"
+
+
+def _first_set(rules: list[Rule], key: str) -> Any:
+    """The first value some rule gives `key`, in file order.
+
+    For the fields where disagreement is a contradiction rather than a sum --
+    `capabilityId` and `target` name the command that builds the object, and a
+    subject has one. `compile` reports two rules that name different ones; this
+    stays deterministic rather than guessing which is right.
+    """
+    for rule in rules:
+        if rule.get(key) is not None:
+            return rule[key]
+    return None
+
+
+def combine(rules: list[Rule]) -> Rule:
+    """One decision from every rule that applies. Order-independent.
+
+    Field by field: the verdict follows `combine_verdicts`; options are the
+    union, because a choice any applicable rule offers is a choice that exists;
+    the proposal is the most conservative offered, because a decision assembled
+    from several rules should not be bolder than any of them; rationales
+    concatenate so the item says every reason it holds. `blocking` is an OR --
+    one rule insisting is enough.
+
+    Returns `{}` for no rules so sites can keep reading `rule.get(...)` with
+    their own defaults, which is what they did when selection could miss.
+    """
+    if not rules:
+        return {}
+    if len(rules) == 1:
+        # Not an optimisation: the single-rule case must come back *as written*,
+        # keys and all, or every subject in the golden moves the day this lands
+        # for reasons that have nothing to do with combining.
+        return dict(rules[0])
+
+    verdict = combine_verdicts(rule.get("verdict") for rule in rules)
+    governing = [rule for rule in rules if rule.get("verdict") == verdict] or list(rules)
+
+    options: list[Any] = []
+    seen: set[str] = set()
+    for rule in rules:
+        for option in rule.get("options") or []:
+            value = option["value"] if isinstance(option, dict) else option
+            if value and value not in seen:
+                seen.add(value)
+                options.append(option)
+
+    proposals = [rule["proposal"] for rule in governing if rule.get("proposal")]
+
+    def conservatism(proposal: str) -> int:
+        order = PROPOSAL_CONSERVATISM
+        return order.index(proposal) if proposal in order else len(order)
+
+    rationales = [rule["rationale"] for rule in rules if rule.get("rationale")]
+    answers = [rule.get("answer") for rule in rules if rule.get("answer")]
+
+    combined: Rule = {"verdict": verdict}
+    if answers:
+        # `supply` subsumes `choose`: a decision that needs data named is not
+        # answered by picking from a list, whatever else also applies.
+        combined["answer"] = "supply" if "supply" in answers else answers[0]
+    if options:
+        combined["options"] = options
+    if proposals:
+        combined["proposal"] = min(proposals, key=conservatism)
+    if rationales:
+        combined["rationale"] = " ".join(rationales)
+    if any(rule.get("blocking") for rule in rules):
+        combined["blocking"] = True
+    for key in ("capabilityId", "target", "carriedBy", "uncarried",
+                "partial", "partialWhen"):
+        value = _first_set(rules, key)
+        if value is not None:
+            combined[key] = value
+    batched = [item for rule in rules for item in (rule.get("batchOn") or [])]
+    if batched:
+        combined["batchOn"] = sorted(set(batched))
+    elif any("batchOn" in rule for rule in rules):
+        combined["batchOn"] = []
+    return combined
 
 
 def literals(predicate: Any) -> tuple[Any, ...]:
