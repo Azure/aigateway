@@ -387,7 +387,7 @@ def render_phases(
     phase of nothing but manual items reads as absent from the migration, when
     in fact it is the part nobody will run.
     """
-    from .apply import PHASES, unperformable_for
+    from .apply import PHASES, STUCK, unperformable_for
 
     by_hand: dict[str, int] = {}
     for entry in unperformable_for(plan) if plan else []:
@@ -396,8 +396,7 @@ def render_phases(
     entries = journal.get("steps") or []
     remaining = set(phases_remaining(journal, steps))
     unconfirmed_ids = {e["itemId"] for e in entries if e.get("status") == "unverified"}
-    stuck_ids = {e["itemId"] for e in entries
-                 if e.get("status") in {"failed", "mutationUnknown"}}
+    stuck_ids = {e["itemId"] for e in entries if e.get("status") in STUCK}
 
     lines: list[str] = []
     for name in PHASES:
@@ -431,6 +430,8 @@ def render_phases(
 def render_journal(journal: dict[str, Any], steps: list[Any],
                    plan: dict[str, Any] | None = None) -> str:
     """Where the run is: phases done, steps verified, anything stuck."""
+    from .apply import STUCK
+
     lines = ["Migration run"]
     lines.append(f"  target: {journal.get('target')}")
     by_status: dict[str, int] = {}
@@ -445,8 +446,7 @@ def render_journal(journal: dict[str, Any], steps: list[Any],
         lines.append("  written but not confirmed by this tool:")
         for entry in unverified:
             lines.append(f"    {entry['itemId']} -- {entry.get('detail', '')[:100]}")
-    stuck = [e for e in journal.get("steps") or []
-             if e["status"] in {"failed", "mutationUnknown"}]
+    stuck = [e for e in journal.get("steps") or [] if e["status"] in STUCK]
     if stuck:
         lines.append("  stuck:")
         for entry in stuck:

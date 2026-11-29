@@ -90,6 +90,47 @@ class _Runner:
         return CommandResult(0 if self.writes_ok else 1, "{}", "" if self.writes_ok else "boom")
 
 
+class _Collides:
+    """An az whose first read establishes nothing and whose create is refused.
+
+    What a name already taken looks like from here. A control-plane read that
+    could not be performed and one that found nothing both come back as a
+    non-zero exit, so the step writes -- and the refusal it earns names the
+    command, not the object that was there the whole time.
+    """
+
+    def __init__(self, present):
+        self.present = present
+        self.calls: list[list[str]] = []
+        self.reads = 0
+
+    def __call__(self, argv, _payload=None):
+        self.calls.append(argv)
+        if "show" in argv:
+            self.reads += 1
+            if self.reads == 1:
+                return CommandResult(1, "", "the read could not be performed")
+            return CommandResult(0, json.dumps(self.present))
+        return CommandResult(1, "", "(Conflict) a model provider of that name already exists")
+
+
+class _Gateway:
+    """An az with one gateway, which exists once it has been created."""
+
+    def __init__(self, present=False):
+        self.present = present
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv, _payload=None):
+        self.calls.append(argv)
+        if "show" in argv:
+            if not self.present:
+                return CommandResult(1, "")
+            return CommandResult(0, json.dumps({"name": "gw", "location": "West US 2"}))
+        self.present = True
+        return CommandResult(0, "{}")
+
+
 class TestTarget:
     def test_a_gateway_id_parses(self):
         target = Target.parse(TARGET)
@@ -543,7 +584,10 @@ class TestFieldsAReadCannotCarry:
         }
         steps = self._model_step(settled, inventory, {obj["name"]: wrong})
         step = next(s for s in steps if s.objects and s.objects[0]["name"] == obj["name"])
-        assert step.status == "failed"
+        # `conflict` and not `failed`, because nothing was written: a model of
+        # that name is registered on another route, which is a divergence for a
+        # person to settle rather than a create to send again.
+        assert step.status == "conflict"
 
 
 class TestPlannerGapsStopPreflight:
@@ -1667,9 +1711,11 @@ class TestAToolServerReadsBackInTheShapeTheServiceStores:
     def test_a_correct_server_is_verified_rather_than_failed(self, settled, inventory):
         assert self._step(settled, inventory, self.LIVE_READ).status == "verified"
 
-    def test_a_divergent_server_still_fails_and_names_the_field(self, settled, inventory):
+    def test_a_divergent_server_is_not_accepted_and_names_the_field(self, settled, inventory):
         step = self._step(settled, inventory, self._read(mode="failOpen"))
-        assert step.status == "failed"
+        # Not written over: `mcp create` would either replace a source somebody
+        # set to failOpen on purpose, or be rejected for the name.
+        assert step.status == "conflict"
         # "does not match the desired state" on its own left the operator two
         # shapes to diff by hand.
         assert "endpoints[0].mode" in step.detail, step.detail
@@ -1783,6 +1829,228 @@ class TestAProviderReadsBackUnderTheNamesTheServiceStores:
                 "authentication": {"headers": [{"name": "api-key", "value": "***"}]},
             },
         })
+
+
+class TestAnObjectAlreadyThereIsReconciledNotCreatedAgain:
+    """Re-running a phase has to converge, and once did the opposite.
+
+    The `providers` phase stopped for an unrelated reason. The operator
+    registered the provider by hand, correctly, and ran the phase again: it sent
+    the identical create, the service refused it again, and the run ended
+    "8 in the plan, 3 failed, 5 verified" with all eight objects in the gateway
+    and serving traffic. A journal that under-reports is least trustworthy
+    exactly where somebody is relying on it to know what is left to do.
+
+    A create is the case that cannot simply be repeated. `model-provider create`
+    is documented as "not guaranteed create-only", so sending it again either
+    overwrites what the operator fixed or is rejected for the name -- and the
+    rejection names the command rather than the object already there.
+    """
+
+    GATEWAY_READ = {"name": "gw", "location": "West US 2"}
+
+    def _planned(self, settled, name):
+        return next(
+            obj
+            for item in settled["items"] if item.get("capabilityId") == "provider.create"
+            for obj in (item.get("target") or {}).get("objects") or []
+            if obj["name"] == name
+        )
+
+    def _stored(self, planned, **properties):
+        """One Foundry provider in the shape 1.0.0b34 stores it in.
+
+        The same shape the read-back translation is pinned against above, so
+        these tests turn on what the step decides rather than on a likeness of
+        a read that could drift from it.
+        """
+        return {
+            "name": planned["name"],
+            "properties": {
+                "modelProviderType": "Foundry",
+                "displayName": planned["displayName"],
+                "foundry": {"endpoint": {"url": planned["foundry"]["endpoint"]},
+                            "resourceIds": planned["foundry"]["resourceIds"]},
+                "authentication": {
+                    "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"}},
+                **properties,
+            },
+        }
+
+    def _provider_step(self, settled, name="aoai-east"):
+        return next(s for s in steps_for(settled)
+                    if s.capability_id == "provider.create" and s.objects[0]["name"] == name)
+
+    def _run(self, settled, inventory, runner, step):
+        Executor(settled, inventory, new_journal(settled), runner=runner, execute=True,
+                 skip_rehearsal=True).run_step(step)
+        return step
+
+    def test_a_provider_that_is_already_right_is_verified_without_a_create(
+        self, settled, inventory
+    ):
+        planned = self._planned(settled, "aoai-east")
+        runner = _Runner(reads={"aoai-east": self._stored(planned)})
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "verified", step.detail
+        assert "already present" in step.detail
+        assert not any("create" in argv for argv in runner.calls)
+
+    def test_a_provider_that_is_there_and_different_is_not_created_again(
+        self, settled, inventory
+    ):
+        """The live case: an object somebody else configured. Overwriting it
+        loses their work and passing claims a configuration nothing checked."""
+        planned = self._planned(settled, "aoai-east")
+        wrong = self._stored(planned)
+        wrong["properties"]["foundry"]["endpoint"]["url"] = "https://elsewhere.openai.azure.com/"
+        runner = _Runner(reads={"aoai-east": wrong})
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "conflict", step.detail
+        assert not any("create" in argv for argv in runner.calls)
+
+    def test_it_names_the_field_that_diverges(self, settled, inventory):
+        planned = self._planned(settled, "aoai-east")
+        wrong = self._stored(planned)
+        wrong["properties"]["displayName"] = "something nobody planned"
+        runner = _Runner(reads={"aoai-east": wrong})
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert "displayName" in step.detail, step.detail
+        assert "something nobody planned" in step.detail, step.detail
+        assert "nothing was overwritten" in step.detail, step.detail
+
+    def test_the_settled_decision_is_not_held_against_the_read(self, settled, inventory):
+        """`steps_for` writes the decision onto every object of an item that
+        carries one, so a builder can reach it. No read returns it, and holding
+        an object to it would report a tool server that is exactly as planned as
+        a conflict -- harmless while the answer was "write it again"."""
+        step = next(s for s in steps_for(settled)
+                    if s.capability_id == "mcp.create" and s.objects[0].get("decision"))
+        obj = step.objects[0]
+        assert obj["decision"], "the fixture should settle a decision on this item"
+        runner = _Runner(reads={obj["name"]: {
+            "name": obj["name"], "properties": {"endpoints": copy.deepcopy(obj["endpoints"])}}})
+        assert self._run(settled, inventory, runner, step).status == "verified", step.detail
+
+    def test_a_setter_still_reconciles_by_writing(self, settled, inventory):
+        """`model policy set` states the whole policy, so a divergent one is the
+        write this step exists to perform. Refusing it would leave a ceiling
+        nobody could ever correct."""
+        from migrate_apim.apply import Step
+
+        runner = _Runner(reads={"gpt-4o": {"properties": {"policies": [
+            {"count": 500, "counterKey": ["identity"], "period": "minute",
+             "scope": "resource", "type": "tokenLimit"},
+        ]}}})
+        step = self._run(settled, inventory, runner, Step(
+            item_id="item:test", capability_id="model.policy", phase="policies",
+            objects=[{"type": "tokenLimit", "modelName": "gpt-4o", "providerName": "aoai-east",
+                      "settings": {"count": "10000"}, "decision": "identity"}]))
+        assert step.status != "conflict", step.detail
+        assert any("policy" in argv and "set" in argv for argv in runner.calls)
+
+    def test_a_create_refused_for_a_name_that_is_taken_reads_the_object_back(
+        self, settled, inventory
+    ):
+        """What read-before-write cannot cover on its own: a control-plane read
+        that could not be performed and one that found nothing both arrive as
+        None, so the step writes, and the refusal it earns is about the command.
+        """
+        planned = self._planned(settled, "aoai-east")
+        runner = _Collides(self._stored(planned))
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "verified", step.detail
+        assert "already present with the desired state" in step.detail
+        assert "the write was refused" in step.detail
+
+    def test_and_says_so_when_what_is_there_is_not_what_was_planned(self, settled, inventory):
+        planned = self._planned(settled, "aoai-east")
+        wrong = self._stored(planned)
+        wrong["properties"]["foundry"]["resourceIds"] = ["/subscriptions/s/somebody-elses"]
+        step = self._run(settled, inventory, _Collides(wrong), self._provider_step(settled))
+        assert step.status == "conflict", step.detail
+        assert "the write was refused" in step.detail
+
+    def test_a_refusal_with_nothing_there_is_still_a_failure(self, settled, inventory):
+        """The second read is a question, not an excuse: it answers only when it
+        finds the object."""
+        runner = _Runner(writes_ok=False)
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "failed", step.detail
+        assert "boom" in step.detail
+
+    def test_a_phase_whose_objects_all_exist_does_not_stay_stopped(self, settled, inventory):
+        """The journal has to be able to recover. A phase that failed, and whose
+        objects a person then put right, reads as complete on the next run --
+        from the read, never from the earlier record."""
+        journal = new_journal(settled)
+        journal["steps"].append({
+            "itemId": self._provider_step(settled).item_id, "status": "failed",
+            "detail": "The displayName property is required."})
+        journal["phases"] = {"providers": {"status": "stopped", "steps": 1}}
+        gateway = next(s for s in steps_for(settled) if s.capability_id == "gateway.create")
+        executor = Executor(settled, inventory, journal, execute=True, skip_rehearsal=True,
+                            runner=_Runner(reads={"gw": self.GATEWAY_READ}))
+        executor.run_phase("gateway")
+        assert journal["phases"]["gateway"]["status"] == "complete"
+        assert gateway.item_id in executor.verified()
+
+    def test_a_conflicted_phase_stops_and_the_checklist_says_so(self, settled, inventory):
+        """Not optimistic either: nothing was written, so nothing is complete."""
+        journal = new_journal(settled)
+        elsewhere = {"name": "gw", "location": "North Europe"}
+        executor = Executor(settled, inventory, journal, runner=_Runner(reads={"gw": elsewhere}),
+                            execute=True, skip_rehearsal=True)
+        [step] = executor.run_phase("gateway")
+        assert step.status == "conflict", step.detail
+        assert journal["phases"]["gateway"]["status"] == "stopped"
+        assert not executor.phase_complete("gateway")
+        line = next(ln for ln in summary.render_phases(journal, steps_for(settled))
+                    if ln.strip().startswith("gateway"))
+        assert "stopped" in line, line
+
+    def test_every_builder_says_what_its_write_does_to_an_object_already_there(self):
+        """Declared per builder rather than inferred, because a capability added
+        without an answer would take the default that caused this: send the
+        create again and let the service decide."""
+        from migrate_apim.apply import _BUILDERS, _WRITE_KIND
+
+        assert sorted(_WRITE_KIND) == sorted(_BUILDERS)
+        assert set(_WRITE_KIND.values()) == {"create", "set"}
+
+    def test_the_journal_schema_declares_the_status_it_now_records(self, settled, inventory):
+        """A cross-module contract: a status the enum does not list makes every
+        journal holding one invalid, and the journal is what a migration is
+        resumed from."""
+        from migrate_apim.cli import validate_document
+
+        journal = new_journal(settled)
+        Executor(settled, inventory, journal,
+                 runner=_Runner(reads={"gw": {"name": "gw", "location": "North Europe"}}),
+                 execute=True, skip_rehearsal=True).run_phase("gateway")
+        assert any(entry["status"] == "conflict" for entry in journal["steps"])
+        assert validate_document(journal) == []
+
+    def test_running_a_phase_twice_leaves_the_same_state_and_the_same_report(
+        self, settled, inventory
+    ):
+        """Idempotence is the property all of this is for. The second run reads
+        the object the first one created and writes nothing."""
+        az = _Gateway()
+        first = new_journal(settled)
+        Executor(settled, inventory, first, runner=az, execute=True,
+                 skip_rehearsal=True).run_phase("gateway")
+        creates = len([argv for argv in az.calls if "create" in argv])
+
+        second = new_journal(settled)
+        [step] = Executor(settled, inventory, second, runner=az, execute=True,
+                          skip_rehearsal=True).run_phase("gateway")
+        assert creates == 1, az.calls
+        assert len([argv for argv in az.calls if "create" in argv]) == 1
+        assert step.status == "verified", step.detail
+        assert ([(e["itemId"], e["status"]) for e in first["steps"]]
+                == [(e["itemId"], e["status"]) for e in second["steps"]])
+        assert first["phases"]["gateway"]["status"] == second["phases"]["gateway"]["status"]
 
 
 class TestWhatDidNotTravelWithThePolicy:

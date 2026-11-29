@@ -994,7 +994,7 @@ Three properties make a partial run recoverable without a transaction:
 
 | Property | Why |
 | --- | --- |
-| **Read before write** | A step reads its target first and skips the write when the desired state is already there — which is both how a re-run resumes and how an ambiguous failure recovers |
+| **Read before write** | A step reads its target first and skips the write when the desired state is already there — which is both how a re-run resumes and how an ambiguous failure recovers. An object that is there and *different* is named rather than overwritten |
 | **The journal is the history** | `journal.json` records every attempt beside the plan, so the plan stays intent and a failed run resumes rather than restarts |
 | **Ambiguity is named** | A write accepted but not readable back is `mutationUnknown`, never blindly retried — the next run reconciles it by reading the target |
 
@@ -1005,6 +1005,32 @@ counts as done — requiring verification the tool is incapable of performing le
 step that had in fact succeeded — and is reported separately as "written but not confirmed by this
 tool". Every capability that can be written now has a read-back, enforced by a test, so the second
 case should not arise.
+
+**An object already there is reconciled, not created a second time.** A read that found the object
+and *disagreed* with it used to fall through to the identical create, which is how a `providers`
+phase whose objects all existed in the gateway — serving inference and `tools/list` — reported "8 in
+the plan, 3 failed, 5 verified". What a step does about a divergence depends on the command it
+would run. `model-alias set`, `model policy set`, the `policy set-*` family and `identity assign`
+each state the whole object and converge by being run again, so for those the write *is* the
+reconcile and nothing changes. A create is not that: the catalogue says of `model-provider create`
+that *"create is not guaranteed create-only"*, so sending it again either replaces what somebody
+repaired by hand or is rejected for the name — and the rejection names the command rather than the
+object that is already there. So a create whose object is present and different reports `conflict`:
+nothing is written, the diverging fields are named, and the phase stops for a person to settle it.
+
+Read-before-write cannot cover that alone, because a control-plane read that could not be performed
+and one that found nothing both come back as a non-zero exit. So when the read established nothing
+*and* the write was then refused, the step reads once more before concluding — and a target that
+holds the desired state is reported as holding it, with the refusal quoted beside it. The three
+answers a step gives about an object that is there are: already present with the desired state
+(`verified`), present and not what the plan asks for (`conflict`, with the fields), and present with
+nothing in it a read can compare against the plan (`unverified`, and not created again).
+
+The settled decision is not among the fields compared. `steps_for` writes it onto every object of an
+item that carries one so a builder can reach it — which identity to assign, which counter to
+partition by — and no read returns it. Holding an object to it reported a tool server that was
+exactly as planned as diverging: harmless while the answer to a divergence was "write it again", and
+a stopped phase now that the answer is "do not overwrite what is there".
 
 An item can produce several objects — an API with two models publishes two aliases — and every one
 is executed; running only the first would quietly under-provision. A model's ARM id does not exist

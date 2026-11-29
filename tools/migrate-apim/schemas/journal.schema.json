@@ -47,8 +47,8 @@
           "capabilityId": {"type": "string"},
           "phase": {"type": "string"},
           "status": {
-            "description": "unverified means the write succeeded and this tool has no way to read it back -- different from mutationUnknown, where the write was accepted but its outcome could not be established. Only the latter is never blindly retried.",
-            "enum": ["pending", "planned", "verified", "unverified", "failed", "mutationUnknown"]
+            "description": "unverified means the write succeeded and this tool has no way to read it back -- different from mutationUnknown, where the write was accepted but its outcome could not be established. Only the latter is never blindly retried. conflict means nothing was written at all: an object of that name is already in the target and is not the one the plan asks for, so it is named rather than overwritten.",
+            "enum": ["pending", "planned", "verified", "unverified", "failed", "mutationUnknown", "conflict"]
           },
           "detail": {"type": "string"},
           "argv": {

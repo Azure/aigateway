@@ -222,6 +222,13 @@ no APIM key value crosses: every caller is re-keyed, which is a cutover task, no
 If a step comes back `mutationUnknown`, the write was accepted but its outcome could not be
 established. Do not retry it. Re-running the phase reconciles it by reading the target.
 
+If a step comes back `conflict`, **nothing was written**: an object of that name is already in the
+gateway and is not the one the plan asks for, and the step names the fields that diverge. Put those
+to the operator — correct the object, or settle the item and re-plan — then run the phase again.
+Never work around it by creating the object yourself: where the write is a create, repeating it
+either overwrites what is there or is refused for the name. Re-running a phase is always safe and
+is how it converges: objects already correct are reported `verified` and nothing is sent for them.
+
 Read what a phase prints, not just whether it failed. `unverified` means the write happened and
 could not be confirmed — report it as written, never as verified. A line marked `not performed`
 names work in that phase this tool has no implementation for: it will be absent from the gateway

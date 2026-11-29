@@ -9,7 +9,8 @@ Three properties make a partial run recoverable without a transaction:
 
 * **Read before write.** Every step reads its target first and skips the write
   when the desired state is already there, which is both how a re-run resumes
-  and how an ambiguous failure recovers.
+  and how an ambiguous failure recovers. An object that is there and *different*
+  is reported rather than overwritten, where the write is a create.
 * **The journal is the history.** The plan stays intent; what happened lives
   beside it, so a failed run resumes instead of restarting.
 * **Ambiguity is named.** A write whose outcome could not be established is
@@ -53,6 +54,14 @@ PHASE_FOR_CAPABILITY = {
     "key.create": "keys",
     "telemetry.create": "keys",
 }
+
+# Step outcomes that stop a phase rather than letting the next step build on
+# them. `conflict` is one of these: the object in the target is not the one the
+# plan asks for, and every later phase assumes it is -- models register under a
+# provider, aliases point at models. Named once because three places ask the
+# question, and a status half of them recognised would stop a phase here and
+# still read as `pending` on the checklist.
+STUCK: frozenset[str] = frozenset({"failed", "mutationUnknown", "conflict"})
 
 # Injected so tests never shell out.
 Runner = Callable[[list[str], dict[str, Any] | None], "CommandResult"]
@@ -649,7 +658,7 @@ class Executor:
             self.progress(f"{phase} {index}/{len(steps)}: {step.item_id}")
             self.run_step(step)
             self.progress(f"{phase} {index}/{len(steps)}: {step.item_id} -- {step.status}")
-            if step.status in {"failed", "mutationUnknown"}:
+            if step.status in STUCK:
                 # Stop this phase rather than building on an unestablished state.
                 break
 
@@ -699,10 +708,10 @@ class Executor:
                 # able to say which object the command was for.
                 label = _object_label(obj)
                 details.append(f"{label}: {detail}" if label else detail)
-            if status in {"failed", "mutationUnknown"}:
+            if status in STUCK:
                 break
 
-        for bad in ("mutationUnknown", "failed", "unverified"):
+        for bad in ("mutationUnknown", "failed", "conflict", "unverified"):
             if bad in outcomes:
                 step.status = bad
                 break
@@ -717,6 +726,15 @@ class Executor:
 
     def _run_object(self, step: Step, obj: dict[str, Any]) -> tuple[str, str, list[str]]:
         desired = _DESIRED.get(step.capability_id, lambda _e, o: o)(self, obj)
+        # The settled decision, which `steps_for` writes onto every object of an
+        # item that carries one so a builder can reach it. It is this tool's own
+        # annotation and no field of the target, so no read returns it and
+        # holding an object to it reports every one of them as diverging. That
+        # was invisible while the answer to a divergence was "write it again";
+        # now that the answer is "do not overwrite what is there", it would stop
+        # the toolServers phase on a server that is exactly as planned.
+        if isinstance(desired, dict) and "decision" in desired:
+            desired = {key: value for key, value in desired.items() if key != "decision"}
         note = "; its credential is write-only and was not read back" if _has_write_only(obj) else ""
 
         # What the source carried and the target has no field for. Said on the
@@ -756,8 +774,10 @@ class Executor:
             observed = self._read(step, obj)
         except (ApplyError, ResolveError) as exc:
             return "failed", str(exc), []
-        if observed is not None and checkable and _matches(desired, observed):
-            return "verified", "already present with the desired state" + note, []
+        if observed is not None:
+            settled = _already_there(step.capability_id, desired, observed, checkable, note)
+            if settled:
+                return settled
 
         try:
             argv, files = self._build(step, obj)
@@ -770,7 +790,28 @@ class Executor:
 
             result = self.runner(argv, None)
             if not result.ok:
-                return "failed", (result.stderr or result.stdout).strip()[:300], redacted
+                refused = (result.stderr or result.stdout).strip()[:300]
+                # The read that preceded this write established nothing, so a
+                # refusal is either a real failure or that read having been
+                # wrong -- a control-plane read that could not be performed and
+                # one that found nothing arrive here the same way, as None. A
+                # name already taken looks exactly like that, and the refusal it
+                # earns names the command rather than the object that is already
+                # there. Asking again costs one call, and is the difference
+                # between a phase that converges and one that re-sends the same
+                # rejected create on every run.
+                settled = None
+                if observed is None:
+                    again = self._read(step, obj)
+                    if again is not None:
+                        settled = _already_there(
+                            step.capability_id, desired, again, checkable, note)
+                # Only an answer the second read established. "Present, and
+                # nothing in it could be compared" counts as done elsewhere,
+                # which it is not when the write it would stand for was refused.
+                if settled and settled[0] in {"verified", "conflict"}:
+                    return settled[0], f"{settled[1]} (the write was refused: {refused})", redacted
+                return "failed", refused, redacted
 
             observed = self._read(step, obj)
             if observed is None:
@@ -1432,6 +1473,71 @@ _BUILDERS: dict[str, Callable[[Executor, Step, dict[str, Any]], tuple[list[str],
 # and the CLI exposes, which nothing here builds yet.
 AUTHORED_HERE: frozenset[str] = frozenset(_BUILDERS)
 
+# What each builder's command does with an object that is already there, which
+# is what decides whether a re-run may write over one.
+#
+# A `set` states the whole object and converges by being run again, so for those
+# the write *is* the reconcile: refusing it would leave an alias nobody could
+# ever repoint or a ceiling nobody could correct.
+#
+# A `create` is not that. The catalogue says of `model-provider create` that
+# "create is not guaranteed create-only", which is the worse of the two
+# outcomes: running it again over a provider somebody repaired by hand replaces
+# their work with the plan's and reports a clean create. Where the service does
+# reject the name instead, the phase stops on a message about the command --
+# "The displayName property is required" -- while the object it is about sits in
+# the gateway serving traffic. Asked of every builder, because a capability
+# added without an answer would take the default that caused this.
+_WRITE_KIND: dict[str, str] = {
+    "identity.assign": "set",     # identity assign, naming the identity to hold
+    "alias.create": "set",        # model-alias set, the one documented create-or-update
+    "model.policy": "set",        # model policy set
+    "policy.update": "set",       # policy set-rate-limit, set-token-limit, set-ip-filter
+    "gateway.create": "create",
+    "provider.create": "create",
+    "model.create": "create",
+    "mcp.create": "create",
+    "key.create": "create",
+    "telemetry.create": "create",
+}
+
+_CREATES: frozenset[str] = frozenset(
+    capability_id for capability_id, kind in _WRITE_KIND.items() if kind == "create"
+)
+
+
+def _already_there(capability_id: str, desired: Any, observed: Any, checkable: bool, note: str
+                   ) -> tuple[str, str, list[str]] | None:
+    """What a read that found the object settles, or None to go on and write.
+
+    Three answers, and the middle one is what a re-run turns on. An object that
+    matches the plan needs no write: that is how a phase resumes, and it is the
+    answer a `key.create` and a `model.create` have been giving all along. An
+    object that is there and *different* is a question for a person -- silently
+    overwriting it loses whatever they did to it, and silently passing claims a
+    configuration nothing established -- so it is named, with the fields that
+    diverge, and left alone. Absent is the ordinary case and answers None.
+    """
+    if checkable and _matches(desired, observed):
+        return "verified", "already present with the desired state" + note, []
+    if capability_id not in _CREATES:
+        # A setter reconciles by being run again, so a divergence is not a
+        # conflict here -- it is the write this step exists to perform.
+        return None
+    if not checkable:
+        # Present under the name the plan asked for, and the plan constrains
+        # nothing a read can carry, so there is no comparison to make and no
+        # claim to stake on one. Creating it a second time is the one answer
+        # that would be wrong.
+        return ("unverified",
+                "already present, and nothing in it could be compared against the plan; it was "
+                "not created again" + note, [])
+    return ("conflict", _mismatch(
+        desired, observed,
+        "an object of that name is already there and is not the one the plan asks for; nothing "
+        "was overwritten"), [])
+
+
 # Where the object a step plans and the object its read returns are different
 # shapes, this translates one into the other for verification.
 _DESIRED: dict[str, Callable[[Executor, dict[str, Any]], dict[str, Any]]] = {
@@ -1681,10 +1787,16 @@ def _matches(desired: Any, observed: Any) -> bool:
     return _subset(_canonical(desired), _canonical(observed))
 
 
-def _mismatch(desired: Any, observed: Any) -> str:
-    """Why a read-back did not satisfy the plan, for a step that has to say so."""
+def _mismatch(desired: Any, observed: Any,
+              said: str = "the object exists but does not match the desired state") -> str:
+    """Why a read did not satisfy the plan, for a step that has to say so.
+
+    The lead sentence is the caller's because the same divergence means two
+    different things: after a write it is a write that did not take, and before
+    one it is an object somebody else configured. The fields it names are the
+    same either way.
+    """
     diverged = _divergences(_canonical(desired), _canonical(observed))
-    said = "the object exists but does not match the desired state"
     return f"{said}: {'; '.join(diverged[:3])}" if diverged else said
 
 

@@ -475,7 +475,7 @@ def _discover_tools(args: argparse.Namespace) -> int:
 
 
 def _apply(args: argparse.Namespace) -> int:
-    from .apply import ApplyError, Executor, new_journal, preflight, steps_for
+    from .apply import STUCK, ApplyError, Executor, new_journal, preflight, steps_for
 
     try:
         plan = read_json(Path(args.plan))
@@ -591,7 +591,7 @@ def _apply(args: argparse.Namespace) -> int:
                 print(f"                   $ {' '.join(argv)}", file=sys.stderr)
     _write_journal(journal, journal_path)
 
-    stuck = [s for s in steps if s.status in {"failed", "mutationUnknown"}]
+    stuck = [s for s in steps if s.status in STUCK]
     if stuck:
         print(file=sys.stderr)
         for line in summary_mod.render_phases(journal, steps_for(plan), plan=plan, current=phase):
