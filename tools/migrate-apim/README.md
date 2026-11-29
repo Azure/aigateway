@@ -864,6 +864,19 @@ step; or a `Microsoft.ApiManagement/service` shares the target's name, which mat
 CLI commands dispatch by name without `--ids`. Manual prerequisites are raised as notes and
 acknowledged with `--acknowledge <id>`.
 
+**The prerequisite note is the list as it stands**, not the list as it was planned: outstanding
+ones first, acknowledged ones kept below them so what the migration depended on stays on the
+record, and each one preflight can read marked with what the read found. It used to print the same
+line every time, so an operator who granted a role, read it back and recorded it got an identical
+preflight and had to open the journal to see that the flag had done anything.
+
+**`--acknowledge` records wherever it is passed** — on its own, or alongside any other flag. It is
+state and not a mode, and it used to be saved only on the paths that happened to write the journal
+afterwards, which made `--preflight` a workaround people had to be told to type. It prints what it
+recorded and what is left, acknowledging twice reports rather than duplicates, and an id the plan
+does not raise is refused: recorded, it would be an acknowledgement of nothing, leaving the real
+prerequisite outstanding while the operator believes it is done.
+
 That last one is the plan's own judgement, read back. `plan` records why it could not finish shaping
 an object, and until `apply` consulted it the condition surfaced part-way through a phase — under a
 cause the builder guessed at, with every step queued behind it skipped. It is asked of the steps a
@@ -1004,6 +1017,11 @@ holding no access to any Foundry account, every management read passing, nothing
 from a finished job. The grant is readable, so preflight reads it: once the gateway exists, each
 scope is checked against the role the prerequisite asks for, and `foundryRoleMissing` names the
 accounts without it. A read that fails is not a missing grant and is not reported as one.
+
+The two can disagree — a role granted on the wrong principal, or on an account this plan does not
+name — and the note says so rather than choosing: that line is marked `CONTRADICTED` and carries
+both halves, because an acknowledgement is a claim about work somebody did and a read is evidence
+about the state it left, and collapsing them to one word hides whichever half the reader needed.
 
 **The closing lines name what is still outstanding**, not only what ran: items settled without the
 fact needed to apply them (nothing was created for them), prerequisites never acknowledged (the

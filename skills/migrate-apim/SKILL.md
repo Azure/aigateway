@@ -290,6 +290,10 @@ yourself — the role name, its definition id and the scope are all decided ther
   you are doing.
 - Say when it failed and why. Lacking the permission to grant a role is a normal outcome and the
   operator needs to hear it, not a retry.
+- `--acknowledge <id>` records on its own; it needs no other flag, and an id the plan does not
+  raise is refused. The preflight note then lists what is outstanding and what is acknowledged. A
+  line marked `CONTRADICTED` is one acknowledged here that the live read says is not in place —
+  report the read, not the acknowledgement.
 - A grant made is part of the migration record: report it alongside what `apply` provisioned.
 
 Some prerequisites are not commands at all — Entra consent and private endpoint approval are

@@ -143,14 +143,26 @@ class Step:
 
 # ------------------------------------------------------------------ preflight
 
+# What a live read established about a prerequisite, as opposed to what somebody
+# said about it. Kept apart from acknowledgement everywhere the two are shown
+# together: collapsing them would let a claim read as a check, and the case this
+# exists for is the one where they disagree.
+SATISFIED = "satisfied"
+UNSATISFIED = "unsatisfied"
 
-def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner | None = None
-              ) -> list[dict[str, Any]]:
+
+def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner | None = None,
+              journal: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Everything checkable before the first write.
 
     There is no transaction across steps, so the cost of discovering a problem
     halfway is a gateway that is half built. Each finding is blocking or not;
     `apply` refuses while any blocking one stands.
+
+    `journal` carries what has been acknowledged. Without it the prerequisite
+    note is the same list every time, which is what an operator working through
+    them one at a time saw: three acknowledgements, three identical preflights,
+    and no way to tell from the output that any of them had registered.
     """
     findings: list[dict[str, Any]] = []
 
@@ -316,21 +328,105 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             "Apply these by hand after the run, or they will simply be absent from the gateway.",
         )
 
+    # The live checks run before the note that reports them. An acknowledgement
+    # is a claim about work somebody did and a read is evidence about the state
+    # it left, and where a prerequisite is readable the note says both -- which
+    # it can only do if the reading is in hand by the time it is written.
+    checked: list[dict[str, Any]] = []
+    # Each reading carries the words for what was read, because "satisfied" is a
+    # different sentence per prerequisite -- a role that is granted, a name that
+    # is free -- and one phrase covering both would say neither.
+    readings: dict[str, tuple[str, str]] = {}
+    if runner and target_id:
+        target = Target.parse(target_id)
+        collision = _name_collision_check(target, runner)
+        checked.extend(collision)
+        grants, grant_reading = _role_grant_check(plan, target, runner)
+        checked.extend(grants)
+        # This tool performs prereq:name-collision itself, so its own check is
+        # the reading: a clean one is the prerequisite discharged, and a read
+        # that could not be performed establishes nothing either way.
+        codes = {f["code"] for f in collision}
+        if "nameCollision" in codes:
+            readings["prereq:name-collision"] = (
+                UNSATISFIED, "checked here: a Microsoft.ApiManagement/service has that name")
+        elif "nameCollisionUnknown" not in codes:
+            readings["prereq:name-collision"] = (
+                SATISFIED, "checked here: no Microsoft.ApiManagement/service has that name")
+        if grant_reading == SATISFIED:
+            readings["prereq:foundry-rbac"] = (SATISFIED, "the role grant reads as present")
+        elif grant_reading == UNSATISFIED:
+            readings["prereq:foundry-rbac"] = (UNSATISFIED, "the role grant reads as absent")
+
     prerequisites = plan.get("prerequisites") or []
     if prerequisites:
-        finding("prerequisites", False,
-                f"{len(prerequisites)} step(s) only an administrator can do: "
-                + ", ".join(p["id"] for p in prerequisites),
-                "Acknowledge each with --acknowledge <id> once it is done. Acknowledgement is "
-                "recorded and does not gate writing. Where the grant is readable it is checked "
-                "as well -- see foundryRoleMissing -- but a gateway builds cleanly without any of "
-                "them while failing to serve traffic.")
+        acknowledged = set((journal or {}).get("acknowledged") or [])
+        message, remedy = _prerequisite_note(prerequisites, acknowledged, readings)
+        finding("prerequisites", False, message, remedy)
 
-    if runner and target_id:
-        findings.extend(_name_collision_check(Target.parse(target_id), runner))
-        findings.extend(_role_grant_check(plan, Target.parse(target_id), runner))
-
+    findings.extend(checked)
     return findings
+
+
+def _prerequisite_note(
+    prerequisites: list[dict[str, Any]], acknowledged: set[str],
+    readings: dict[str, tuple[str, str]],
+) -> tuple[str, str]:
+    """The prerequisite list as it stands, not as it was planned.
+
+    One line per prerequisite, marked with where it stands, so an operator
+    working through them sees the outstanding set shrink. The acknowledged ones
+    stay on the list rather than disappearing from it: they are what the
+    migration depended on, and a run that ends with them invisible is a run
+    nobody can audit afterwards.
+
+    Where a live read exists it is printed beside the acknowledgement, never
+    instead of it. An acknowledgement that a read contradicts is the case worth
+    getting right -- somebody granted a role on the wrong principal, or on an
+    account the plan does not name -- and resolving it to one word would hide
+    whichever half the reader needed.
+    """
+    outstanding = [entry for entry in prerequisites if entry["id"] not in acknowledged]
+    done = len(prerequisites) - len(outstanding)
+    if not done:
+        header = f"{len(prerequisites)} step(s) outside this tool, none acknowledged yet:"
+    elif not outstanding:
+        header = f"{len(prerequisites)} step(s) outside this tool, all acknowledged:"
+    else:
+        header = (f"{len(prerequisites)} step(s) outside this tool, {done} acknowledged, "
+                  f"{len(outstanding)} outstanding:")
+
+    lines = [header]
+    contradicted = False
+    # Outstanding first: it is the list somebody is working through, and the
+    # acknowledged ones are a record rather than a thing to do.
+    for entry in outstanding + [e for e in prerequisites if e["id"] in acknowledged]:
+        state = "acknowledged" if entry["id"] in acknowledged else "outstanding"
+        reading, said = readings.get(entry["id"], (None, ""))
+        note = f" -- {said}" if said else ""
+        if state == "acknowledged" and reading == UNSATISFIED:
+            state, contradicted = "CONTRADICTED", True
+            note = f" -- acknowledged, but {said}"
+        lines.append(f"      {state:13} [{entry.get('owner')}] {entry['id']}: "
+                     f"{entry.get('summary')}{note}")
+
+    remedy = (
+        "Acknowledge each with --acknowledge <id> once it is done, on its own or alongside any "
+        "other apply flag. Acknowledgement is recorded and does not gate writing: a gateway "
+        "builds cleanly without any of them while failing to serve traffic."
+    )
+    if contradicted:
+        remedy += (
+            " A line marked CONTRADICTED was acknowledged here and reads otherwise on the "
+            "resource -- the acknowledgement is a claim and the read is the evidence, so take "
+            "the read, and see the finding naming what it found."
+        )
+    else:
+        remedy += (
+            " Where the grant is readable it is read as well -- see foundryRoleMissing -- and "
+            "a line that disagrees with its acknowledgement is marked CONTRADICTED."
+        )
+    return "\n".join(lines), remedy
 
 
 def _incomplete_note(step: Step, obj: dict[str, Any]) -> str:
@@ -359,7 +455,7 @@ def _incomplete_note(step: Step, obj: dict[str, Any]) -> str:
 
 def _role_grant_check(
     plan: dict[str, Any], target: Target, runner: Runner
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str | None]:
     """Whether the grants a prerequisite asks for are actually there.
 
     "Acknowledgement is recorded, not checked" was true and is the wrong
@@ -368,6 +464,13 @@ def _role_grant_check(
     to distinguish that from a finished job. The grant is readable, so it is
     read. Only once the gateway exists -- before the identity phase there is no
     principal, which is not the same as a missing grant.
+
+    Returns the findings and what the reads established about the prerequisite
+    as a whole, which is `None` for every case where they established nothing:
+    no gateway yet, a denied read, a plan whose prerequisite names no scope. An
+    absent reading has to stay distinguishable from a clean one, or the note
+    that prints it says a grant is in place on the strength of a read that
+    never happened.
     """
     scopes = [
         command["scope"]
@@ -377,7 +480,7 @@ def _role_grant_check(
         if command.get("scope") and command.get("roleDefinitionId")
     ]
     if not scopes:
-        return []
+        return [], None
     roles = {
         command["roleDefinitionId"]
         for entry in plan.get("prerequisites") or []
@@ -389,9 +492,10 @@ def _role_grant_check(
                     "--query", "identity.principalId", "-o", "tsv"], None)
     principal = (shown.stdout or "").strip()
     if not shown.ok or not principal:
-        return []
+        return [], None
 
     ungranted: list[str] = []
+    unread = 0
     for scope in scopes:
         listed = runner([
             "az", "role", "assignment", "list", "--assignee", principal, "--scope", scope,
@@ -400,6 +504,7 @@ def _role_grant_check(
         if not listed.ok:
             # A read that failed says nothing about the grant, and reporting it
             # as missing would send someone to re-create one that is there.
+            unread += 1
             continue
         assigned = listed.json() or []
         if not any(str(entry).rsplit("/", 1)[-1] in roles for entry in assigned):
@@ -416,8 +521,11 @@ def _role_grant_check(
                 "Run the commands on prereq:foundry-rbac. Until then the gateway is configured "
                 "and cannot reach those accounts, and inference through it fails at runtime."
             ),
-        }]
-    return []
+        }], UNSATISFIED
+    # The prerequisite is one grant per account, so it is in place only when
+    # every scope was read and every one of them carried the role. One scope
+    # nobody could read leaves the whole thing unestablished.
+    return [], None if unread else SATISFIED
 
 
 def _needed_secret_refs(plan: dict[str, Any]) -> list[str]:

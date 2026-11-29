@@ -2223,6 +2223,287 @@ class TestAGrantIsCheckedNotTakenOnTrust:
         assert "foundryRoleMissing" not in codes
 
 
+class TestThePrerequisiteNoteSaysWhereTheRunIs:
+    """Acknowledging one used to change nothing the operator could see.
+
+    A live run granted the Foundry role, read it back, recorded it -- and the
+    next preflight printed the same three ids as the one before it. The only
+    way to establish that the flag had done anything was to open the journal
+    and look for the id. An operator working through prerequisites one at a
+    time has to be able to watch the list shrink.
+    """
+
+    def _note(self, plan, inventory, acknowledged, runner=None):
+        journal = new_journal(plan)
+        journal["acknowledged"] = list(acknowledged)
+        return next(f for f in preflight(plan, inventory, runner=runner, journal=journal)
+                    if f["code"] == "prerequisites")
+
+    def test_nothing_acknowledged_says_so(self, settled, inventory):
+        note = self._note(settled, inventory, [])
+        total = len(settled["prerequisites"])
+        assert f"{total} step(s) outside this tool, none acknowledged yet" in note["message"]
+
+    def test_one_acknowledged_shortens_the_outstanding_list(self, settled, inventory):
+        first = settled["prerequisites"][0]["id"]
+        note = self._note(settled, inventory, [first])
+        total = len(settled["prerequisites"])
+        assert f"{total} step(s) outside this tool, 1 acknowledged, {total - 1} outstanding" \
+            in note["message"]
+        outstanding = [line for line in note["message"].splitlines() if "outstanding " in line]
+        assert len(outstanding) == total - 1
+        assert not any(first in line for line in outstanding)
+
+    def test_an_acknowledged_one_stays_on_the_list_marked(self, settled, inventory):
+        """It is what the migration depended on; dropping it loses the record."""
+        first = settled["prerequisites"][0]["id"]
+        line = next(line for line in self._note(settled, inventory, [first])["message"].splitlines()
+                    if first in line)
+        assert line.strip().startswith("acknowledged")
+
+    def test_all_acknowledged_reads_as_finished(self, settled, inventory):
+        note = self._note(settled, inventory, [p["id"] for p in settled["prerequisites"]])
+        assert "all acknowledged" in note["message"]
+        assert "outstanding" not in note["message"]
+
+    def test_an_id_from_another_plan_acknowledges_nothing_here(self, settled, inventory):
+        note = self._note(settled, inventory, ["prereq:from-some-other-run"])
+        assert "none acknowledged yet" in note["message"]
+
+    def test_without_a_journal_nothing_is_claimed_as_done(self, settled, inventory):
+        """`preflight` is called from elsewhere; absent state is not acknowledgement."""
+        note = next(f for f in preflight(settled, inventory) if f["code"] == "prerequisites")
+        assert "none acknowledged yet" in note["message"]
+
+    def test_the_note_still_does_not_gate_writing(self, settled, inventory):
+        note = self._note(settled, inventory, [])
+        assert "does not gate writing" in note["remedy"]
+        assert not note["blocking"]
+
+
+class TestAnAcknowledgementIsAClaimAndAReadIsEvidence:
+    """Where both exist, the note prints both rather than picking one.
+
+    `prereq:foundry-rbac` is acknowledged by hand and read back by preflight,
+    and the two can disagree -- a role granted on the wrong principal, or on an
+    account this plan does not name. Resolving that to one word hides whichever
+    half the reader needed.
+    """
+
+    ACCOUNT = ("/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices"
+               "/accounts/aif")
+    ROLE = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+
+    class _Gateway:
+        """An az that knows the gateway's principal and what it is granted."""
+
+        def __init__(self, assigned, collision=False):
+            self.assigned = assigned
+            self.collision = collision
+
+        def __call__(self, argv, _payload=None):
+            if argv[:3] == ["az", "aigateway", "show"]:
+                return CommandResult(0, "11111111-2222-3333-4444-555555555555\n")
+            if argv[:4] == ["az", "role", "assignment", "list"]:
+                return CommandResult(0, json.dumps(self.assigned))
+            if "resource" in argv[:2]:
+                if self.collision:
+                    return CommandResult(0, json.dumps({"id": "/x"}))
+                return CommandResult(1, "", "ResourceNotFound: was not found")
+            return CommandResult(1, "")
+
+    def _plan(self, settled):
+        plan = copy.deepcopy(settled)
+        plan["prerequisites"] = [
+            {"id": "prereq:foundry-rbac", "owner": "azure-administrator",
+             "summary": "Grant the gateway identity data-plane access",
+             "commands": [{"command": "az role assignment create ...",
+                           "roleDefinitionId": self.ROLE, "scope": self.ACCOUNT}]},
+            {"id": "prereq:name-collision", "owner": "migrate-apim",
+             "summary": "Preflight the target name"},
+        ]
+        return plan
+
+    def _line(self, plan, inventory, runner, acknowledged, prereq_id):
+        journal = new_journal(plan)
+        journal["acknowledged"] = list(acknowledged)
+        note = next(f for f in preflight(plan, inventory, runner=runner, journal=journal)
+                    if f["code"] == "prerequisites")
+        return note, next(line for line in note["message"].splitlines() if prereq_id in line)
+
+    def test_an_acknowledgement_the_read_contradicts_is_marked_as_both(self, settled, inventory):
+        note, line = self._line(self._plan(settled), inventory, self._Gateway(assigned=[]),
+                                ["prereq:foundry-rbac"], "prereq:foundry-rbac")
+        assert "CONTRADICTED" in line
+        assert "acknowledged, but the role grant reads as absent" in line
+        # And the remedy says which of the two to believe.
+        assert "the read is the evidence" in note["remedy"]
+
+    def test_a_read_that_agrees_is_said_as_well(self, settled, inventory):
+        granted = [f"/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/{self.ROLE}"]
+        _, line = self._line(self._plan(settled), inventory, self._Gateway(assigned=granted),
+                             ["prereq:foundry-rbac"], "prereq:foundry-rbac")
+        assert "acknowledged" in line and "CONTRADICTED" not in line
+        assert "the role grant reads as present" in line
+
+    def test_a_read_nobody_could_perform_claims_nothing(self, settled, inventory):
+        """Silence is not a grant, and reporting it as one is the defect that
+        made the whole check necessary."""
+        class _Denied(self._Gateway):
+            def __call__(self, argv, _payload=None):
+                if argv[:4] == ["az", "role", "assignment", "list"]:
+                    return CommandResult(1, "", "AuthorizationFailed")
+                return super().__call__(argv, _payload)
+
+        _, line = self._line(self._plan(settled), inventory, _Denied(assigned=[]),
+                             ["prereq:foundry-rbac"], "prereq:foundry-rbac")
+        assert "reads as" not in line
+
+    def test_no_read_at_all_claims_nothing(self, settled, inventory):
+        _, line = self._line(self._plan(settled), inventory, None, [], "prereq:foundry-rbac")
+        assert "reads as" not in line
+
+    def test_a_grant_that_is_absent_is_named_unacknowledged_too(self, settled, inventory):
+        _, line = self._line(self._plan(settled), inventory, self._Gateway(assigned=[]),
+                             [], "prereq:foundry-rbac")
+        assert line.strip().startswith("outstanding")
+        assert "the role grant reads as absent" in line
+
+    def test_the_check_this_tool_performs_itself_is_reported_on_its_prerequisite(
+        self, settled, inventory
+    ):
+        """`prereq:name-collision` is owned by migrate-apim, and preflight is
+        where it is done. The operator should not have to match the finding to
+        the prerequisite by hand."""
+        _, clean = self._line(self._plan(settled), inventory, self._Gateway(assigned=[]),
+                              [], "prereq:name-collision")
+        assert "no Microsoft.ApiManagement/service has that name" in clean
+        _, taken = self._line(self._plan(settled), inventory,
+                              self._Gateway(assigned=[], collision=True), [],
+                              "prereq:name-collision")
+        assert "a Microsoft.ApiManagement/service has that name" in taken
+
+    def test_a_collision_check_that_failed_claims_nothing(self, settled, inventory):
+        class _Denied(self._Gateway):
+            def __call__(self, argv, _payload=None):
+                if "resource" in argv[:2]:
+                    return CommandResult(1, "", "AuthorizationFailed")
+                return super().__call__(argv, _payload)
+
+        _, line = self._line(self._plan(settled), inventory, _Denied(assigned=[]), [],
+                             "prereq:name-collision")
+        assert "that name" not in line
+
+
+class TestAcknowledgeIsNotAModeOfPreflight:
+    """`--acknowledge` recorded nothing unless `--preflight` came with it.
+
+    Lab 17 documents the workaround -- "always add --preflight" -- which is the
+    shape of a flag that silently does nothing. An acknowledgement is state,
+    not a mode, so it is written wherever it is given.
+    """
+
+    def _run(self, plan, inventory, tmp_path, monkeypatch, *args, journal=None):
+        from migrate_apim import apply as apply_mod, cli
+
+        monkeypatch.setattr(apply_mod, "_run", lambda argv, payload=None: CommandResult(1, ""))
+        plan_path, inventory_path = tmp_path / "plan.json", tmp_path / "inventory.json"
+        plan_path.write_text(json.dumps(plan))
+        inventory_path.write_text(json.dumps(inventory))
+        journal_path = journal or tmp_path / "journal.json"
+        code = cli.main(["apply", "--plan", str(plan_path), "--inventory", str(inventory_path),
+                         "--journal", str(journal_path), *args])
+        recorded = (json.loads(journal_path.read_text()).get("acknowledged")
+                    if journal_path.exists() else None)
+        return code, recorded
+
+    def test_it_records_on_its_own(self, settled, inventory, tmp_path, monkeypatch):
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch,
+                                   "--acknowledge", "prereq:caller-rbac")
+        assert code == 0
+        assert recorded == ["prereq:caller-rbac"]
+
+    def test_it_says_what_landed_and_what_is_left(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge", "prereq:caller-rbac")
+        err = capsys.readouterr().err
+        assert "Acknowledged prereq:caller-rbac" in err, err
+        # Named, not counted: the next thing to do is one of these.
+        assert f"{len(settled['prerequisites']) - 1} prerequisite(s) still outstanding" in err, err
+        assert "prereq:name-collision" in err, err
+
+    def test_the_last_one_reads_as_the_last_one(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        self._run(settled, inventory, tmp_path, monkeypatch,
+                  *[arg for p in settled["prerequisites"] for arg in ("--acknowledge", p["id"])])
+        assert "All prerequisites this plan raises are acknowledged." in capsys.readouterr().err
+
+    def test_acknowledging_twice_neither_duplicates_nor_fails(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        """An operator who is not sure the first one landed runs it again."""
+        journal_path = tmp_path / "journal.json"
+        self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge",
+                  "prereq:caller-rbac", journal=journal_path)
+        capsys.readouterr()
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge",
+                                   "prereq:caller-rbac", journal=journal_path)
+        assert code == 0
+        assert recorded == ["prereq:caller-rbac"]
+        assert "Already acknowledged prereq:caller-rbac" in capsys.readouterr().err
+
+    def test_an_id_this_plan_does_not_raise_is_refused(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        """A typo recorded is an acknowledgement of nothing, and leaves the real
+        prerequisite outstanding while the operator believes it is recorded."""
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch,
+                                   "--acknowledge", "prereq:caller-rbacc")
+        assert code == 2
+        assert not recorded
+        err = capsys.readouterr().err
+        assert "raises no such prerequisite" in err, err
+        # With the ones it does raise, so the next attempt can be right.
+        assert "prereq:caller-rbac" in err, err
+
+    def test_an_unknown_id_stops_the_run_before_it_writes(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        code, _ = self._run(settled, inventory, tmp_path, monkeypatch, "--phase", "gateway",
+                            "--acknowledge", "prereq:nope")
+        assert code == 2
+        assert "Phase gateway" not in capsys.readouterr().err
+
+    def test_it_still_records_alongside_a_phase(self, settled, inventory, tmp_path, monkeypatch):
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch, "--next-phase",
+                                   "--acknowledge", "prereq:caller-rbac")
+        assert recorded == ["prereq:caller-rbac"], code
+
+    def test_a_journal_from_before_this_field_still_loads(
+        self, settled, inventory, tmp_path, monkeypatch
+    ):
+        journal_path = tmp_path / "journal.json"
+        journal = new_journal(settled)
+        del journal["acknowledged"]
+        journal_path.write_text(json.dumps(journal))
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge",
+                                   "prereq:caller-rbac", journal=journal_path)
+        assert (code, recorded) == (0, ["prereq:caller-rbac"])
+
+    def test_the_preflight_that_follows_reflects_it(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        """The point of recording before the checks run: one command shows both
+        the acknowledgement landing and the list it shortened."""
+        self._run(settled, inventory, tmp_path, monkeypatch, "--preflight",
+                  "--acknowledge", "prereq:caller-rbac")
+        err = capsys.readouterr().err
+        assert "1 acknowledged" in err, err
+        assert "acknowledged  [azure-administrator] prereq:caller-rbac" in err, err
+
+
 class TestTheClosingLinesNameWhatIsStillOutstanding:
     """"No phases remain" has to stop reading as "the migration is done"."""
 

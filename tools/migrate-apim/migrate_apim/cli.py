@@ -507,13 +507,13 @@ def _apply(args: argparse.Namespace) -> int:
         if journal_path.exists() else new_journal(plan)
     )
     journal["_path"] = str(journal_path)
-    for entry in args.acknowledge:
-        if entry not in journal["acknowledged"]:
-            journal["acknowledged"].append(entry)
+    journal.setdefault("acknowledged", [])
+    if args.acknowledge and (code := _acknowledge(args.acknowledge, plan, journal, journal_path)):
+        return code
 
     from .apply import _run as _az
 
-    findings = preflight(plan, inventory, runner=_az)
+    findings = preflight(plan, inventory, runner=_az, journal=journal)
     outstanding = [
         f for f in findings
         if f["blocking"] or f["code"] not in {"prerequisites"}
@@ -631,6 +631,46 @@ def _apply(args: argparse.Namespace) -> int:
         print(file=sys.stderr)
         for line in summary_mod.render_verify(journal, plan):
             print(line, file=sys.stderr)
+    return 0
+
+
+def _acknowledge(entries: list[str], plan: dict, journal: dict, journal_path: Path) -> int:
+    """Record that manual prerequisites are done, whatever else this run does.
+
+    Written here, before preflight and before any phase, for two reasons. An
+    acknowledgement is state and not a mode: it used to be saved only on the
+    paths that happened to write the journal afterwards, so `--acknowledge`
+    without `--preflight` printed a status and recorded nothing -- a flag whose
+    documented usage was "remember to pass this other one too". And recording
+    before the checks run is what lets the preflight note below reflect it.
+
+    An id the plan does not raise is refused rather than appended. It is an
+    acknowledgement of nothing, and the mistake it usually is -- a typo, or an
+    id from another plan -- leaves the real prerequisite outstanding while the
+    operator believes they have recorded it.
+    """
+    known = {entry["id"]: entry for entry in plan.get("prerequisites") or []}
+    if unknown := [entry for entry in entries if entry not in known]:
+        print(f"error: --acknowledge {', '.join(unknown)}: this plan raises no such prerequisite. "
+              f"It raises: {', '.join(known) or 'none'}.", file=sys.stderr)
+        return 2
+    for entry in entries:
+        # Acknowledging twice is how an operator repeats a command they are not
+        # sure landed, so it reports the state rather than duplicating it.
+        if entry in journal["acknowledged"]:
+            print(f"Already acknowledged {entry}: {known[entry].get('summary')}", file=sys.stderr)
+        else:
+            journal["acknowledged"].append(entry)
+            print(f"Acknowledged {entry}: {known[entry].get('summary')}", file=sys.stderr)
+    _write_journal(journal, journal_path)
+    # Named rather than counted: the next thing to do is one of these, and a
+    # number sends the operator back to the plan to find out which.
+    outstanding = [p["id"] for p in known.values() if p["id"] not in journal["acknowledged"]]
+    if outstanding:
+        print(f"  {len(outstanding)} prerequisite(s) still outstanding: "
+              + ", ".join(outstanding), file=sys.stderr)
+    else:
+        print("  All prerequisites this plan raises are acknowledged.", file=sys.stderr)
     return 0
 
 
