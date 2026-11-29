@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
-from . import detect, ids, policy as policy_mod, secrets
+from . import detect, ids, policy as policy_mod, secretrefs
 from .arm import ArmAuthError, ArmClient, ArmError
 from .foundry import (
     FoundryResolver, provider_endpoint, resolved_model, target_model_registration,
@@ -82,7 +82,7 @@ class Collector:
         self.service_id = service_id.rstrip("/")
         self.options = options
         self.api_version = options.apim_api_version
-        self.registry = secrets.SecretRegistry(service_id=self.service_id, api_version=self.api_version)
+        self.registry = secretrefs.SecretRegistry(service_id=self.service_id, api_version=self.api_version)
         self.coverage: list[dict[str, Any]] = []
         self.warnings: list[dict[str, Any]] = []
         self.policies: list[dict[str, Any]] = []
@@ -412,8 +412,8 @@ class Collector:
                     secret_refs.append(ref)
                     return f"${{{ref}}}"
 
-                credentials = secrets.sanitize_structure(credentials, path="", on_literal=on_literal)
-                for nv_name in secrets.named_value_references(props.get("credentials")):
+                credentials = secretrefs.sanitize_structure(credentials, path="", on_literal=on_literal)
+                for nv_name in secretrefs.named_value_references(props.get("credentials")):
                     secret_refs.append(ids.secret("namedValue", ids.scoped(workspace, nv_name)))
                 for certificate_id in (props.get("credentials") or {}).get("certificateIds") or []:
                     secret_refs.append(ids.secret("certificate", ids.arm_name(certificate_id)))
@@ -745,7 +745,7 @@ class Collector:
                     "resourceId": (entry.get("properties") or {}).get("resourceId"),
                     "isBuffered": (entry.get("properties") or {}).get("isBuffered"),
                     "credentialsReferenced": sorted(
-                        set(secrets.named_value_references((entry.get("properties") or {}).get("credentials")))
+                        set(secretrefs.named_value_references((entry.get("properties") or {}).get("credentials")))
                     ),
                 }
                 for entry in loggers
@@ -853,7 +853,7 @@ class Collector:
                 policy_element_names=element_names,
                 policy_families=families,
                 backend_name=(backend_record or {}).get("name") or props.get("backendId"),
-                credential_named_values=secrets.named_value_references(
+                credential_named_values=secretrefs.named_value_references(
                     (backend_record or {}).get("credentials")
                 ),
             )
@@ -2309,7 +2309,7 @@ _AUTH_PRECEDENCE = (
 
 def _backend_auth(
     record: dict[str, Any] | None, effective: policy_mod.Resolution | None,
-    registry: secrets.SecretRegistry, *, alternatives: str = "product",
+    registry: secretrefs.SecretRegistry, *, alternatives: str = "product",
     secret_by_named_value: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     auth: dict[str, Any] = {"mode": "none", "modes": [], "secretRefs": [], "evidence": []}
@@ -2650,7 +2650,7 @@ def _merge_resolutions(
 def _provider_auth(
     candidate: dict[str, Any],
     resolutions: Sequence[policy_mod.Resolution],
-    registry: secrets.SecretRegistry,
+    registry: secretrefs.SecretRegistry,
     *,
     secret_by_named_value: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -2834,5 +2834,5 @@ def _redact_proxy(proxy: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     cleaned = dict(proxy)
     if cleaned.get("password"):
-        cleaned["password"] = secrets.redact(cleaned["password"])
+        cleaned["password"] = secretrefs.redact(cleaned["password"])
     return cleaned

@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Sequence
 
-from . import ids, secrets
+from . import ids, secretrefs
 
 SECTIONS = ("inbound", "backend", "outbound", "on-error")
 
@@ -121,7 +121,7 @@ def parse(
     policy_id: str,
     scope: dict[str, Any],
     scope_url: str,
-    registry: secrets.SecretRegistry | None = None,
+    registry: secretrefs.SecretRegistry | None = None,
 ) -> dict[str, Any]:
     """Normalize one policy document.
 
@@ -237,7 +237,7 @@ def _mark_credential_parameters(elements: list[dict[str, Any]]) -> None:
     called unauthenticated.
 
     Two conditions, because either alone misfires. The parameter name must be
-    one `secrets` already treats as a credential by construction, *and* the
+    one `secretrefs` already treats as a credential by construction, *and* the
     value must be an indirection to a stored secret -- a named value, or a
     literal this module redacted. A header named `api-key` whose value is an
     expression forwarding the caller's own key is not a backend credential, and
@@ -257,10 +257,10 @@ def _mark_credential_parameters(elements: list[dict[str, Any]]) -> None:
         if element["name"] not in _PARAMETER_SETTERS:
             continue
         parameter = (element.get("attributes") or {}).get("name")
-        if not secrets.is_credential_parameter(parameter):
+        if not secretrefs.is_credential_parameter(parameter):
             continue
         carries = any(
-            child.get("namedValueRefs") or secrets.is_redacted(child.get("text"))
+            child.get("namedValueRefs") or secretrefs.is_redacted(child.get("text"))
             for child in children.get(element["path"], ())
         )
         if carries:
@@ -356,7 +356,7 @@ def _capture_value(
     named_values: list[str],
     register_literal: Callable[[str, str, str], str],
 ) -> str:
-    refs = secrets.named_value_references(raw)
+    refs = secretrefs.named_value_references(raw)
     if refs:
         named_values.extend(refs)
         record["namedValueRefs"].extend(refs)
@@ -372,17 +372,17 @@ def _capture_value(
     # be able to read the other: a key written inline is the same credential as
     # a key written as `{{name}}`, and reading only the second registered an
     # api-key provider with a null key for the first.
-    literal_class = secrets.classify_literal(raw, parameter_name=parameter_name)
+    literal_class = secretrefs.classify_literal(raw, parameter_name=parameter_name)
     if literal_class and literal_class != "declaredCredentialParameter":
         ref_id = register_literal(path, literal_class, raw)
         if ref_id:
             record["secretRef"] = ref_id
-        return secrets.redact(raw)
+        return secretrefs.redact(raw)
     if literal_class == "declaredCredentialParameter" and not refs:
         ref_id = register_literal(path, literal_class, raw)
         if ref_id:
             record["secretRef"] = ref_id
-        return secrets.redact(raw)
+        return secretrefs.redact(raw)
     return raw
 
 
@@ -392,7 +392,7 @@ def _register_expression(raw: str, expressions: dict[str, dict[str, Any]]) -> st
     expression_id = ids.expression(digest)
     if expression_id in expressions:
         return expression_id
-    literal_class = secrets.classify_literal(normalized)
+    literal_class = secretrefs.classify_literal(normalized)
     record = {
         "id": expression_id,
         "sha256": digest,
@@ -416,7 +416,7 @@ def _redact_xml(xml_text: str, redactions: list[dict[str, Any]]) -> str:
     for entry in redactions:
         raw = entry.pop("_raw", None)
         if raw:
-            redacted = redacted.replace(raw, secrets.redact(raw))
+            redacted = redacted.replace(raw, secretrefs.redact(raw))
     return redacted
 
 

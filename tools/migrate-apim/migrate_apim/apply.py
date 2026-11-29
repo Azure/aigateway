@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import ids, secrets as secrets_mod
+from . import ids, secretrefs
 from .azcli import CLI_MISSING, az_argv
 from .resolve import ResolveError, resolve_secret
 
@@ -1811,7 +1811,7 @@ def _redact(argv: list[str]) -> list[str]:
 # telemetry item asks them to -- its `needsFact` names `connectionString`, and
 # an Application Insights connection string carries an instrumentation key. No
 # heuristic over the value finds that one: `InstrumentationKey=<guid>` matches
-# none of the key shapes in `secrets`, and the value a heuristic misses is the
+# none of the key shapes in `secretrefs`, and the value a heuristic misses is the
 # value this would print.
 _CREDENTIAL_FIELDS = frozenset({"connectionstring"})
 
@@ -1845,9 +1845,9 @@ def _shown_payload(value: Any, key: str | None = None) -> Any:
         return [_shown_payload(item, key) for item in value]
     if isinstance(value, str) and (
         (key or "").lower() in _CREDENTIAL_FIELDS
-        or secrets_mod.classify_literal(value, parameter_name=key)
+        or secretrefs.classify_literal(value, parameter_name=key)
     ):
-        return secrets_mod.redact(value)
+        return secretrefs.redact(value)
     return value
 
 

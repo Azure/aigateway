@@ -1,8 +1,8 @@
-from migrate_apim import secrets
+from migrate_apim import secretrefs
 
 
-def registry() -> secrets.SecretRegistry:
-    return secrets.SecretRegistry(
+def registry() -> secretrefs.SecretRegistry:
+    return secretrefs.SecretRegistry(
         service_id="/subscriptions/s/resourceGroups/rg/providers/Microsoft.ApiManagement/service/apim",
         api_version="2025-09-01-preview",
     )
@@ -10,39 +10,39 @@ def registry() -> secrets.SecretRegistry:
 
 class TestClassifyLiteral:
     def test_named_value_reference_is_an_indirection_not_a_secret(self):
-        assert secrets.classify_literal("{{openai-api-key}}", parameter_name="api-key") is None
+        assert secretrefs.classify_literal("{{openai-api-key}}", parameter_name="api-key") is None
 
     def test_policy_expression_is_an_indirection_not_a_secret(self):
-        assert secrets.classify_literal("@(context.Variables[\"key\"])", parameter_name="api-key") is None
+        assert secretrefs.classify_literal("@(context.Variables[\"key\"])", parameter_name="api-key") is None
 
     def test_openai_key_shape_is_detected_regardless_of_parameter(self):
-        assert secrets.classify_literal("sk-abcdefghijklmnopqrstuvwxyz0123") == "openaiApiKey"
+        assert secretrefs.classify_literal("sk-abcdefghijklmnopqrstuvwxyz0123") == "openaiApiKey"
 
     def test_credential_parameter_name_flags_a_literal_value(self):
         assert (
-            secrets.classify_literal("hunter2-hunter2", parameter_name="api-key")
+            secretrefs.classify_literal("hunter2-hunter2", parameter_name="api-key")
             == "declaredCredentialParameter"
         )
 
     def test_status_code_is_not_a_credential(self):
         # Regression: <set-status code="403"> tripped the parameter-name heuristic.
-        assert secrets.classify_literal("403", parameter_name="code") is None
+        assert secretrefs.classify_literal("403", parameter_name="code") is None
 
     def test_short_values_under_a_credential_name_are_ignored(self):
-        assert secrets.classify_literal("none", parameter_name="authorization") is None
+        assert secretrefs.classify_literal("none", parameter_name="authorization") is None
 
     def test_auth_scheme_word_is_not_a_credential(self):
-        assert secrets.classify_literal("Bearer", parameter_name="authorization") is None
+        assert secretrefs.classify_literal("Bearer", parameter_name="authorization") is None
 
     def test_resource_id_is_not_a_high_entropy_token(self):
         resource_id = (
             "/subscriptions/8fb15cdc-e03d-4014-842e-c241971e853d/resourceGroups/rg"
             "/providers/Microsoft.CognitiveServices/accounts/account"
         )
-        assert secrets.classify_literal(resource_id) is None
+        assert secretrefs.classify_literal(resource_id) is None
 
     def test_aws_access_key_is_detected(self):
-        assert secrets.classify_literal("AKIAIOSFODNN7EXAMPLE") == "awsAccessKeyId"
+        assert secretrefs.classify_literal("AKIAIOSFODNN7EXAMPLE") == "awsAccessKeyId"
 
 
 class TestRegistry:
@@ -120,7 +120,7 @@ class TestRegistry:
 class TestHelpers:
     def test_named_value_references_are_found_in_nested_structures(self):
         payload = {"header": {"api-key": ["{{key-one}}"]}, "query": {"k": ["{{key-two}}", "literal"]}}
-        assert secrets.named_value_references(payload) == ["key-one", "key-two"]
+        assert secretrefs.named_value_references(payload) == ["key-one", "key-two"]
 
     def test_sanitize_structure_replaces_only_the_literal(self):
         seen = []
@@ -130,10 +130,10 @@ class TestHelpers:
             return "<ref>"
 
         payload = {"header": {"api-key": ["sk-abcdefghijklmnopqrstuvwxyz0123"], "accept": ["application/json"]}}
-        cleaned = secrets.sanitize_structure(payload, path="", on_literal=on_literal)
+        cleaned = secretrefs.sanitize_structure(payload, path="", on_literal=on_literal)
         assert cleaned["header"]["api-key"] == ["<ref>"]
         assert cleaned["header"]["accept"] == ["application/json"]
         assert seen == [("header.api-key[0]", "openaiApiKey")]
 
     def test_redact_preserves_length_only(self):
-        assert secrets.redact("abcdef") == "<redacted:6>"
+        assert secretrefs.redact("abcdef") == "<redacted:6>"

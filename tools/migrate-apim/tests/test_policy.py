@@ -1,4 +1,4 @@
-from migrate_apim import policy, secrets
+from migrate_apim import policy, secretrefs
 
 SCOPE_URL = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.ApiManagement/service/apim/apis/a"
 
@@ -86,7 +86,7 @@ class TestParse:
         assert element["attributes"]["code"] == "403"
 
     def test_literal_secret_is_replaced_and_registered(self):
-        registry = secrets.SecretRegistry(service_id="/s", api_version="2025-09-01-preview")
+        registry = secretrefs.SecretRegistry(service_id="/s", api_version="2025-09-01-preview")
         document = parse(registry=registry)
         assert "sk-abcdefghijklmnopqrstuvwxyz0123" not in document["xml"]
         assert "<redacted:33>" in document["xml"]

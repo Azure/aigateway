@@ -1021,7 +1021,7 @@ class TestBackendAuthReadsAnOrderAndNotAUnion:
         and one provider cannot authenticate two ways."""
         from migrate_apim import collect as collect_mod
         from migrate_apim import policy as policy_mod
-        from migrate_apim import secrets as secrets_mod
+        from migrate_apim import secretrefs
 
         def doc(policy_id, scope, xml):
             return policy_mod.parse(xml, policy_id=policy_id, scope=scope, scope_url="/x")
@@ -1049,7 +1049,7 @@ class TestBackendAuthReadsAnOrderAndNotAUnion:
         )
         auth = collect_mod._backend_auth(
             None, graph.governing(api="aoai"),
-            secrets_mod.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
+            secretrefs.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
         )
         assert auth["mode"] == "managedIdentity"
         assert {c["audience"] for c in auth["identityCandidates"]} == {"https://a", "https://b"}
@@ -1081,11 +1081,11 @@ class TestAnUnreadableFragmentCannotBeCalledUnauthenticated:
 
     def _auth(self):
         from migrate_apim import collect as collect_mod
-        from migrate_apim import secrets as secrets_mod
+        from migrate_apim import secretrefs
 
         return collect_mod._backend_auth(
             None, self._resolved(),
-            secrets_mod.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
+            secretrefs.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
         )
 
     def test_it_is_undetermined_rather_than_none(self):
@@ -1109,7 +1109,7 @@ class TestAnUnreadableFragmentCannotBeCalledUnauthenticated:
         request contexts, and the flattened union says otherwise."""
         from migrate_apim import collect as collect_mod
         from migrate_apim import policy as policy_mod
-        from migrate_apim import secrets as secrets_mod
+        from migrate_apim import secretrefs
 
         def doc(policy_id, scope, xml):
             return policy_mod.parse(xml, policy_id=policy_id, scope=scope, scope_url="/x")
@@ -1134,7 +1134,7 @@ class TestAnUnreadableFragmentCannotBeCalledUnauthenticated:
         )
         auth = collect_mod._backend_auth(
             None, graph.governing(api="aoai"),
-            secrets_mod.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
+            secretrefs.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
         )
         assert auth["identity"]["audience"] == "https://a"
         assert "identityCandidates" not in auth, "both chains end on A, so there is one answer"
@@ -1153,7 +1153,7 @@ class TestABasicCredentialIsNotNoCredential:
     def _auth(self, inbound, record=None):
         from migrate_apim import collect as collect_mod
         from migrate_apim import policy as policy_mod
-        from migrate_apim import secrets as secrets_mod
+        from migrate_apim import secretrefs
 
         graph = policy_mod.PolicyGraph([
             policy_mod.parse(
@@ -1166,7 +1166,7 @@ class TestABasicCredentialIsNotNoCredential:
         ])
         return collect_mod._backend_auth(
             record, graph.governing(api="aoai"),
-            secrets_mod.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
+            secretrefs.SecretRegistry(service_id=SERVICE, api_version="2025-09-01-preview"),
         )
 
     BASIC = "<authentication-basic username='svc' password='{{aoai-key}}' />"
