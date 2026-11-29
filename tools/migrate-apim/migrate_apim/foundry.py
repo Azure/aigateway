@@ -219,6 +219,25 @@ def supported_endpoints(deployment: dict[str, Any]) -> list[str]:
     return sorted(found)
 
 
+def provider_endpoint(account: FoundryAccount) -> str | None:
+    """The base URL an AI Gateway model provider calls this account on.
+
+    Read off the account, never off whatever APIM points at. `endpoint` on a
+    Foundry provider is a *base* URL -- "Base URL of the Foundry provider
+    endpoint", says the CLI -- and the gateway appends the published route to
+    it. APIM's backend URL for an Azure OpenAI backend ends in `/openai`, so
+    copying it across registers a provider that calls
+    `https://<account>.cognitiveservices.azure.com/openai/openai/v1/chat/completions`
+    and 404s. Nothing short of an inference call finds it: the provider is
+    created, reads back `verified`, and looks migrated.
+
+    `None` says the endpoint is unknown, which happens when the account's own
+    hosts could not be read. It is not an invitation to fall back on APIM's
+    URL -- that is the defect -- so each caller states what it does with it.
+    """
+    return f"https://{sorted(account.hosts)[0]}/" if account.hosts else None
+
+
 def target_model_registration(account: FoundryAccount, deployment: dict[str, Any]) -> dict[str, Any]:
     """Shape a resolved deployment the way an AI Gateway model registration wants it."""
     return {
@@ -229,7 +248,7 @@ def target_model_registration(account: FoundryAccount, deployment: dict[str, Any
             "resourceId": deployment.get("resourceId"),
         },
         "supportedEndpoints": supported_endpoints(deployment),
-        "providerEndpoint": f"https://{sorted(account.hosts)[0]}/" if account.hosts else None,
+        "providerEndpoint": provider_endpoint(account),
         "providerResourceIds": [account.resource_id],
     }
 

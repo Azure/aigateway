@@ -97,7 +97,7 @@
           "resource": "https://cognitiveservices.azure.com/"
          }
         },
-        "endpoint": "https://aif.openai.azure.com/",
+        "endpoint": "https://aif.cognitiveservices.azure.com/",
         "resourceIds": [
          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-demo/providers/Microsoft.CognitiveServices/accounts/aif"
         ]
@@ -149,7 +149,7 @@
           "resource": "https://cognitiveservices.azure.com/"
          }
         },
-        "endpoint": "https://aif-west.openai.azure.com/",
+        "endpoint": "https://aif-west.cognitiveservices.azure.com/",
         "resourceIds": [
          "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-demo/providers/Microsoft.CognitiveServices/accounts/aif-west"
         ]

@@ -16,7 +16,9 @@ from urllib.parse import urlsplit
 
 from . import detect, ids, policy as policy_mod, secrets
 from .arm import ArmAuthError, ArmClient, ArmError
-from .foundry import FoundryResolver, resolved_model, target_model_registration
+from .foundry import (
+    FoundryResolver, provider_endpoint, resolved_model, target_model_registration,
+)
 
 SCHEMA_VERSION = "1.0"
 GENERATOR_VERSION = "0.1.0"
@@ -1091,6 +1093,14 @@ class Collector:
                         "kind": account.kind,
                         "disableLocalAuth": account.disable_local_auth,
                         "publicNetworkAccess": account.public_network_access,
+                        # Recorded here, beside the account it is read from,
+                        # because the account is what states it and this is the
+                        # one place that has it in hand. The models resolved
+                        # below carry the same value, from the same function:
+                        # a provider and the models registered under it must
+                        # not disagree about where the upstream is, and the
+                        # planner builds them from different records.
+                        "providerEndpoint": provider_endpoint(account),
                     }
                     record["models"] = {
                         "status": "resolved" if deployments else "empty",

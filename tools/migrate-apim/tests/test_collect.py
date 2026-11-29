@@ -106,6 +106,24 @@ class TestAssets:
         )
         assert embedding["target"]["supportedEndpoints"] == ["/openai/v1/embeddings"]
 
+    def test_records_the_base_url_a_provider_is_called_on(self, inventory):
+        """Read off the account, beside the account, and once.
+
+        A Foundry provider's endpoint is a base URL the gateway appends the
+        route to, which APIM's backend URL is not -- it ends in `/openai` for
+        an Azure OpenAI backend. The account states it, so the collector is
+        where it is derived, and the models resolved under the provider carry
+        the same value so the two cannot disagree.
+        """
+        provider = next(
+            entry for entry in inventory["assets"]["modelProviders"]
+            if entry["providerKind"] == "foundry"
+        )
+        assert provider["azure"]["providerEndpoint"] == "https://aif.cognitiveservices.azure.com/"
+        assert {m["target"]["providerEndpoint"] for m in provider["models"]["resolved"]} == {
+            provider["azure"]["providerEndpoint"]
+        }
+
     def test_detects_managed_identity_as_the_backend_auth_mode(self, inventory):
         model = next(m for m in inventory["assets"]["models"] if m["source"]["name"] == "aoai-api")
         assert model["provider"]["auth"]["mode"] == "managedIdentity"

@@ -3103,3 +3103,126 @@ class TestEveryRegistrationIsTitled:
             if pair[1]["displayName"] == "gpt-5:2025-08-07"
         ]
         assert obj["name"] == "2025-08-07"
+
+
+class TestAFoundryProviderIsCalledOnTheAccountsBaseUrl:
+    """`endpoint` on a Foundry provider is a base URL; APIM's is not one.
+
+    The gateway appends the published route to whatever the provider carries,
+    and APIM's backend URL for an Azure OpenAI backend ends in `/openai`.
+    Copied across, it composes
+    `https://<account>.cognitiveservices.azure.com/openai/openai/v1/chat/completions`
+    and 404s -- on a provider that creates cleanly and reads back `verified`,
+    so nothing short of an inference call finds it. The value the gateway
+    wants is the account's own, which is why it is derived from the account.
+    """
+
+    def _foundry(self, plan, name="aoai-east"):
+        for item in plan["items"]:
+            for obj in (item.get("target") or {}).get("objects") or []:
+                if obj.get("kind") == "Foundry" and obj["name"] == name:
+                    return item, obj["foundry"]
+        raise AssertionError(f"no Foundry provider named {name}")
+
+    def _provider(self, inventory, provider_id="modelProvider:aoai-east"):
+        return next(p for p in inventory["assets"]["modelProviders"] if p["id"] == provider_id)
+
+    def test_it_is_the_account_endpoint_rather_than_the_backend_url(self, plan, inventory):
+        item, foundry = self._foundry(plan)
+        provider = self._provider(inventory)
+        assert foundry["endpoint"] == provider["azure"]["providerEndpoint"]
+        assert foundry["endpoint"] != provider["endpoint"], "APIM's URL registered verbatim"
+        assert not item.get("plannerGap")
+
+    def test_an_apim_backend_path_never_reaches_it(self, inventory, capabilities):
+        """The shape APIM's AI import writes, and the one that was shipped."""
+        changed = copy.deepcopy(inventory)
+        self._provider(changed)["endpoint"] = "https://aif.openai.azure.com/openai"
+        _, foundry = self._foundry(build_plan(changed, capabilities))
+        assert foundry["endpoint"] == "https://aif.cognitiveservices.azure.com/"
+
+    def test_every_model_is_registered_against_the_endpoint_its_provider_carries(
+        self, plan, inventory
+    ):
+        """One plan used to hold two answers for one endpoint.
+
+        A resolved deployment's `providerEndpoint` was derived from the
+        account and right; the provider object was copied from APIM and
+        wrong. Both now come from the same function, so a reader of the plan
+        cannot be shown an upstream in two places.
+        """
+        planned = {
+            obj["name"]: obj["foundry"]["endpoint"]
+            for item in plan["items"]
+            for obj in (item.get("target") or {}).get("objects") or []
+            if obj.get("kind") == "Foundry"
+        }
+        checked = 0
+        for asset in inventory["assets"]["models"]:
+            for resolved in (asset.get("models") or {}).get("resolved") or []:
+                target = resolved.get("target") or {}
+                if target.get("providerKind") != "Foundry" or not resolved.get("backendId"):
+                    continue
+                name = plan_mod._slug(resolved["backendId"])
+                assert target["providerEndpoint"] == planned[name], (
+                    f"{resolved['modelName']} resolves to {target['providerEndpoint']} while "
+                    f"provider {name} registers {planned[name]}"
+                )
+                checked += 1
+        assert checked, "the fixture should resolve Foundry deployments"
+
+    @pytest.mark.parametrize("unread", ["no account", "no hosts"])
+    def test_an_account_nobody_read_registers_no_endpoint(
+        self, inventory, capabilities, unread
+    ):
+        """There is nothing left to fall back on, and that is deliberate.
+
+        The account is the only source of this value, so a provider whose
+        account was never read -- `collect --no-foundry`, an unscanned
+        subscription, a read that failed -- has no endpoint to register. The
+        only other URL in the record is APIM's, which is the defect itself.
+        """
+        changed = copy.deepcopy(inventory)
+        provider = self._provider(changed)
+        if unread == "no account":
+            provider["azure"] = None
+        else:
+            provider["azure"]["providerEndpoint"] = None
+        document = build_plan(changed, capabilities)
+        _, foundry = self._foundry(document)
+        assert "endpoint" not in foundry, "an endpoint nobody derived was invented"
+
+    def test_the_operator_is_told_rather_than_left_to_find_out(self, inventory, capabilities):
+        """A missing endpoint is this tool's gap, not a decision to make.
+
+        `apply` refuses while a plannerGap stands, so the migration stops
+        while the plan can still be fixed instead of registering a provider
+        that fails at the first inference call.
+        """
+        changed = copy.deepcopy(inventory)
+        self._provider(changed)["azure"] = None
+        document = build_plan(changed, capabilities)
+        item, _ = self._foundry(document)
+        assert "base URL" in item["plannerGap"]
+        assert item["id"] in {gap["id"] for gap in document["plannerGaps"]}
+
+    def test_a_custom_provider_still_registers_the_url_apim_calls(self, plan, inventory):
+        """No account stands behind a custom upstream to be asked where it is.
+
+        The backend URL is the only statement of it the source has, and it is
+        the one APIM itself calls, so rewriting it here would be inventing a
+        second answer rather than correcting one.
+        """
+        source = {
+            plan_mod._slug(provider["id"]): provider["endpoint"]
+            for provider in inventory["assets"]["modelProviders"]
+            if provider["targetProviderKind"] == "Custom"
+        }
+        registered = [
+            obj for item in plan["items"]
+            for obj in (item.get("target") or {}).get("objects") or []
+            if obj.get("kind") == "Custom"
+        ]
+        assert registered, "the fixture should plan custom providers"
+        for obj in registered:
+            assert obj["custom"]["endpoint"] == source[obj["name"]]

@@ -632,15 +632,35 @@ class PlanBuilder:
         }
         if kind == "Foundry":
             azure = provider.get("azure") or {}
-            objects["foundry"] = {
-                "endpoint": provider.get("endpoint"),
-                "resourceIds": [azure["accountResourceId"]] if azure.get("accountResourceId") else [],
-                "authentication": {
-                    "kind": "ManagedIdentity",
-                    "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"},
-                },
+            # The account's own base URL, derived where the account was read
+            # and recorded beside it. Not `provider["endpoint"]`: that is
+            # APIM's backend URL, which ends in `/openai` for an Azure OpenAI
+            # backend, and the gateway appends the published route to whatever
+            # it is given -- so sending it composes
+            # `/openai/openai/v1/chat/completions` and 404s, on a provider
+            # that reads back `verified`. The models registered under this
+            # provider carry the same derived value, so the plan cannot state
+            # the upstream in two places and mean two things.
+            endpoint = azure.get("providerEndpoint")
+            foundry: dict[str, Any] = {}
+            # Omitted rather than filled in from APIM, which would be the same
+            # defect wearing a fallback's clothes. The gap below says so.
+            if endpoint:
+                foundry["endpoint"] = endpoint
+            foundry["resourceIds"] = (
+                [azure["accountResourceId"]] if azure.get("accountResourceId") else []
+            )
+            foundry["authentication"] = {
+                "kind": "ManagedIdentity",
+                "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"},
             }
+            objects["foundry"] = foundry
         else:
+            # APIM's URL unchanged, and deliberately. A custom upstream has no
+            # account standing behind it to be asked where it lives, so the
+            # backend's own URL is the only statement of it there is -- and it
+            # is the URL APIM itself calls, which is the strongest evidence
+            # available that the upstream answers there.
             custom: dict[str, Any] = {"endpoint": provider.get("endpoint")}
             authentication = _custom_auth(auth)
             # Omitted rather than nulled: the registration is genuinely
@@ -671,7 +691,7 @@ class PlanBuilder:
                 rationale = f"{rationale} {auth['note']}"
         else:
             rationale = f"{label} provider registers directly."
-        self._add(
+        item = self._add(
             item_id=ids.item("modelProvider", provider["id"]),
             source={"assetId": provider["id"], "assetKind": "modelProvider", "aspect": "registration"},
             kind=auth_rule.get("answer") or rule.get("answer"),
@@ -687,6 +707,22 @@ class PlanBuilder:
             # to stop, and it cannot be settled by reading the plan.
             blocking=auth_rule.get("blocking", False),
         )
+        if kind == "Foundry" and "endpoint" not in objects["foundry"]:
+            # Not a decision for the operator and not a loss to accept: the
+            # one source of this value is the Foundry account, and nobody read
+            # it -- `collect --no-foundry`, an account in an unscanned
+            # subscription, or a read that failed. A plannerGap stops `apply`
+            # while the plan can still be fixed, which is the alternative to
+            # registering a provider on the only other URL in the record and
+            # finding out at the first inference call.
+            item["plannerGap"] = (
+                f"`{provider['id']}` would register with no endpoint: the Foundry account behind "
+                f"{provider.get('endpoint')} was never read, so the base URL the gateway calls it "
+                "on is unknown. APIM's backend URL is not that base -- it ends in `/openai`, and "
+                "the gateway appends the route to whatever it is given -- so it is not used in "
+                "its place. Re-run `collect` with Foundry resolution on, adding "
+                "`--foundry-subscription` for an account in another subscription, and plan again."
+            )
 
     def _model(self, model: dict[str, Any]) -> None:
         asset_id = model["id"]
