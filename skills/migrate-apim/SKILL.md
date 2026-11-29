@@ -119,7 +119,8 @@ The detail is what you need to put an item to the operator: the question, why it
 each option costs, which one the tool proposes, whether it is blocking, the evidence behind it, and
 the flags below that say it is not a question at all. Rebuilding that with `jq` or `python3 -c`
 over `plan.json` costs a call per field and loses the flags. Then work through the unsettled items
-with `AskUserQuestion`.
+one at a time, with whatever question tool your host exposes — names differ between hosts, so look
+at the tools you have. With none, ask in prose and wait for the answer before the next one.
 
 **Group by kind, ask one dependency-ready question at a time.** The plan already batches identical
 things — three identical rate limits are one item. Do not unbatch them.
@@ -220,10 +221,11 @@ anything from APIM is the operator's decision after they have validated the new 
 do it, and do not offer to.
 
 **Make the TODO list before the first write.** `apply --preflight` prints the eight phases and
-asks for it: create one entry per phase, in that order, with whatever task tool your host gives
-you — `TodoWrite` in Claude Code. If you have none, say so once and print the checklist in every
-reply instead. A migration runs one phase per turn over many turns; the list is what holds it
-together, and the phase nobody is tracking is the phase that goes missing.
+asks for it: create one entry per phase, in that order, with whatever task tool your host
+exposes — names differ between hosts, so look at the tools you have rather than reaching for a
+particular one. If you have none, say so once and print the checklist in every reply instead. A
+migration runs one phase per turn over many turns; the list is what holds it together, and the
+phase nobody is tracking is the phase that goes missing.
 
 Every later `apply` run reprints the checklist with `>` on the phase being run. Tick your entries
 from what the tool printed, never from memory: its list is rebuilt from the journal, yours is not.
