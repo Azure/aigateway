@@ -3036,7 +3036,12 @@ class _Export:
         from migrate_apim.arm import ArmResponse
 
         self.urls.append(url)
-        body = {"format": "openapi-link", "value": {"link": self.link}} if self.link else {}
+        # The shape a live 2025-09-01-preview export answers with: `link` at the
+        # top level. The published spec describes `ApiExportResult.value.link`
+        # and this fake was built from it, which is exactly how the executor
+        # came to read `$.value.link` and fail a successful export. Pinned from
+        # a real run against a BasicV2 instance.
+        body = {"link": self.link} if self.link else {}
         return ArmResponse(self.status, body, json.dumps(body))
 
 
@@ -3145,7 +3150,22 @@ class TestTheRestContractIsExportedAtApplyTime:
         self._fetches(monkeypatch)
         with pytest.raises(ApplyError) as raised:
             self._written(self._executor(settled, inventory, _Export(link=None)))
-        assert "returned no link" in str(raised.value)
+        assert "answered without a link at $.link" in str(raised.value)
+
+    def test_the_link_is_read_where_the_recipe_says_it_is(
+        self, settled, inventory, monkeypatch,
+    ):
+        """The recorded `valuePath`, not a path this file happens to believe in.
+
+        Reading `$.value.link` instead -- the shape the published spec
+        documents -- failed every real export, because the preview this tool
+        pins answers `{"link": ...}` flat. The recipe is the one statement of
+        where the answer lives, so the executor reads it rather than agreeing
+        with the collector by coincidence.
+        """
+        fetched = self._fetches(monkeypatch)
+        self._written(self._executor(settled, inventory, _Export()))
+        assert fetched == [EXPORT_LINK], "the flat link was found and fetched"
 
     @pytest.mark.parametrize("document, said", [
         ({"swagger": "2.0", "paths": {}}, "Swagger 2.0"),

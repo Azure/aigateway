@@ -1145,11 +1145,18 @@ class Executor:
             raise ApplyError(
                 f"the OpenAPI export of {api} failed: {arm_mod.error_message(response)}"
             )
-        link = ((response.body or {}).get("value") or {}).get("link")
+        # The recipe says where the link is and `collect` wrote it down; reading
+        # somewhere else instead is how this came to look for `$.value.link`,
+        # which is the shape the published spec documents and not the one
+        # 2025-09-01-preview answers with. A live export returns `{"link": ...}`
+        # flat, so the hardcoded path found nothing and the step failed with
+        # "returned no link" for an export that had in fact succeeded.
+        path = str(request.get("valuePath") or "$.link")
+        link = _read_path(response.body, path)
         if not link:
             raise ApplyError(
-                f"the OpenAPI export of {api} returned no link, so there is no document to "
-                "register. APIM answers this read with the blob it wrote the definition to."
+                f"the OpenAPI export of {api} answered without a link at {path}, so there is no "
+                f"document to register. The response carried {_top_level_keys(response.body)}."
             )
         try:
             document = _openapi_document(arm_mod.fetch_document(link), api)
@@ -1984,6 +1991,32 @@ def _refuse_placeholders(payload: dict[str, Any]) -> None:
             "would write the placeholder itself into the gateway. Re-run plan against a current "
             "inventory, and see the plannerGap on the item that carries this object."
         )
+
+
+def _read_path(body: Any, path: str) -> Any:
+    """Follow a recorded `$.a.b` path into a response body.
+
+    Deliberately the narrow thing the recipes need and not a JSONPath: every
+    `valuePath` this tool writes is a chain of object keys. Anything richer
+    would be a second query language to keep agreeing with the collector, and
+    the point of honouring the recorded path is that there is only one place
+    the answer's location is stated.
+    """
+    current = body
+    for key in str(path or "").lstrip("$").strip(".").split("."):
+        if not key:
+            continue
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
+
+
+def _top_level_keys(body: Any) -> str:
+    """What the response did carry, for an error that would otherwise guess."""
+    if isinstance(body, dict) and body:
+        return "keys " + ", ".join(sorted(repr(k) for k in body))
+    return "no object body"
 
 
 def _refuse_foreign_arm_url(url: str, endpoint: str, api: str) -> None:
