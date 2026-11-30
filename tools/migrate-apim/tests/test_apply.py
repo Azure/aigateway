@@ -3031,11 +3031,13 @@ class _Export:
     def __init__(self, link=EXPORT_LINK, status=200):
         self.link, self.status = link, status
         self.urls: list[str] = []
+        self.accepts: list[str | None] = []
 
-    def request(self, _method, url, **_kwargs):
+    def request(self, _method, url, **kwargs):
         from migrate_apim.arm import ArmResponse
 
         self.urls.append(url)
+        self.accepts.append(kwargs.get("accept"))
         # The shape a live 2025-09-01-preview export answers with: `link` at the
         # top level. The published spec describes `ApiExportResult.value.link`
         # and this fake was built from it, which is exactly how the executor
@@ -3166,6 +3168,23 @@ class TestTheRestContractIsExportedAtApplyTime:
         fetched = self._fetches(monkeypatch)
         self._written(self._executor(settled, inventory, _Export()))
         assert fetched == [EXPORT_LINK], "the flat link was found and fetched"
+
+    def test_the_export_does_not_ask_for_application_json(
+        self, settled, inventory, monkeypatch,
+    ):
+        """ARM performs the export only when the request does not ask for JSON.
+
+        With `Accept: application/json` -- this client's default -- ARM ignores
+        `export=true` and answers the plain API resource, with no link in it at
+        all. Observed against a live BasicV2 instance: the same URL returns
+        `id, name, properties, type` for `application/json`, `{"link": ...}`
+        for `*/*`, and the `value.link` wrapper when Accept is omitted. The
+        first live export failed on exactly this and read as a missing link.
+        """
+        self._fetches(monkeypatch)
+        arm = _Export()
+        self._written(self._executor(settled, inventory, arm))
+        assert arm.accepts == ["*/*"], "the export asked for anything but JSON"
 
     @pytest.mark.parametrize("document, said", [
         ({"swagger": "2.0", "paths": {}}, "Swagger 2.0"),

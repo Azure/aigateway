@@ -1140,7 +1140,13 @@ class Executor:
             )
         url = str(request.get("url") or "")
         _refuse_foreign_arm_url(url, self.arm.endpoint, api)
-        response = self.arm.request("GET", url)
+        # `export=true` is honoured only when the request does not ask for
+        # `application/json`. With this client's default Accept, ARM answers
+        # the plain API resource -- `id`, `name`, `properties`, `type`, no link
+        # anywhere -- and the export is silently not performed, so no path into
+        # the body can find one. Asking for `*/*` is what the recipe's own
+        # `az rest` form sends, and it is the shape `valuePath` describes.
+        response = self.arm.request("GET", url, accept="*/*")
         if not response.ok:
             raise ApplyError(
                 f"the OpenAPI export of {api} failed: {arm_mod.error_message(response)}"
