@@ -997,8 +997,7 @@ time, and a list kept alongside it drifts.
 
 `apply` runs a phase as a rehearsal unless you add `--execute`, and refuses to execute a phase that you haven't
 rehearsed. Your agent rehearses each phase, shows you the commands, and asks before it executes, one phase at a
-time. Always name the phase with `--phase`: with migrate-apim 0.1.0, `--next-phase` goes back to the `providers`
-phase after `models`.
+time. Every run ends by naming the phase that comes next.
 
 ### Create the gateway and its identity
 
@@ -1057,29 +1056,75 @@ Phase identity complete. Next: providers.
 
 The gateway is created in the region of API Management.
 
-### Publish the model
+### Grant the gateway access to the Foundry account
 
-The `providers` phase of migrate-apim 0.1.0 fails with `az aigateway` 1.0.0b34: it copies API Management's backend
-URL, which ends in `/openai`, so inference would fail, and it sends no display name
-([#62](https://github.com/Azure/aigateway/issues/62)). Create the provider and the model with `az aigateway`
-instead. `--foundry-resource-id` uses the account's root endpoint and grants the gateway's identity the
-**Foundry User** role on the account, the prerequisite that the plan lists first. Then let the plan check the model
-and publish the alias.
+The provider that the next phase creates authenticates with the gateway's identity, and role assignments live
+outside the gateway's resource provider, so no phase grants one: that's what `prereq:foundry-rbac` is for, and the
+principal it needs exists only now that the `identity` phase has run. Grant the role, then acknowledge the
+prerequisite. `--acknowledge` records on its own, alongside any other `apply` flag or none at all, and prints what
+it recorded and which prerequisites are still outstanding. Your agent never acknowledges one for you.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Create the Foundry provider, and grant the gateway's identity access to the account
-az aigateway model-provider create -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" -n foundry-ai-endpoint \
-  --foundry-resource-id "$FOUNDRY_ID" -o none && echo "🔌 Provider foundry-ai-endpoint is ready"
+# Read the principal ID of the identity that the identity phase assigned
+PRINCIPAL_ID="$(az aigateway show -g "$MIG_RG" -n "$MIG_GATEWAY" --query identity.principalId -o tsv)"
+echo "👤 Gateway identity: $PRINCIPAL_ID"
 
-# Register the deployment that the model API served
-az aigateway model create -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" --provider-name foundry-ai-endpoint \
-  -n gpt-5-mini --deployment gpt-5-mini --foundry-resource-id "$FOUNDRY_ID" -o none &&
-  echo "🤖 Model gpt-5-mini is registered"
+# Give it the Foundry User role on the Foundry account, the command that prereq:foundry-rbac carries
+az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
+  --role "53ca6127-db72-4b80-b1b0-d745d6d5456d" --scope "$FOUNDRY_ID" -o none &&
+  echo "🔐 The gateway's identity has the Foundry User role on the Foundry account"
 
-# Let the plan check the model, then publish the alias that apps call
+# Record in journal.json that the role is granted
+migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the principal ID of the identity that the identity phase assigned
+$PRINCIPAL_ID = az aigateway show -g $MIG_RG -n $MIG_GATEWAY --query identity.principalId -o tsv
+Write-Host "👤 Gateway identity: $PRINCIPAL_ID"
+
+# Give it the Foundry User role on the Foundry account, the command that prereq:foundry-rbac carries
+az role assignment create --assignee-object-id $PRINCIPAL_ID --assignee-principal-type ServicePrincipal `
+  --role "53ca6127-db72-4b80-b1b0-d745d6d5456d" --scope $FOUNDRY_ID -o none
+if ($?) { Write-Host "🔐 The gateway's identity has the Foundry User role on the Foundry account" }
+
+# Record in journal.json that the role is granted
+migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
+```
+</details> <!-- gh -->
+
+```text
+👤 Gateway identity: <principal-id>
+🔐 The gateway's identity has the Foundry User role on the Foundry account
+
+Acknowledged prereq:foundry-rbac: Grant the gateway identity data-plane access on each Foundry account
+  2 prerequisite(s) still outstanding: prereq:caller-rbac, prereq:name-collision
+```
+
+Skip this step and nothing stops you: the phases still read back as verified and the gateway reads as configured,
+but no call through it reaches the account.
+
+### Publish the model
+
+Three phases publish the model: `providers` registers the Foundry account as a model provider, `models` registers
+the deployment that the model API served, and `aliases` publishes the name that apps call. Rehearse each one, then
+execute it.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Rehearse, then create the Foundry provider
+migrate-phase providers && migrate-phase providers --execute
+
+# Rehearse, then register the deployment that the model API served
 migrate-phase models && migrate-phase models --execute
+
+# Rehearse, then publish the alias that apps call
 migrate-phase aliases && migrate-phase aliases --execute
 ```
 </details> <!-- gh -->
@@ -1087,48 +1132,67 @@ migrate-phase aliases && migrate-phase aliases --execute
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Create the Foundry provider, and grant the gateway's identity access to the account
-az aigateway model-provider create -g $MIG_RG --gateway-name $MIG_GATEWAY -n foundry-ai-endpoint `
-  --foundry-resource-id $FOUNDRY_ID -o none
-if ($?) { Write-Host "🔌 Provider foundry-ai-endpoint is ready" }
+# Rehearse, then create the Foundry provider
+migrate-phase providers
+if ($LASTEXITCODE -eq 0) { migrate-phase providers --execute }
 
-# Register the deployment that the model API served
-az aigateway model create -g $MIG_RG --gateway-name $MIG_GATEWAY --provider-name foundry-ai-endpoint `
-  -n gpt-5-mini --deployment gpt-5-mini --foundry-resource-id $FOUNDRY_ID -o none
-if ($?) { Write-Host "🤖 Model gpt-5-mini is registered" }
-
-# Let the plan check the model, then publish the alias that apps call
+# Rehearse, then register the deployment that the model API served
 migrate-phase models
 if ($LASTEXITCODE -eq 0) { migrate-phase models --execute }
+
+# Rehearse, then publish the alias that apps call
 migrate-phase aliases
 if ($LASTEXITCODE -eq 0) { migrate-phase aliases --execute }
 ```
 </details> <!-- gh -->
 
-The `models` phase finds the model that you registered, and the `aliases` phase publishes it under its name. An
-excerpt of the output:
+A rehearsal prints the command as it will run, quoted so that you can paste it, and the file it passes to
+`--foundry`. Read the payload before you execute: the provider calls the Foundry account's root endpoint, not the
+backend URL that API Management called, which ends in `/openai`, and it authenticates with the gateway's identity.
+An excerpt of the output:
 
 ```text
-🔌 Provider foundry-ai-endpoint is ready
-🤖 Model gpt-5-mini is registered
+Phase providers -- rehearsal (pass --execute to write)
+  planned          item:modelProvider/modelProvider-foundry-ai-endpoint
+                   foundry-ai-endpoint: dry run; not executed
+                   $ az aigateway model-provider create --subscription <subscription-id> -g rg-aigw-lab17mig --gateway-name aigw-contoso-<suffix> -n foundry-ai-endpoint --display-name foundry-ai-endpoint --kind Foundry --foundry '@<tempfile>' -o json
+                     --foundry @<tempfile> is:
+                       {
+                         "endpoint": "https://aigwsrc<suffix>.cognitiveservices.azure.com/",
+                         "resourceIds": [
+                           "/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.CognitiveServices/accounts/aigwsrc<suffix>"
+                         ],
+                         "authentication": {
+                           "kind": "ManagedIdentity",
+                           "managedIdentity": {
+                             "resource": "https://cognitiveservices.azure.com/"
+                           }
+                         }
+                       }
+
+Rehearsed providers. Nothing was written. Run the same phase with --execute to apply it.
+
+Phase providers -- EXECUTING
+  verified         item:modelProvider/modelProvider-foundry-ai-endpoint
+                   foundry-ai-endpoint: created and read back
+
+Phase providers complete. Next: models.
 
 Phase models -- EXECUTING
   verified         item:model/azure-openai/model/gpt-5-mini
-                   gpt-5-mini: already present with the desired state; apiFormat is not returned by a read and was not compared
+                   gpt-5-mini: created and read back; apiFormat is not returned by a read and was not compared
 
-Phase models complete. Next: providers.
-
-Phase aliases -- rehearsal (pass --execute to write)
-  planned          item:model/azure-openai/aliasNames
-                   gpt-5-mini: dry run; not executed
-                   $ az aigateway model-alias set --subscription <subscription-id> -g rg-aigw-lab17mig --gateway-name aigw-contoso-<suffix> -n gpt-5-mini --routing-name gpt-5-mini --backend-model {resource-id:/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>/workspaces/default/modelProviders/foundry-ai-endpoint/models/gpt-5-mini,priority:0,weight:100} -o json
+Phase models complete. Next: aliases.
 
 Phase aliases -- EXECUTING
   verified         item:model/azure-openai/aliasNames
                    gpt-5-mini: created and read back
 
-Phase aliases complete. Next: providers.
+Phase aliases complete. Next: toolServers.
 ```
+
+Each execution reads the object back and says what it couldn't compare: a read doesn't return `apiFormat`, so the
+`models` phase reports that it didn't check that field.
 
 ### Federate the MCP server
 
@@ -1137,10 +1201,6 @@ Phase aliases complete. Next: providers.
 ```bash title="Bash"
 # Rehearse, then create the MCP server
 migrate-phase toolServers && migrate-phase toolServers --execute
-
-# Check the MCP server on the gateway
-az aigateway mcp show -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" -n learn-mcp \
-  --query properties.provisioningState -o tsv
 ```
 </details> <!-- gh -->
 
@@ -1150,25 +1210,19 @@ az aigateway mcp show -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" -n learn-mcp \
 # Rehearse, then create the MCP server
 migrate-phase toolServers
 if ($LASTEXITCODE -eq 0) { migrate-phase toolServers --execute }
-
-# Check the MCP server on the gateway
-az aigateway mcp show -g $MIG_RG --gateway-name $MIG_GATEWAY -n learn-mcp `
-  --query properties.provisioningState -o tsv
 ```
 </details> <!-- gh -->
 
 ```text
 Phase toolServers -- EXECUTING
-  failed           item:mcp/learn-mcp/registration
-                   learn-mcp: the object exists but does not match the desired state
+  verified         item:mcp/learn-mcp/registration
+                   learn-mcp: created and read back
 
-Stopped in toolServers. The source APIM is untouched; the gateway is partially built.
-Succeeded
+Phase toolServers complete. Next: policies.
 ```
 
-The phase stops with an error although the server exists: migrate-apim 0.1.0 compares it with the shape that an
-older `az aigateway` returned ([#62](https://github.com/Azure/aigateway/issues/62)). `Succeeded` confirms the
-server, so go on with the next phase.
+The gateway now passes through to the same Microsoft Learn server that API Management did, under `learn-mcp`.
+**Verify** lists its tools through the gateway.
 
 ### Carry over the token limit and the keys
 
@@ -1200,16 +1254,16 @@ An excerpt of the output:
 
 ```text
 Phase policies -- EXECUTING
-  verified         item:policy/52c23f672ef3
+  verified         item:policy/ea1ffb3ae788
                    gpt-5-mini: created and read back; the source also set estimate-prompt-tokens=false, remaining-tokens-header-name=x-remaining-tokens, which the target has no equivalent for
 
-Phase policies complete. Next: providers.
+Phase policies complete. Next: keys.
 
 Phase keys -- EXECUTING
   verified         item:access/subscriptions
                    2/2 objects: master: already present with the desired state; ticket-app: created and read back
 
-Phase keys complete. Next: providers.
+Phase keys complete. No phases remain.
 ```
 
 The token limit is 5,000 tokens a minute for each identity, as decided. API Management's built-in all-access
@@ -1217,16 +1271,11 @@ subscription maps to the `master` key that every gateway has, and the `ticket-ap
 
 ### Check the migration status
 
-Acknowledge the Foundry role, which `az aigateway` granted when it created the provider. Your agent never
-acknowledges a prerequisite for you. `--acknowledge` records on its own, alongside any other `apply` flag or none
-at all, and prints what it recorded and which prerequisites are still outstanding. Then print where the run is.
+Every phase has run. Print where the migration stands, and read the values that **Verify** uses.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Record in journal.json that the gateway's identity has its role on the Foundry account
-migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
-
 # Print the state of each phase, from journal.json
 migrate-apim apply --plan plan.json --inventory inventory.json --status
 
@@ -1240,9 +1289,6 @@ echo "🌐 Migrated gateway: $MIG_URL"
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Record in journal.json that the gateway's identity has its role on the Foundry account
-migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
-
 # Print the state of each phase, from journal.json
 migrate-apim apply --plan plan.json --inventory inventory.json --status
 
@@ -1258,25 +1304,33 @@ The `--status` run prints the preflight note, then:
 ```text
 Migration run
   target: /subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>
-  steps: 8 in the plan, 1 failed, 6 verified
+  steps: 8 in the plan, 8 verified
     gateway      complete   (1 steps)
     identity     complete   (1 steps)
-    providers    pending    (1 steps)
+    providers    complete   (1 steps)
     models       complete   (1 steps)
     aliases      complete   (1 steps)
-    toolServers  stopped    (1 steps) (rehearsed)
+    toolServers  complete   (1 steps)
     policies     complete   (1 steps)
     keys         complete   (1 steps)
-  stuck:
-    failed: item:mcp/learn-mcp/registration -- learn-mcp: the object exists but does not match the desired state
   acknowledged: prereq:foundry-rbac
+
+2 prerequisite(s) outside this tool were never acknowledged:
+  [azure-administrator] prereq:caller-rbac: Assign callers AI Gateway Models User / Tools User at the right scope
+  [migrate-apim] prereq:name-collision: Preflight the target name against Microsoft.ApiManagement/service
+Until they are done the gateway reads as configured and does not serve traffic.
+
+These objects exist. Whether the gateway serves traffic is a separate question:
+every check above is a management read-back, not a call through the gateway.
+Open it and see what the run provisioned:
+  https://ai.gateway.azure.com/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>/overview
 🌐 Migrated gateway: https://aigw-conto-<hash>.swedencentral-01.ai.gateway.azure.com
 ```
 
-The `providers` phase stays pending because you created the provider yourself, and `toolServers` shows the failed
-read-back. Every other phase is complete, and `acknowledged` lists the role. The other two prerequisites don't
-apply here: the sample's callers use a key, and every preflight checks the name. It stops the run if an API
-Management instance in the resource group has the gateway's name.
+Every phase is complete, every step read back, and `acknowledged` lists the Foundry role. The other two
+prerequisites stay outstanding, and neither applies to the sample: its callers use a gateway key rather than an
+Entra role, and the name check runs in every preflight. It stops the run if an API Management instance in the
+resource group has the gateway's name. **Verify** makes the call that no read-back can stand in for.
 
 </details> <!-- gh -->
 <!-- track: iac | Bicep -->
