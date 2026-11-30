@@ -9,6 +9,16 @@ explicit about which route it took.
 what callers actually see, because the API's policies run. Called directly at
 the upstream, those policies are bypassed, so the list can be larger than what
 the gateway exposes. Both are recorded, never conflated.
+
+Named `tooldiscovery` and not `mcp` because `mcp` is the import name of the
+Model Context Protocol SDK, and Python puts the current directory on `sys.path`
+for `-m` and `-c`. A file named `mcp.py` here shadowed that package for *any*
+process started from this directory, which failed with an ImportError raised
+from the first relative import in this file, in a traceback that never named
+this tool -- the same defect `secretrefs` was renamed to fix, where the shadowed
+module was the standard library's `secrets`. The name also says what the module
+produces, which is the `toolDiscovery` reading on each `assets.mcpServers[]`
+entry, and not the protocol.
 """
 
 from __future__ import annotations

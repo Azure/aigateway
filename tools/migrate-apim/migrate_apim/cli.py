@@ -443,7 +443,7 @@ def _resolve_models(args: argparse.Namespace) -> int:
 
 
 def _discover_tools(args: argparse.Namespace) -> int:
-    from .mcp import discover_tools, discoverable
+    from .tooldiscovery import discover_tools, discoverable
 
     path = Path(args.inventory)
     try:
