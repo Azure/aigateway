@@ -2937,3 +2937,71 @@ class TestNothingIsCreatedWithoutTheTitleTheServiceRequires:
             _provider_create(executor, None, {"name": "aoai-east", "kind": "Foundry",
                                               "foundry": {"endpoint": "https://x"}})
         assert written == []
+
+
+class TestAPlaceholderCannotReachAWrite:
+    """A `$`-prefixed key is a value this tool meant to supply and did not.
+
+    `$fromExport` is the one that shipped: every tool server projected from a
+    REST API carried `specSource: {"type": "url", "$fromExport": "<api>"}`, a
+    marker nothing in `apply` resolves, so the literal would have gone to Azure
+    and failed the write after the operator had already approved the phase. The
+    planner no longer emits it and raises a `plannerGap` instead, which leaves
+    this to answer for a plan edited by hand -- and for the next marker somebody
+    adds without wiring up its resolution.
+    """
+
+    ENDPOINTS = [{
+        "kind": "openApi",
+        "required": True,
+        "namespace": "orders-mcp",
+        "openApi": {"specSource": {"type": "url", "$fromExport": "orders-rest"}},
+    }]
+
+    def _executor(self, settled, inventory, **kwargs):
+        return Executor(settled, inventory, new_journal(settled),
+                        runner=kwargs.pop("runner", _Runner()), **kwargs)
+
+    def test_the_payload_is_refused_before_it_is_written_out(self, settled, inventory):
+        executor = self._executor(settled, inventory, execute=True, skip_rehearsal=True,
+                                  arm_client=_Vault("unused"))
+        with pytest.raises(ApplyError) as raised:
+            executor._json_file({"endpoints": self.ENDPOINTS})
+        assert "$fromExport" in str(raised.value)
+        assert "plannerGap" in str(raised.value), "the message has to say where to look"
+
+    def test_a_rehearsal_refuses_it_too(self, settled, inventory):
+        # The rehearsal is the gate a phase is approved from, so it is the last
+        # moment the operator can act on this rather than read about it.
+        executor = self._executor(settled, inventory)
+        with pytest.raises(ApplyError):
+            executor._json_file({"endpoints": self.ENDPOINTS})
+
+    def test_the_step_fails_instead_of_calling_az(self, settled, inventory):
+        from migrate_apim.apply import Step
+
+        runner = _Runner()
+        executor = self._executor(settled, inventory, runner=runner,
+                                  execute=True, skip_rehearsal=True)
+        step = Step(item_id="item:mcp/orders-mcp/registration", capability_id="mcp.create",
+                    phase="toolServers",
+                    objects=[{"name": "orders-mcp", "endpoints": self.ENDPOINTS}])
+        executor.run_step(step)
+        assert step.status == "failed"
+        assert "$fromExport" in step.detail
+        assert not [argv for argv in runner.calls if "create" in argv], \
+            "a write was attempted carrying a placeholder"
+
+    def test_a_credential_reference_is_still_resolved(self, settled, inventory):
+        # The guard sits beside `$secretRef` and must not swallow it: that one
+        # is a marker with a resolver, and the only one.
+        from pathlib import Path
+
+        executor = self._executor(settled, inventory, execute=True, skip_rehearsal=True,
+                                  arm_client=_Vault("sk-ant-resolvedAndWrittenToTheFile"))
+        path = executor._json_file({"apiKey": {
+            "value": {"$secretRef": "secret:namedValue/finance/claude-key"}}})
+        try:
+            assert "sk-ant-resolvedAndWrittenToTheFile" in Path(path).read_text()
+        finally:
+            Path(path).unlink()

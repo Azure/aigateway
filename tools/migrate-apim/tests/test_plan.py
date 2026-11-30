@@ -3772,3 +3772,110 @@ class TestAFoundryProviderIsCalledOnTheAccountsBaseUrl:
         assert registered, "the fixture should plan custom providers"
         for obj in registered:
             assert obj["custom"]["endpoint"] == source[obj["name"]]
+
+
+def _marker_keys(value):
+    """Every `$`-prefixed key in a structure: a value left for somebody to fill in."""
+    if isinstance(value, dict):
+        return sorted(
+            {key for key in value if key.startswith("$")}
+            | {key for item in value.values() for key in _marker_keys(item)}
+        )
+    if isinstance(value, list):
+        return sorted({key for item in value for key in _marker_keys(item)})
+    return []
+
+
+class TestARestContractIsNotCarriedByAPlaceholder:
+    """A tool server projected from a REST API is that API's contract.
+
+    The target takes the contract as an `openApi` source and `collect` already
+    records the APIM export that produces the document, so the answer is
+    derivable from the source: a gap in this tool rather than a question for
+    the operator. What shipped instead was a marker nothing resolves --
+    `specSource: {"type": "url", "$fromExport": "<api>"}` -- which `apply`
+    would have sent to Azure verbatim, failing the write before any read-back
+    could compare it. No live source exercised it: the lab instance has only a
+    passthrough server.
+    """
+
+    ITEM = "item:mcp/orders-mcp/registration"
+    SOURCE_API = "orders-rest"
+
+    def _item(self, document, item_id=None):
+        return next(i for i in document["items"] if i["id"] == (item_id or self.ITEM))
+
+    def _endpoints(self, document, item_id=None):
+        return [
+            endpoint
+            for obj in (self._item(document, item_id).get("target") or {}).get("objects") or []
+            for endpoint in obj.get("endpoints") or []
+        ]
+
+    def _settled(self, plan, value):
+        adapted = copy.deepcopy(plan)
+        item = self._item(adapted)
+        item["status"], item["decision"] = "adapted", value
+        return adapted
+
+    def test_no_marker_reaches_any_target_object(self, plan):
+        """The one check that holds whatever the planner grows next.
+
+        A marker in a target object is a value `apply` hands to `az`, and
+        `$secretRef` is the only one anything resolves.
+        """
+        markers = set(_marker_keys([
+            (item.get("target") or {}).get("objects") or [] for item in plan["items"]
+        ]))
+        assert markers <= {"$secretRef"}, f"unresolvable markers in the plan: {sorted(markers)}"
+
+    def test_the_source_is_left_out_rather_than_placeheld(self, plan, inventory):
+        projected = next(
+            server for server in inventory["assets"]["mcpServers"]
+            if server.get("openApiSources")
+        )
+        assert [s["apiName"] for s in projected["openApiSources"]] == [self.SOURCE_API], \
+            "the fixture should project a tool server from a REST API"
+        assert [e["kind"] for e in self._endpoints(plan)] == ["mcp"]
+
+    def test_the_choice_says_what_accepting_would_cost(self, plan):
+        """Said while the choice is open, not after it has been made."""
+        item = self._item(plan)
+        assert item["evidence"]["unexportedContracts"] == [self.SOURCE_API]
+        assert self.SOURCE_API in item["rationale"]
+        assert "does not perform that mapping" in item["rationale"]
+
+    def test_accepting_it_is_a_gap_in_this_tool(self, inventory, capabilities, plan):
+        """`apply` refuses while a plannerGap stands, so no write is attempted.
+
+        The gap says it is derivable, because that is what decides who fixes
+        it: the operator cannot supply an OpenAPI document APIM is holding.
+        """
+        document = build_plan(inventory, capabilities, previous=self._settled(plan, "accept"))
+        gap = self._item(document)["plannerGap"]
+        assert self.SOURCE_API in gap
+        assert "derivable" in gap
+        assert self.ITEM in {entry["id"] for entry in document["plannerGaps"]}
+        assert document["summary"]["plannerGaps"] >= 1
+
+    @pytest.mark.parametrize("value", ["retain-in-apim", "block"])
+    def test_leaving_it_on_apim_is_not_a_gap(self, inventory, capabilities, plan, value):
+        """Nothing is built, so nothing is missing from what was built.
+
+        A blocking finding here would stop a whole migration over a server the
+        operator has decided not to move.
+        """
+        document = build_plan(inventory, capabilities, previous=self._settled(plan, value))
+        assert not self._item(document).get("plannerGap")
+        assert document["plannerGaps"] == []
+
+    def test_a_passthrough_server_is_untouched_by_any_of_this(self, inventory, capabilities, plan):
+        """It proxies an MCP upstream and has no REST contract to export."""
+        item_id = "item:mcp/support-mcp/registration"
+        assert "unexportedContracts" not in self._item(plan, item_id)["evidence"]
+        assert [e["kind"] for e in self._endpoints(plan, item_id)] == ["mcp"]
+        adapted = copy.deepcopy(plan)
+        passthrough = self._item(adapted, item_id)
+        passthrough["status"], passthrough["decision"] = "adapted", "accept"
+        document = build_plan(inventory, capabilities, previous=adapted)
+        assert not self._item(document, item_id).get("plannerGap")

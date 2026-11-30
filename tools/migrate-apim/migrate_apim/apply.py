@@ -1084,6 +1084,7 @@ class Executor:
                 if not self.arm:
                     raise ApplyError("no ARM client available to resolve a credential")
                 return resolve_secret(self.arm, ref)
+            _refuse_placeholders(value)
             return {key: self._resolve_secrets(item) for key, item in value.items()}
         if isinstance(value, list):
             return [self._resolve_secrets(item) for item in value]
@@ -1860,6 +1861,32 @@ def _has_write_only(value: Any) -> bool:
     if isinstance(value, list):
         return any(_has_write_only(item) for item in value)
     return False
+
+
+def _refuse_placeholders(payload: dict[str, Any]) -> None:
+    """Stop a value this tool meant to fill in from being sent as its marker.
+
+    A `$`-prefixed key is this tool's own notation for "resolved later", and
+    `$secretRef` is the only one anything resolves. One still present when the
+    payload is being written out is a value nothing supplied, and sending it
+    puts the literal marker into the gateway: `specSource: {"type": "url",
+    "$fromExport": "orders-rest"}` is the one that shipped, on every tool server
+    projected from a REST API, and it would have failed its write with an
+    opaque service error after the operator had already approved the phase.
+
+    The planner no longer emits that one, and raises a `plannerGap` instead, so
+    this answers for the case the gap cannot: a plan edited by hand. It is
+    cheap, it names the key and the field, and it fires in a rehearsal as well
+    as an execution, which is where it is of any use.
+    """
+    unresolved = sorted(key for key in payload if key.startswith("$"))
+    if unresolved:
+        raise ApplyError(
+            f"the plan leaves {', '.join(unresolved)} unresolved in {json.dumps(payload)[:200]}. "
+            "A `$`-prefixed key is a value this tool was to supply and did not, and sending it "
+            "would write the placeholder itself into the gateway. Re-run plan against a current "
+            "inventory, and see the plannerGap on the item that carries this object."
+        )
 
 
 def write_only(value: Any) -> bool:

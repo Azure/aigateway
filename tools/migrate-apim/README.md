@@ -422,7 +422,7 @@ inventory is decomposed the way it is.
 | Workspace | — | No equivalent. AI Gateway exposes only the implicit `default` workspace, so workspace isolation has to be redesigned |
 | The callable name clients send as `model` | `aliases.aliasName` | **No source.** APIM has no alias concept, so a name must be chosen per alias — a decision, not a translation |
 | MCP API, passthrough | `toolServers.endpoints[kind: "mcp"]` (`streamable`→`streamableHttp`, `sse`→`sse`) | Direct |
-| MCP API, tool projection over a REST API | `toolServers.endpoints[kind: "openApi"]` plus the server's `allowList` | Workable: `collect` emits the OpenAPI export recipe. Per-tool policies do not survive |
+| MCP API, tool projection over a REST API | `toolServers.endpoints[kind: "openApi"]` plus the server's `allowList` | Mapped but not yet built: `collect` emits the OpenAPI export recipe and `plan` does not run it, so the item carries a blocking `plannerGap` once it is settled on migrating. Per-tool policies do not survive either |
 | MCP federation router | One `toolServers` with several endpoints | Direct |
 | A2A agent API | — | No building block yet; inventoried and parked. See below |
 | Products and subscription keys | `apiKeys` (gateway-wide) plus Entra RBAC | **Weak.** See gaps |
@@ -1274,6 +1274,20 @@ What is still genuinely open is `telemetry.create`. It has never completed a wri
 shape is unobserved and nothing live has yet checked the comparison an exporter would go through —
 which is the one condition under which every defect in both tables above stayed hidden. See
 [Verified against](#verified-against).
+
+The second open item is the `openApi` tool-server source, and it was never driven live either: none
+of the four instances above was migrated with a tool server projected from a REST API. The planner
+carried `specSource: {"type": "url", "$fromExport": "<api>"}` into those objects and nothing
+resolved it, so the first such run would have sent the literal `$fromExport` to Azure and failed the
+write after the phase had been approved. The document is derivable — `collect` records the export on
+`openApiSources[].exportRecipe` — which makes this a gap in this tool rather than a question for the
+operator, so the source is now left out rather than placeheld and the item carries a `plannerGap`
+once it is settled on migrating. Closing it means running that export at apply time, fetching the
+document from the short-lived link it returns, and sending it as an inline `contentBase64` spec: the
+link is itself a credential, so writing it in as a `specSource` URL would persist one the gateway
+would later re-read after it had expired. Until then, leave such a server on APIM and build its tool
+server by hand. A `$`-prefixed key in any payload is refused before the file is written, so no later
+marker can reach a write the way this one would have.
 
 ## Development
 

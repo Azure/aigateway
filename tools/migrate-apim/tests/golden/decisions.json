@@ -1250,6 +1250,9 @@
     "decision": null,
     "evidence": {
      "pattern": "toolProjection",
+     "unexportedContracts": [
+      "orders-rest"
+     ],
      "upstream": [
       {
        "backendId": null,
@@ -1264,7 +1267,7 @@
     "id": "item:mcp/orders-mcp/registration",
     "kind": "choose",
     "memberDigests": {
-     "mcp:orders-mcp": "sha256:1ac520a88ff484e6299212cf62ab33909a121a8ceabd101a5f5d80e82cd0879a"
+     "mcp:orders-mcp": "sha256:bb83c06f5145762020c3baa0eed1f6af6f979a0084010354247e67b254356698"
     },
     "options": [
      {
@@ -1281,7 +1284,7 @@
      }
     ],
     "proposal": "accept",
-    "rationale": "The REST contract becomes an openApi tool-server source, but APIM's per-tool policies and tool name overrides do not survive.",
+    "rationale": "The REST contract becomes an openApi tool-server source, but APIM's per-tool policies and tool name overrides do not survive. This tool does not perform that mapping: shaping an `openApi` source means running the OpenAPI export `collect` recorded and sending the document inline, and `apply` does neither. Nothing is carried across from `orders-rest`, so registering this server would publish it without the REST surface its tools are projected from.",
     "shapeDigest": "sha256:f5e894334f9a790b769b7613b64dacefab193fe53f9bad8afa4f60cd0210b683",
     "source": {
      "aspect": "registration",
@@ -1301,17 +1304,6 @@
           "url": "https://orders.contoso.com/mcp"
          },
          "namespace": "orders-mcp",
-         "required": true
-        },
-        {
-         "kind": "openApi",
-         "namespace": "orders-mcp-2",
-         "openApi": {
-          "specSource": {
-           "$fromExport": "orders-rest",
-           "type": "url"
-          }
-         },
          "required": true
         }
        ],
