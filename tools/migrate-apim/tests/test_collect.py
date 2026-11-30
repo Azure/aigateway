@@ -214,6 +214,61 @@ class TestAssets:
         assert recipe["valuePath"] == "$.link"
         assert "export=true&format=openapi%2Bjson-link" in recipe["request"]["url"]
 
+    def test_each_contract_says_whether_apim_will_export_it(self, inventory):
+        """The question that decides whether the server has a target at all.
+
+        A projected server registers as its source APIs' OpenAPI contract, so
+        an API APIM will not export as OpenAPI is a server with no source --
+        and `apiName` plus a recipe left that open. Both halves are recorded:
+        APIM's own discriminator, and this tool's reading of it, because "no
+        contract" has two causes and two different remedies.
+        """
+        server = next(a for a in inventory["assets"]["mcpServers"] if a["source"]["name"] == "orders-mcp")
+        [source] = server["openApiSources"]
+        assert source["apiId"] == "api:orders-rest", "joined by id, not by a bare name"
+        assert source["apiType"] == "http"
+        assert source["exportable"] is True
+
+    def test_the_api_row_carries_the_reading_a_rule_narrows_on(self, inventory):
+        rows = {api["apiId"]: api for api in inventory["apim"]["apis"]}
+        assert rows["api:orders-mcp"]["projectedContracts"] == "available"
+        # A passthrough projects nothing, so the question does not arise for it
+        # and a rule pinning it says nothing about this server.
+        assert rows["api:support-mcp"]["projectedContracts"] is None
+
+    def test_a_source_api_that_was_never_collected_is_not_exportable(self, inventory):
+        """Null `apiType` is the collection's silence, not an APIM answer."""
+        from migrate_apim import detect
+
+        asset = {"pattern": "toolProjection", "openApiSources": [
+            {"apiName": "ghost-rest", "apiId": "api:ghost-rest", "exportRecipe": {}},
+        ]}
+        Collector._link_projected_contracts(None, asset, {})
+        assert asset["openApiSources"][0] == {
+            "apiName": "ghost-rest", "apiId": "api:ghost-rest", "exportRecipe": {},
+            "apiType": None, "exportable": False,
+        }
+        assert detect.projected_contracts(asset) == "unavailable"
+
+    @pytest.mark.parametrize("api_type, exportable", [
+        ("http", True), ("soap", False), ("websocket", False),
+        ("graphql", False), ("grpc", False), ("odata", False),
+    ])
+    def test_only_an_http_api_exports_as_openapi(self, api_type, exportable):
+        """`ApiExport_Get` writes OpenAPI for a REST API; a soap one exports
+        WSDL, and the rest describe themselves in another language entirely.
+        SOAP-to-REST is no exception -- APIM types that API `http`."""
+        from migrate_apim import detect
+
+        asset = {"pattern": "toolProjection", "openApiSources": [
+            {"apiName": "x", "apiId": "api:x", "exportRecipe": {}},
+        ]}
+        Collector._link_projected_contracts(
+            None, asset, {"x": {"properties": {"type": api_type}}}
+        )
+        assert asset["openApiSources"][0]["exportable"] is exportable
+        assert detect.projected_contracts(asset) == ("available" if exportable else "unavailable")
+
     def test_links_assets_to_their_access_path(self, inventory):
         model = inventory["assets"]["models"][0]
         assert model["access"]["productIds"] == ["product:ai"]

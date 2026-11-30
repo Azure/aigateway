@@ -1249,10 +1249,15 @@
     "decidedAgainst": null,
     "decision": null,
     "evidence": {
-     "pattern": "toolProjection",
-     "unexportedContracts": [
-      "orders-rest"
+     "openApiSources": [
+      {
+       "apiId": "api:orders-rest",
+       "apiName": "orders-rest",
+       "apiType": "http",
+       "exportable": true
+      }
      ],
+     "pattern": "toolProjection",
      "upstream": [
       {
        "backendId": null,
@@ -1267,7 +1272,7 @@
     "id": "item:mcp/orders-mcp/registration",
     "kind": "choose",
     "memberDigests": {
-     "mcp:orders-mcp": "sha256:bb83c06f5145762020c3baa0eed1f6af6f979a0084010354247e67b254356698"
+     "mcp:orders-mcp": "sha256:0f54d95a4fffbad67bf58a4fa8e9bb77371b7c2c08ad283a0c887721fae073ef"
     },
     "options": [
      {
@@ -1284,7 +1289,7 @@
      }
     ],
     "proposal": "accept",
-    "rationale": "The REST contract becomes an openApi tool-server source, but APIM's per-tool policies and tool name overrides do not survive. This tool does not perform that mapping: shaping an `openApi` source means running the OpenAPI export `collect` recorded and sending the document inline, and `apply` does neither. Nothing is carried across from `orders-rest`, so registering this server would publish it without the REST surface its tools are projected from.",
+    "rationale": "The REST contract becomes an openApi tool-server source, but APIM's per-tool policies and tool name overrides do not survive.",
     "shapeDigest": "sha256:f5e894334f9a790b769b7613b64dacefab193fe53f9bad8afa4f60cd0210b683",
     "source": {
      "aspect": "registration",
@@ -1298,12 +1303,18 @@
       {
        "endpoints": [
         {
-         "kind": "mcp",
-         "mcp": {
-          "transport": "http",
-          "url": "https://orders.contoso.com/mcp"
-         },
+         "kind": "openApi",
          "namespace": "orders-mcp",
+         "openApi": {
+          "specSource": {
+           "$openApiFromExport": {
+            "apiId": "api:orders-rest",
+            "apiName": "orders-rest",
+            "url": "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-demo/providers/Microsoft.ApiManagement/service/apim-demo/apis/orders-rest?api-version=2025-09-01-preview&export=true&format=openapi%2Bjson-link",
+            "valuePath": "$.link"
+           }
+          }
+         },
          "required": true
         }
        ],

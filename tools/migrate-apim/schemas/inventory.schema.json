@@ -203,6 +203,10 @@
               "translation": {"type": ["string", "null"]},
               "toolDiscovery": {"type": ["string", "null"]},
               "toolsFromGateway": {"type": ["boolean", "null"]},
+              "projectedContracts": {
+                "description": "Whether the REST contracts a tool-projected MCP API's tools come from can be exported as OpenAPI, which is what the target takes as a tool-server source. Null for an API that projects nothing. `unavailable` means the server has no source to register at all, not merely a thinner one.",
+                "enum": ["available", "partial", "unavailable", null]
+              },
               "catalogueFetched": {
                 "description": "Whether a model catalogue was actually fetched for this API. The fetch is this tool's -- CognitiveServices deployments, a backend declaration, a /v1/models call -- but what it is about is the API.",
                 "type": ["boolean", "null"]
@@ -608,7 +612,27 @@
             "discoveredCount": {"type": "integer"}
           }
         },
-        "openApiSources": {"type": ["array", "null"]},
+        "openApiSources": {
+          "description": "The REST APIs a tool-projected server's tools are operations of, one entry each. Null for every other pattern. The contract itself is not here: APIM returns it only from an export whose answer is a five-minute SAS link, which is a credential and is never persisted, so the entry carries the recipe that produces it instead.",
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["apiName", "apiId", "exportRecipe"],
+            "properties": {
+              "apiName": {"type": "string"},
+              "apiId": {"type": "string"},
+              "apiType": {
+                "description": "APIM's discriminator for the source API, null when this collection never returned it.",
+                "type": ["string", "null"]
+              },
+              "exportable": {
+                "description": "This tool's reading of `apiType`: whether APIM will export that API as an OpenAPI document. False is a source-side gap -- there is no contract to hand the target -- and not a missing builder.",
+                "type": "boolean"
+              },
+              "exportRecipe": {"type": "object"}
+            }
+          }
+        },
         "policyRefs": {"$ref": "#/$defs/policyRefs"},
         "access": {"type": "object"},
         "notes": {"type": "array", "items": {"type": "string"}}

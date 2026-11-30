@@ -17,7 +17,7 @@
       "where": {"type": "mcp", "pattern": "passthrough"},
       "verdict": "native",
       "capabilityId": "mcp.create",
-      "note": "The target takes streamableHttp or sse transports, and authorizationCode for OAuth2. Nothing checks a collected server against that here: a transport or grant type outside it is a gap the apply step surfaces, not a rule this file can select on. Recorded so the limit is written down where the mapping is."
+      "note": "The target takes streamableHttp or sse transports, and authorizationCode for OAuth2. The transport half is no longer left to the apply step: the inventory's word for how APIM reaches an upstream is not the target's word for an MCP transport -- a tool projection's REST backend reads `http` -- so the planner maps through the two values above and shapes no source for anything else, which marks the object incomplete before a write. The grant type is still unchecked. Recorded so the limit is written down where the mapping is."
     },
     {
       "id": "assets/apis-type-pattern-2",
@@ -29,7 +29,7 @@
     {
       "id": "assets/apis-type-pattern-3",
       "selects": "apim.apis[]",
-      "where": {"type": "mcp", "pattern": "toolProjection"},
+      "where": {"type": "mcp", "pattern": "toolProjection", "projectedContracts": ["available", "partial"]},
       "verdict": "partial",
       "answer": "choose",
       "capabilityId": "mcp.create",
@@ -46,6 +46,20 @@
       "rationale": "The MCP API declares no backend, service URL, MCP properties or tools, so there is nothing to register.",
       "options": ["supply-upstream", "retain-in-apim", "block"],
       "proposal": "retain-in-apim"
+    },
+    {
+      "id": "assets/apis-type-pattern-5",
+      "selects": "apim.apis[]",
+      "where": {"type": "mcp", "pattern": "toolProjection", "projectedContracts": "unavailable"},
+      "verdict": "gap",
+      "answer": "choose",
+      "options": [
+        {"value": "retain-in-apim", "consequence": "Keep this server on APIM, where the projection already works against the API it projects from."},
+        {"value": "block", "consequence": "Stop the migration until the source API can produce an OpenAPI contract."}
+      ],
+      "proposal": "retain-in-apim",
+      "rationale": "A tool-projected server registers as its source APIs' OpenAPI contract, and APIM will export no such contract for these: an API it exports as OpenAPI is an http-typed one, and an API this collection never returned has nothing to export. There is no tool-server source to create, so this one cannot be migrated as it stands.",
+      "note": "The gap is in the source and not in this tool. `available` and `partial` are the same mapping performed, so they are rule 3; this is the case where the document does not exist to be handed over, which is why it names no capability -- there is nothing to call."
     },
     {
       "id": "assets/apis-type-tooldiscovery",

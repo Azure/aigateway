@@ -21,7 +21,7 @@ from typing import Any
 from . import ids
 from . import policy as policy_mod
 from .capability import CapabilityMap
-from .detect import MCP_PATTERNS, dialect_target
+from .detect import MCP_PATTERNS, PROJECTED_CONTRACTS, dialect_target, projected_contracts
 from . import dispatch
 from .dispatch import selector
 
@@ -35,12 +35,19 @@ GENERATOR_VERSION = "0.1.0"
 MCP_BY_PATTERN = selector(
     "assets",
     selects="apim.apis[]",
-    keys=("type", "pattern"),
+    # `projectedContracts` separates the two tool-projection outcomes, and only
+    # those: it is null for every other pattern, so a rule pinning it says
+    # nothing about a passthrough or a router. What it decides is whether the
+    # server has a target at all -- a projection registers as its source APIs'
+    # OpenAPI contract, and a contract APIM will not export is not a thinner
+    # migration but no migration.
+    keys=("type", "pattern", "projectedContracts"),
     # `type` needs a vocabulary of its own. Without it this site governs the
     # agent rule as well -- `{type}` is a subset of `{type, pattern}` -- so two
     # sites claimed one rule, and `rule-field-unread` asked the wrong one what
     # it reads.
-    values={"type": ("mcp",), "pattern": MCP_PATTERNS},
+    values={"type": ("mcp",), "pattern": MCP_PATTERNS,
+            "projectedContracts": PROJECTED_CONTRACTS},
     site="plan._mcp",
     reads=("verdict", "answer", "capabilityId", "proposal", "rationale", "options"),
 )
@@ -331,6 +338,16 @@ class PlanBuilder:
             str(backend.get("id")): backend
             for backend in (inventory.get("apim") or {}).get("backends") or []
             if backend.get("id")
+        }
+        # Every API APIM has, by the id the assets refer to each other with. A
+        # tool-projected MCP server is the one asset that is about an API other
+        # than its own: its tools are operations of a REST API that is usually
+        # no asset at all, and how many operations that API has is how much
+        # wider its exported contract is than the tools APIM projects from it.
+        self._api_by_id: dict[str, dict[str, Any]] = {
+            str(api.get("apiId")): api
+            for api in (inventory.get("apim") or {}).get("apis") or []
+            if api.get("apiId")
         }
 
     def _settled(self, item_id: str) -> dict[str, Any] | None:
@@ -1277,49 +1294,43 @@ class PlanBuilder:
     def _mcp(self, server: dict[str, Any]) -> None:
         asset_id = server["id"]
         pattern = server.get("pattern")
+        contracts = projected_contracts(server)
         rule = MCP_BY_PATTERN.decide(
-            self.caps.asset_rules(), type="mcp", pattern=pattern
+            self.caps.asset_rules(), type="mcp", pattern=pattern,
+            projectedContracts=contracts,
         )
         if rule:
-            unexported = _unexported_contracts(server)
-            item = self._add(
+            endpoints, unshaped = _mcp_endpoints(server)
+            self._add(
                 item_id=ids.item(asset_id, "registration"),
                 source={"assetId": asset_id, "assetKind": "mcpServer", "aspect": "registration"},
                 kind=rule.get("answer"),
                 verdict=rule["verdict"],
                 capability_id=rule.get("capabilityId"),
                 proposal=rule.get("proposal"),
-                # The rule states the mapping -- the target does take a REST
-                # contract as an `openApi` source -- and the sentence about
-                # what this run can actually build from it is composed here,
-                # because it is a fact about this tool and not about the
-                # gateway. rules.json holds the second kind and not the first.
+                # The rule states the mapping; the sentences after it say what
+                # this inventory makes of it -- which contract could not be
+                # shaped, and how much wider the exported document is than the
+                # tools APIM projects. Both are facts about this source and not
+                # about the gateway, which is the line rules.json draws.
                 rationale=" ".join(filter(None, [
                     rule.get("rationale")
                     or f"A {pattern} MCP server registers as a tool server with its upstream endpoints.",
-                    _unexported_note(unexported),
+                    _unshaped_note(unshaped),
+                    _widening_note(server, self._api_by_id),
                 ])),
                 options=_options_of(rule),
                 evidence={
                     "pattern": pattern, "upstream": server.get("upstream"),
-                    **({"unexportedContracts": unexported} if unexported else {}),
+                    **({"openApiSources": _contract_evidence(server)}
+                       if server.get("openApiSources") else {}),
                 },
                 target={
                     "capability": "mcp.create",
-                    "objects": [{"name": _slug(asset_id), "endpoints": _mcp_endpoints(server)}],
+                    "objects": [_mcp_object(asset_id, endpoints, unshaped)],
                 } if rule["verdict"] in {"native", "partial"} else {},
                 blocking=rule["verdict"] == "gap",
             )
-            # Raised once the item is settled on migrating, the way the model
-            # items raise theirs: `retain-in-apim` and `block` build nothing,
-            # and a blocking finding against a server the operator has decided
-            # to leave on APIM would stop a migration over work nobody asked
-            # for. Unsettled, the rationale above carries the same news while
-            # the choice is still open, and preflight blocks on the unsettled
-            # item anyway -- so no run can reach a write without having been
-            # told.
-            if unexported and self._settled_value(item["id"]) not in {"retain-in-apim", "block", None}:
-                item["plannerGap"] = _unexported_gap(asset_id, unexported)
         discovery_record = server.get("toolDiscovery") or {}
         discovery = discovery_record.get("status")
         if discovery == "complete" and discovery_record.get("policiesApplied") is False:
@@ -3031,10 +3042,67 @@ def _custom_auth(auth: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _mcp_endpoints(server: dict[str, Any]) -> list[dict[str, Any]]:
-    endpoints = []
-    for upstream in server.get("upstream") or []:
-        if upstream.get("url"):
+# The marker the planner writes where a tool server's OpenAPI contract goes,
+# declared here because this is the side that writes it; `apply` imports it to
+# resolve it. One declaration, because a marker and its resolver spelled
+# separately is how `$fromExport` came to be written by one half of the tool
+# and answered by neither.
+OPENAPI_MARKER = "$openApiFromExport"
+
+# What an `mcp` source may say its transport is, by the word the inventory
+# holds. Two vocabularies meet here and they are not the same one: the target
+# takes `streamableHttp` or `sse` and nothing else, while the inventory's
+# `transport` says how APIM reaches an upstream -- and for a tool projection
+# that upstream is a REST backend, recorded as `http`, which is no MCP
+# transport at all. `upstream.get("transport") or "streamableHttp"` copied
+# either across, and `http` is truthy, so an inventory word landed in a target
+# field. A table is what makes that impossible rather than fixed in one case:
+# a word absent from it shapes no source and says so.
+_TARGET_TRANSPORTS = {"streamableHttp": "streamableHttp", "sse": "sse"}
+
+
+def _mcp_endpoints(server: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The tool-server sources this APIM MCP server becomes, and what would not shape.
+
+    Which kind depends on what the server's tools are. A passthrough or a
+    federation router proxies MCP servers, so each upstream is an `mcp` source
+    addressed at its own URL. A tool projection proxies nothing: its tools are
+    operations of a REST API, and the target registers that API's OpenAPI
+    contract as an `openApi` source instead. Reading `upstream` for both is
+    what produced `{"kind": "mcp", "url": "https://orders.contoso.com/mcp"}` --
+    the collector resolves a projection's upstream to the *source API's*
+    backend, so the one address the gateway was given was a REST host with an
+    MCP path stuck on the end, which nothing serves.
+
+    The second return is every source that could not be shaped, in sentences.
+    Each one is a thinner tool server than APIM serves today, so none of them
+    may pass silently: they become the object's `incompleteReason`, which
+    preflight blocks on before any write.
+    """
+    endpoints: list[dict[str, Any]] = []
+    unshaped: list[str] = []
+    if server.get("pattern") == "toolProjection":
+        for source in server.get("openApiSources") or []:
+            if source.get("exportable"):
+                endpoints.append(_openapi_endpoint(source))
+            else:
+                unshaped.append(_unexportable_reason(source))
+    else:
+        for upstream in server.get("upstream") or []:
+            if not upstream.get("url"):
+                continue
+            transport = _TARGET_TRANSPORTS.get(
+                upstream.get("transport") or "streamableHttp"
+            )
+            if not transport:
+                unshaped.append(
+                    f"the upstream at {upstream['url']} is reached over "
+                    f"{upstream.get('transport')!r}, and a tool-server source takes "
+                    f"{_and_list(sorted(_TARGET_TRANSPORTS))} -- no source is registered for it, "
+                    "because one carrying a transport the target does not define would be this "
+                    "tool's invention rather than the source's configuration"
+                )
+                continue
             endpoints.append({
                 "kind": "mcp",
                 "required": True,
@@ -3044,67 +3112,134 @@ def _mcp_endpoints(server: dict[str, Any]) -> list[dict[str, Any]]:
                 # bare backend host points the gateway at the site root.
                 "mcp": {
                     "url": upstream["url"].rstrip("/") + (upstream.get("mcpPath") or "/mcp"),
-                    "transport": upstream.get("transport") or "streamableHttp",
+                    "transport": transport,
                 },
             })
-    # The REST contracts a tool-projected server is built from are deliberately
-    # not here; `_unexported_contracts` says why, and raises the gap.
     _namespace_endpoints(server, endpoints)
-    return endpoints
+    return endpoints, unshaped
 
 
-def _unexported_contracts(server: dict[str, Any]) -> list[str]:
-    """The source APIs whose OpenAPI contract the plan cannot hand the target.
+def _openapi_endpoint(source: dict[str, Any]) -> dict[str, Any]:
+    """One REST contract, as the tool server's `openApi` source.
 
-    The mapping itself is real: a tool-projected MCP server *is* its source REST
-    APIs' contract, the target takes that contract as an `openApi` source, and
-    `collect` already records the APIM export that produces the document on
-    `openApiSources[].exportRecipe`. What is missing is the step between the two.
-    The export answers with a short-lived link that is itself a credential, so
-    carrying the contract across means fetching the document at apply time and
-    sending it as an inline `contentBase64` spec -- writing the link in as a
-    `specSource` URL would persist a credential the gateway would later re-read
-    after it had expired. Nothing in `apply` does either.
+    The document itself cannot be in the plan, and the link to it must not be:
+    APIM exports an API only to a storage blob behind a SAS URI valid for five
+    minutes, so a `specSource` of `{"type": "url"}` would persist a credential
+    in the plan file and point the gateway at an address that has expired by
+    the time it reads it. The remaining shape is the inline one, and the
+    document for it exists only at apply time -- hence a marker, carrying the
+    ARM read that produces it, resolved against the service in the moment the
+    payload is written.
 
-    So the source is left out rather than filled in. A placeholder stood here
-    for several releases -- `specSource: {"type": "url", "$fromExport": "<api>"}`
-    -- which nothing resolved, so the first tool server projected from a REST
-    API would have sent the literal `$fromExport` to Azure and failed its write
-    before any read-back could compare it. The document is derivable from APIM,
-    which makes this a defect in this tool and not a question for the operator:
-    it reads as a `plannerGap`, and `apply` stops on it.
+    `$fromExport` was that marker once and nothing resolved it, so the literal
+    went to Azure; the lesson taken is not "no markers" but "no marker without
+    a resolver", which is why `apply` refuses every `$`-prefixed key it cannot
+    answer for.
     """
-    return [
-        str(source["apiName"])
-        for source in server.get("openApiSources") or []
-        if source.get("apiName")
-    ]
+    recipe = source.get("exportRecipe") or {}
+    return {
+        "kind": "openApi",
+        "required": True,
+        "openApi": {"specSource": {OPENAPI_MARKER: {
+            "apiName": source.get("apiName"),
+            "apiId": source.get("apiId"),
+            # The ARM read, copied from what `collect` recorded, so a ready item
+            # executes without re-deriving an ARM URL -- and so that what the
+            # export is being asked for is reviewable in the plan.
+            "url": (recipe.get("request") or {}).get("url"),
+            "valuePath": recipe.get("valuePath"),
+        }}},
+    }
 
 
-def _unexported_note(contracts: list[str]) -> str:
-    """What the operator is choosing between, said while the choice is open."""
-    if not contracts:
-        return ""
+def _unexportable_reason(source: dict[str, Any]) -> str:
+    """Why one REST contract cannot be had, in the two ways it happens."""
+    name = source.get("apiName")
+    if not source.get("apiType"):
+        return (
+            f"`{name}` is not in this inventory, so its OpenAPI contract cannot be exported: "
+            "a tool projects from it, and the collection never returned the API itself. Collect "
+            "it -- it may sit in a workspace or behind a read that failed -- and plan again"
+        )
     return (
-        "This tool does not perform that mapping: shaping an `openApi` source means running the "
-        "OpenAPI export `collect` recorded and sending the document inline, and `apply` does "
-        f"neither. Nothing is carried across from {_and_list(contracts)}, so registering this "
-        "server would publish it without the REST surface its tools are projected from."
+        f"`{name}` is a {source['apiType']}-typed API, and APIM exports an OpenAPI document only "
+        "for an http-typed one, so there is no contract to register as a tool-server source. "
+        "This is a limit of the source, not of the gateway or of this tool"
     )
 
 
-def _unexported_gap(asset_id: str, contracts: list[str]) -> str:
-    """Why the plan cannot build the object this item is now settled on."""
+def _mcp_object(asset_id: str, endpoints: list[dict[str, Any]],
+                unshaped: list[str]) -> dict[str, Any]:
+    """The `mcp create` inputs, saying plainly when they are not all of them.
+
+    A tool server that reaches fewer sources than APIM does is a quiet loss --
+    it answers `tools/list` and serves less -- so an object missing one is
+    marked rather than shipped. Preflight blocks on the mark, which is the
+    point: the operator decides before the write, not after a server is live
+    with half its tools.
+    """
+    obj: dict[str, Any] = {"name": _slug(asset_id), "endpoints": endpoints}
+    if unshaped:
+        obj["configurationComplete"] = False
+        obj["incompleteReason"] = "; ".join(unshaped)
+    return obj
+
+
+def _contract_evidence(server: dict[str, Any]) -> list[dict[str, Any]]:
+    """The REST contracts behind a projection, as the reviewer needs to see them.
+
+    APIM's own discriminator and this tool's reading of it, side by side: a
+    contract that cannot be had is a decision the operator may want to check,
+    and `exportable: false` alone does not say whether the remedy is to collect
+    the API or to accept that APIM has no OpenAPI to give for it.
+    """
+    return [
+        {
+            "apiName": source.get("apiName"),
+            "apiId": source.get("apiId"),
+            "apiType": source.get("apiType"),
+            "exportable": bool(source.get("exportable")),
+        }
+        for source in server.get("openApiSources") or []
+    ]
+
+
+def _unshaped_note(unshaped: list[str]) -> str:
+    """What will be missing from the tool server, said while the choice is open."""
+    if not unshaped:
+        return ""
+    return f"{len(unshaped)} source(s) could not be shaped: " + "; ".join(unshaped) + "."
+
+
+def _widening_note(server: dict[str, Any], apis: dict[str, dict[str, Any]]) -> str:
+    """How much more than APIM's tools the exported contract carries.
+
+    APIM projects the operations an operator chose, one tool each; the export
+    is of the whole API. So a tool server built from the contract can offer
+    tools APIM is not offering today, which is a widening and not a loss, and
+    the kind that goes unnoticed because everything that worked still works.
+    The target narrows it back with `allowList`, and this plan composes none:
+    how the gateway names a tool it derives from an OpenAPI operation is not
+    established here, and an allow list written against the wrong names would
+    block every tool instead of the surplus.
+    """
+    projected = len(server.get("tools") or [])
+    operations = 0
+    for source in server.get("openApiSources") or []:
+        row = apis.get(str(source.get("apiId")))
+        if not row:
+            # Nothing is claimed about an API that is not in the inventory;
+            # `_unexportable_reason` already says that one cannot be exported.
+            continue
+        operations += len(row.get("operations") or [])
+    if not projected or operations <= projected:
+        return ""
     return (
-        f"`{asset_id}` is settled on migrating, and the plan shapes no `openApi` source for "
-        f"{_and_list(contracts)}, so the tool server would be created without the REST contract "
-        "its tools are projected from. The document is derivable -- `collect` records the export "
-        "on `assets.mcpServers[].openApiSources[].exportRecipe` -- so this is a gap in this tool "
-        "rather than a question for you: the export answers with a short-lived link that is "
-        "itself a credential, which has to be fetched and sent as an inline `contentBase64` "
-        "spec, and `apply` has no step that does either. Until it does, settle this item as "
-        "`retain-in-apim` or `block` so the rest of the migration can run, and build the tool "
-        "server by hand from the exported document."
+        f"APIM projects {projected} tool(s) from {operations} operation(s), and the exported "
+        f"contract carries all {operations}, so the tool server can expose "
+        f"{operations - projected} the source does not. The target narrows that with an "
+        "`allowList`, which this plan does not compose: set one on the server after the run, or "
+        "accept the wider surface."
     )
 
 

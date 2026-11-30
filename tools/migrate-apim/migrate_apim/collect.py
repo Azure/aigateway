@@ -1239,8 +1239,20 @@ class Collector:
         backends_by_id: dict[str, dict[str, Any]],
         workspace: str | None,
     ) -> None:
-        """Resolve a tool-projected MCP server's real upstream through its source API."""
+        """Tie a tool-projected MCP server to the source APIs its tools come from.
+
+        Two links, and only the second has a precondition. Every projection's
+        REST contracts are annotated with what the source API turned out to be,
+        because whether that contract can be had at all decides whether the
+        server has an AI Gateway target: the export produces an OpenAPI document
+        only for an http-typed API, and an API this collection never returned
+        has no type to read. A projection that already names its own upstream
+        still projects from those APIs, so the annotation cannot sit behind the
+        upstream resolution below -- it would be skipped for exactly the servers
+        whose contracts are hardest to come by.
+        """
         for asset in mcp_assets:
+            self._link_projected_contracts(asset, api_index)
             if asset.get("pattern") != "toolProjection" or asset.get("upstream"):
                 continue
             source_names = sorted({tool["sourceApi"] for tool in asset.get("tools", []) if tool.get("sourceApi")})
@@ -1271,6 +1283,34 @@ class Collector:
                     upstream.append({**target, "viaApi": ids.api(source_name, workspace), "transport": "http"})
             asset["upstream"] = upstream
             asset["sourceApiIds"] = [ids.api(name, workspace) for name in source_names]
+
+    def _link_projected_contracts(
+        self, asset: dict[str, Any], api_index: dict[str, dict[str, Any]]
+    ) -> None:
+        """Say, per REST contract, whether APIM can hand this one over.
+
+        `apiName` and the export recipe alone left the question open, and it is
+        the question that decides the whole server: a tool-projected MCP API is
+        its source APIs' contract, so one that cannot be exported is a server
+        with no source to register rather than a server registered with less.
+        The planner had to answer it from somewhere, and the honest place is
+        here -- this is where the source API is in hand.
+
+        `apiType` is APIM's own discriminator, read from the API itself, and
+        null when this collection never returned that API; `exportable` is this
+        tool's reading of it, named as one. Both are recorded, not just the
+        reading, because "no contract" has two causes with two different
+        remedies -- collect the API, or accept that APIM has no OpenAPI to give
+        for it -- and a bare false would not tell them apart.
+        """
+        for source in asset.get("openApiSources") or []:
+            raw = api_index.get(source.get("apiName"))
+            # APIM omits `type` on a REST API, which `_api_source` reads the
+            # same way; absent from the index is a different thing entirely,
+            # and null keeps it distinguishable from an API that said `http`.
+            api_type = ((raw.get("properties") or {}).get("type") or "http") if raw else None
+            source["apiType"] = api_type
+            source["exportable"] = api_type in detect.OPENAPI_EXPORTABLE_API_TYPES
 
     def _collect_operations(self, api_url: str, name: str, workspace: str | None, scope: str) -> list[dict[str, Any]]:
         raw = self._list(f"{api_url}/operations", "operations", f"{scope}/api:{name}", quiet=True)
@@ -1577,6 +1617,11 @@ class Collector:
             openapi = [
                 {
                     "apiName": api_name,
+                    # The inventory's own id for that API, so the planner joins
+                    # on it rather than on a bare name: `apim.apis[]` keys on
+                    # `apiId`, which carries the workspace, and two workspaces
+                    # may each hold an `orders-rest`.
+                    "apiId": ids.api(api_name, workspace),
                     "exportRecipe": {
                         "method": "armRead",
                         "request": {
@@ -1935,6 +1980,7 @@ def api_readings(asset: dict[str, Any]) -> dict[str, Any]:
         "translation": translation.get("status"),
         "toolDiscovery": discovery.get("status"),
         "toolsFromGateway": discovery.get("policiesApplied"),
+        "projectedContracts": detect.projected_contracts(asset),
     }
 
 
@@ -2046,7 +2092,7 @@ _ROLE_OF = {"modelApi": "modelApi", "mcpServer": "mcpServer", "agent": "agent"}
 APIM_READINGS = {
     "service": ("networking", "needsSubnet"),
     "apim.apis[]": ("role", "pattern", "catalogueFetched", "discoverySource", "translation",
-                    "toolDiscovery", "toolsFromGateway"),
+                    "toolDiscovery", "toolsFromGateway", "projectedContracts"),
     "apim.apis[].operations[]": ("group", "publishable", "route", "subresource", "template"),
 }
 

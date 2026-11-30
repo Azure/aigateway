@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from migrate_apim import apply as apply_mod
 from migrate_apim.capability import CapabilityMap
 from migrate_apim.cli import validate_document
 from migrate_apim.collect import Collector, CollectOptions
@@ -3786,96 +3787,207 @@ def _marker_keys(value):
     return []
 
 
-class TestARestContractIsNotCarriedByAPlaceholder:
-    """A tool server projected from a REST API is that API's contract.
+class TestAnMcpServerBecomesTheKindOfSourceItsToolsAre:
+    """Three outcomes, and which one a server gets depends on what its tools are.
 
-    The target takes the contract as an `openApi` source and `collect` already
-    records the APIM export that produces the document, so the answer is
-    derivable from the source: a gap in this tool rather than a question for
-    the operator. What shipped instead was a marker nothing resolves --
-    `specSource: {"type": "url", "$fromExport": "<api>"}` -- which `apply`
-    would have sent to Azure verbatim, failing the write before any read-back
-    could compare it. No live source exercised it: the lab instance has only a
-    passthrough server.
+    A passthrough proxies an MCP server, so it is an `mcp` source at that
+    server's address. A tool projection proxies nothing -- its tools are
+    operations of a REST API -- so it is that API's OpenAPI contract, which the
+    target takes natively as an `openApi` source. The third outcome is a
+    projection whose source API has no OpenAPI contract to give, and that one
+    cannot be migrated at all.
+
+    What shipped instead read `upstream` for both. For a projection the
+    collector resolves that to the *source API's* backend, so the server was
+    registered as `{"kind": "mcp", "url": "https://orders.contoso.com/mcp"}`:
+    one address, pointing at a REST host, with an MCP path stuck on the end
+    that nothing serves.
     """
 
     ITEM = "item:mcp/orders-mcp/registration"
+    PASSTHROUGH = "item:mcp/support-mcp/registration"
     SOURCE_API = "orders-rest"
 
     def _item(self, document, item_id=None):
         return next(i for i in document["items"] if i["id"] == (item_id or self.ITEM))
 
+    def _objects(self, document, item_id=None):
+        return (self._item(document, item_id).get("target") or {}).get("objects") or []
+
     def _endpoints(self, document, item_id=None):
         return [
             endpoint
-            for obj in (self._item(document, item_id).get("target") or {}).get("objects") or []
+            for obj in self._objects(document, item_id)
             for endpoint in obj.get("endpoints") or []
         ]
 
-    def _settled(self, plan, value):
-        adapted = copy.deepcopy(plan)
-        item = self._item(adapted)
-        item["status"], item["decision"] = "adapted", value
-        return adapted
+    def _replanned(self, inventory, capabilities, change):
+        """A plan from one altered fact, which is the only way to reach the
+        shapes the fake service does not hold: a source API that is not REST,
+        one that was never collected, an upstream over a transport the target
+        has no word for."""
+        altered = copy.deepcopy(inventory)
+        projected = next(
+            server for server in altered["assets"]["mcpServers"]
+            if server.get("openApiSources")
+        )
+        change(projected)
+        return build_plan(altered, capabilities)
 
-    def test_no_marker_reaches_any_target_object(self, plan):
-        """The one check that holds whatever the planner grows next.
+    def test_a_projection_registers_its_rest_contract_and_no_mcp_endpoint(self, plan):
+        endpoints = self._endpoints(plan)
+        assert [e["kind"] for e in endpoints] == ["openApi"], \
+            "a projected server proxies no MCP upstream, so it has no mcp source"
+        assert endpoints[0]["openApi"]["specSource"]["$openApiFromExport"]["apiName"] \
+            == self.SOURCE_API
 
-        A marker in a target object is a value `apply` hands to `az`, and
-        `$secretRef` is the only one anything resolves.
-        """
-        markers = set(_marker_keys([
-            (item.get("target") or {}).get("objects") or [] for item in plan["items"]
-        ]))
-        assert markers <= {"$secretRef"}, f"unresolvable markers in the plan: {sorted(markers)}"
-
-    def test_the_source_is_left_out_rather_than_placeheld(self, plan, inventory):
+    def test_the_export_it_carries_is_the_one_collect_recorded(self, plan, inventory):
+        """The plan runs the read the collector wrote down, not one of its own."""
         projected = next(
             server for server in inventory["assets"]["mcpServers"]
             if server.get("openApiSources")
         )
-        assert [s["apiName"] for s in projected["openApiSources"]] == [self.SOURCE_API], \
-            "the fixture should project a tool server from a REST API"
-        assert [e["kind"] for e in self._endpoints(plan)] == ["mcp"]
+        recipe = projected["openApiSources"][0]["exportRecipe"]
+        marker = self._endpoints(plan)[0]["openApi"]["specSource"]["$openApiFromExport"]
+        assert marker["url"] == recipe["request"]["url"]
+        assert marker["valuePath"] == recipe["valuePath"]
+        assert "export=true" in marker["url"] and "openapi%2Bjson-link" in marker["url"]
 
-    def test_the_choice_says_what_accepting_would_cost(self, plan):
-        """Said while the choice is open, not after it has been made."""
-        item = self._item(plan)
-        assert item["evidence"]["unexportedContracts"] == [self.SOURCE_API]
-        assert self.SOURCE_API in item["rationale"]
-        assert "does not perform that mapping" in item["rationale"]
+    def test_the_rest_backend_is_not_registered_as_an_mcp_server(self, plan, inventory):
+        """The defect this replaces, pinned by the address that was sent.
 
-    def test_accepting_it_is_a_gap_in_this_tool(self, inventory, capabilities, plan):
-        """`apply` refuses while a plannerGap stands, so no write is attempted.
-
-        The gap says it is derivable, because that is what decides who fixes
-        it: the operator cannot supply an OpenAPI document APIM is holding.
+        `_link_tool_projections` resolves a projection's upstream to the source
+        API's backend, which is a REST host; appending `/mcp` to it and calling
+        it a tool server published an endpoint nothing answers.
         """
-        document = build_plan(inventory, capabilities, previous=self._settled(plan, "accept"))
-        gap = self._item(document)["plannerGap"]
-        assert self.SOURCE_API in gap
-        assert "derivable" in gap
-        assert self.ITEM in {entry["id"] for entry in document["plannerGaps"]}
-        assert document["summary"]["plannerGaps"] >= 1
+        projected = next(
+            server for server in inventory["assets"]["mcpServers"]
+            if server.get("openApiSources")
+        )
+        rest_host = projected["upstream"][0]["url"]
+        assert rest_host == "https://orders.contoso.com", "the fixture's REST backend moved"
+        assert rest_host not in json.dumps(self._objects(plan))
 
-    @pytest.mark.parametrize("value", ["retain-in-apim", "block"])
-    def test_leaving_it_on_apim_is_not_a_gap(self, inventory, capabilities, plan, value):
-        """Nothing is built, so nothing is missing from what was built.
+    def test_a_passthrough_still_registers_its_mcp_upstream(self, plan):
+        """The outcome that was already right, and must not move."""
+        endpoints = self._endpoints(plan, self.PASSTHROUGH)
+        assert [e["kind"] for e in endpoints] == ["mcp"]
+        assert endpoints[0]["mcp"] == {
+            "url": "https://support.contoso.com:8000/mcp", "transport": "streamableHttp",
+        }
 
-        A blocking finding here would stop a whole migration over a server the
-        operator has decided not to move.
+    def test_only_the_targets_own_transports_reach_a_target(self, plan):
+        """Two vocabularies meet at this field and only one may cross.
+
+        The inventory's `transport` says how APIM reaches an upstream, and a
+        projection's reads `http`. The target's says which MCP protocol the
+        gateway speaks, and is `sse` or `streamableHttp`.
         """
-        document = build_plan(inventory, capabilities, previous=self._settled(plan, value))
-        assert not self._item(document).get("plannerGap")
-        assert document["plannerGaps"] == []
+        transports = {
+            endpoint["mcp"]["transport"]
+            for item in plan["items"]
+            for obj in (item.get("target") or {}).get("objects") or []
+            for endpoint in obj.get("endpoints") or []
+            if endpoint.get("kind") == "mcp"
+        }
+        assert transports <= {"sse", "streamableHttp"}
 
-    def test_a_passthrough_server_is_untouched_by_any_of_this(self, inventory, capabilities, plan):
-        """It proxies an MCP upstream and has no REST contract to export."""
-        item_id = "item:mcp/support-mcp/registration"
-        assert "unexportedContracts" not in self._item(plan, item_id)["evidence"]
-        assert [e["kind"] for e in self._endpoints(plan, item_id)] == ["mcp"]
-        adapted = copy.deepcopy(plan)
-        passthrough = self._item(adapted, item_id)
-        passthrough["status"], passthrough["decision"] = "adapted", "accept"
-        document = build_plan(inventory, capabilities, previous=adapted)
-        assert not self._item(document, item_id).get("plannerGap")
+    def test_an_upstream_the_target_has_no_transport_for_shapes_no_source(
+        self, inventory, capabilities,
+    ):
+        """Refused rather than defaulted: `streamableHttp` on an upstream APIM
+        reaches another way is this tool's invention, not the source's
+        configuration, and it would be invisible until a tool call failed."""
+        def over_websocket(server):
+            server["pattern"] = "passthrough"
+            server["openApiSources"] = None
+            server["upstream"] = [{"url": "https://orders.contoso.com", "transport": "websocket"}]
+
+        document = self._replanned(inventory, capabilities, over_websocket)
+        assert self._endpoints(document) == []
+        obj = self._objects(document)[0]
+        assert obj["configurationComplete"] is False
+        assert "websocket" in obj["incompleteReason"]
+
+    def test_a_contract_apim_will_not_export_cannot_be_migrated(self, inventory, capabilities):
+        """The third outcome: a gap in the source, not a builder this tool lacks.
+
+        APIM exports an OpenAPI document for an http-typed API. A websocket or
+        graphql API has no such document, so there is no tool-server source to
+        create -- which is why the item names no capability and proposes
+        keeping the server where it works.
+        """
+        def graphql_source(server):
+            server["openApiSources"][0]["apiType"] = "graphql"
+            server["openApiSources"][0]["exportable"] = False
+
+        item = self._item(self._replanned(inventory, capabilities, graphql_source))
+        assert item["verdict"] == "gap"
+        assert item["proposal"] == "retain-in-apim"
+        assert item["blocking"] is True
+        assert item["target"] == {}, "a gap builds nothing"
+        assert "graphql-typed API" in item["rationale"]
+        assert "limit of the source" in item["rationale"]
+
+    def test_a_source_api_nobody_collected_says_to_collect_it(self, inventory, capabilities):
+        """The other way a contract cannot be had, and it has another remedy."""
+        def uncollected(server):
+            server["openApiSources"][0]["apiType"] = None
+            server["openApiSources"][0]["exportable"] = False
+
+        item = self._item(self._replanned(inventory, capabilities, uncollected))
+        assert item["verdict"] == "gap"
+        assert "not in this inventory" in item["rationale"]
+        assert "plan again" in item["rationale"]
+
+    def test_a_server_missing_one_of_its_contracts_is_marked_incomplete(
+        self, inventory, capabilities,
+    ):
+        """Built as far as it goes, and never quietly: a tool server reaching
+        fewer sources than APIM answers `tools/list` and serves less."""
+        def two_contracts(server):
+            server["openApiSources"].append({
+                "apiName": "billing-rest", "apiId": "api:billing-rest",
+                "apiType": "websocket", "exportable": False, "exportRecipe": {},
+            })
+
+        document = self._replanned(inventory, capabilities, two_contracts)
+        assert [e["kind"] for e in self._endpoints(document)] == ["openApi"]
+        obj = self._objects(document)[0]
+        assert obj["configurationComplete"] is False
+        assert "billing-rest" in obj["incompleteReason"]
+        assert self._item(document)["verdict"] == "partial", "one contract still migrates"
+
+    def test_the_evidence_says_which_contract_and_why(self, plan):
+        assert self._item(plan)["evidence"]["openApiSources"] == [{
+            "apiName": self.SOURCE_API, "apiId": "api:orders-rest",
+            "apiType": "http", "exportable": True,
+        }]
+
+    def test_a_passthrough_claims_no_contract_at_all(self, plan):
+        assert "openApiSources" not in self._item(plan, self.PASSTHROUGH)["evidence"]
+
+    def test_the_wider_surface_the_contract_carries_is_named(self, inventory, capabilities):
+        """APIM projects the operations an operator chose; the export is of the
+        whole API. More tools than APIM serves today is a widening, and the
+        kind nobody notices because everything that worked still works."""
+        altered = copy.deepcopy(inventory)
+        row = next(api for api in altered["apim"]["apis"] if api["apiId"] == "api:orders-rest")
+        row["operations"] = row["operations"] * 3
+        item = self._item(build_plan(altered, capabilities))
+        assert "APIM projects 1 tool(s) from 3 operation(s)" in item["rationale"]
+        assert "allowList" in item["rationale"]
+
+    def test_no_marker_without_a_resolver_reaches_a_target_object(self, plan):
+        """The one check that holds whatever the planner grows next.
+
+        A marker in a target object is a value `apply` hands to `az`. The
+        lesson of `$fromExport` is not "no markers" but "no marker `apply`
+        cannot answer for", so this is asked of the resolvers rather than of a
+        list kept here.
+        """
+        markers = set(_marker_keys([
+            (item.get("target") or {}).get("objects") or [] for item in plan["items"]
+        ]))
+        assert markers <= {"$secretRef", apply_mod.OPENAPI_MARKER}, \
+            f"unresolvable markers in the plan: {sorted(markers)}"

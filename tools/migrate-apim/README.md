@@ -417,12 +417,13 @@ inventory is decomposed the way it is.
 | Backend or service URL pointing at a model host | `modelProviders` (`kind: Foundry` or `Custom`) | Direct |
 | Foundry account deployment | `models` (`deployment.resourceId`, `modelName`, `modelVersion`) | Direct, resolved by `collect` |
 | Backend pool `services[]` with priority and weight | `aliases.backendModels[]` with priority and weight | Close; see caveats |
-| `unifiedModelApi` over N `languageModel` backends | One `alias` over N registered `models` | Close, except the dialect — see gap 7 |
+| `unifiedModelApi` over N `languageModel` backends | One `alias` over N registered `models` | Close, except the dialect — see gap 8 |
 | Backend `languageModel.{model, apiFormat}` | `models.deployment.modelName` and `supportedEndpoints` | Direct |
 | Workspace | — | No equivalent. AI Gateway exposes only the implicit `default` workspace, so workspace isolation has to be redesigned |
 | The callable name clients send as `model` | `aliases.aliasName` | **No source.** APIM has no alias concept, so a name must be chosen per alias — a decision, not a translation |
 | MCP API, passthrough | `toolServers.endpoints[kind: "mcp"]` (`streamable`→`streamableHttp`, `sse`→`sse`) | Direct |
-| MCP API, tool projection over a REST API | `toolServers.endpoints[kind: "openApi"]` plus the server's `allowList` | Mapped but not yet built: `collect` emits the OpenAPI export recipe and `plan` does not run it, so the item carries a blocking `plannerGap` once it is settled on migrating. Per-tool policies do not survive either |
+| MCP API, tool projection over a REST API | `toolServers.endpoints[kind: "openApi"]`, from the source API's exported contract | Workable: the plan carries the export `collect` recorded and `apply` runs it, fetches the document and sends it inline. Per-tool policies and tool name overrides do not survive, and the contract covers the whole API where APIM projects part of it — see gaps |
+| MCP API, tool projection whose source API is not REST | — | **No target.** APIM exports an OpenAPI document only for an http-typed API, so there is no contract to register. The item is a `gap` and proposes keeping the server on APIM |
 | MCP federation router | One `toolServers` with several endpoints | Direct |
 | A2A agent API | — | No building block yet; inventoried and parked. See below |
 | Products and subscription keys | `apiKeys` (gateway-wide) plus Entra RBAC | **Weak.** See gaps |
@@ -554,8 +555,15 @@ an explicit question to the operator.
    server. An AI Gateway `allowList`/`blocked` needs real tool names, so they must be enumerated at
    runtime first. `collect` marks these `toolDiscovery.status: "runtimeOnly"` rather than reporting
    zero tools as if that were the answer.
-3. **Aliases have to be named.** The callable model name is a new decision for every alias.
-4. **A2A has no target.** Inventoried now so the gap is explicit and the configuration survives.
+3. **A projected tool server inherits the whole API.** APIM projects the operations an operator
+   chose, one tool each; the OpenAPI contract the target registers is of the API. So a migrated
+   server can offer tools APIM is not offering today — a widening, and the kind nobody notices,
+   because everything that worked still works. The item says how many operations against how many
+   tools. The target narrows it back with `allowList`, and the plan composes none: how the gateway
+   names a tool it derives from an OpenAPI operation is not established here, and an allow list
+   written against the wrong names would block every tool rather than the surplus.
+4. **Aliases have to be named.** The callable model name is a new decision for every alias.
+5. **A2A has no target.** Inventoried now so the gap is explicit and the configuration survives.
    An A2A API is unusual in where it keeps things: `backendId` and `serviceUrl` are both null, and
    the upstream lives in `jsonRpcProperties.BackendUrl` — returned with PascalCase keys, unlike the
    rest of the contract, so the collector reads both casings. A Foundry-hosted agent's endpoint
@@ -563,18 +571,18 @@ an explicit question to the operator.
    project, agent id, and the ARM account behind it. The agent card is captured as a *location*:
    APIM stores its URL, never its content, so the card's skills and security schemes are a runtime
    fetch — the same `runtimeOnly` treatment a passthrough MCP server's tool list gets.
-5. **Client certificates and credential-manager connections cannot be exported.** They are
+6. **Client certificates and credential-manager connections cannot be exported.** They are
    re-provisioning work, not migration work, and the plan must say so up front.
-6. **Policy expressions are the real portability boundary.** Any `@(…)` doing more than reading a
+7. **Policy expressions are the real portability boundary.** Any `@(…)` doing more than reading a
    well-known `context` property is almost certainly a gap; the inventory extracts them all.
-7. **Format translation has no equivalent.** A unified model API accepts one dialect and calls
+8. **Format translation has no equivalent.** A unified model API accepts one dialect and calls
    another — OpenAI `/chat/completions` in, `anthropic-messages` out — and APIM translates between
    them. AI Gateway routes protocol-natively: an alias publishes its model at the model's own
    endpoint, so the same Anthropic model is reached at `/v1/messages`. The consequence lands on
    *callers*: they either move to the backend dialect or keep a translating layer in front of the
    gateway. The two sides of that comparison are not equally solid, and the inventory says so —
    see below.
-8. **Workspaces do not exist on the target.** AI Gateway configures the implicit `default`
+9. **Workspaces do not exist on the target.** AI Gateway configures the implicit `default`
    workspace only. An APIM workspace with `serveOn: workspaceAndDefault` also publishes through the
    service's default hostname, so both the isolation boundary and the routing need a decision.
 
@@ -1275,19 +1283,32 @@ shape is unobserved and nothing live has yet checked the comparison an exporter 
 which is the one condition under which every defect in both tables above stayed hidden. See
 [Verified against](#verified-against).
 
-The second open item is the `openApi` tool-server source, and it was never driven live either: none
-of the four instances above was migrated with a tool server projected from a REST API. The planner
-carried `specSource: {"type": "url", "$fromExport": "<api>"}` into those objects and nothing
-resolved it, so the first such run would have sent the literal `$fromExport` to Azure and failed the
-write after the phase had been approved. The document is derivable — `collect` records the export on
-`openApiSources[].exportRecipe` — which makes this a gap in this tool rather than a question for the
-operator, so the source is now left out rather than placeheld and the item carries a `plannerGap`
-once it is settled on migrating. Closing it means running that export at apply time, fetching the
-document from the short-lived link it returns, and sending it as an inline `contentBase64` spec: the
-link is itself a credential, so writing it in as a `specSource` URL would persist one the gateway
-would later re-read after it had expired. Until then, leave such a server on APIM and build its tool
-server by hand. A `$`-prefixed key in any payload is refused before the file is written, so no later
-marker can reach a write the way this one would have.
+The second open item is the `openApi` tool-server source. It is built now rather than placeheld —
+a projected server plans as its source API's contract and no longer as a `kind: mcp` endpoint
+pointing at that API's REST backend — but no part of the write has been driven live: none of the
+four instances above was migrated with a tool server projected from a REST API. What has been
+exercised is the ARM half, the export read and the link it returns; what has not is the fetch, the
+inline `contentBase64` payload, the service accepting it, and what `mcp show` returns for such a
+source.
+
+The document can only be had at apply time. APIM's `ApiExport_Get` takes five formats at
+`2025-09-01-preview` and every one of them is a `-link`: the definition is written to a storage blob
+and the answer is a SAS URI valid for five minutes. So a `specSource` of `{"type": "url"}` is wrong
+twice — it persists a credential in the plan file and points the gateway at an address that expires
+before it reads it — and the inline shape is the only one left. The plan therefore carries
+`$openApiFromExport`, holding the ARM read `collect` recorded, which `apply` resolves on its way to
+the payload.
+
+That resolution is the one request this tool makes outside the management plane, and it is bounded
+as one: the ARM read is refused unless it is addressed to ARM, because the URL comes out of a file
+an operator can edit and `ArmClient` would otherwise attach their management token to it; the link
+is fetched with no credential of ours, over https only, following no redirect, under a size ceiling
+and a timeout; it is never persisted and never quoted in an error, because a SAS URI *is* the
+credential. The document is checked for the three things the target needs — JSON, an `openapi`
+version, an absolute `servers[].url` — and repaired in none of them, since which host the tools
+should be called at is a migration decision rather than a defect to patch over. A `$`-prefixed key
+with no resolver is still refused before the payload is written, so a plan from the release that
+carried `$fromExport` fails closed rather than half-resolving.
 
 ## Development
 
@@ -1297,7 +1318,7 @@ uv venv .venv && uv pip install --python .venv/bin/python pytest jsonschema
 .venv/bin/python -m pytest -q
 ```
 
-993 tests cover secret classification and recipes, policy normalization, asset detection, rule
+1041 tests cover secret classification and recipes, policy normalization, asset detection, rule
 selection and the compiler, the planner's items and their adaptation, and every `apply` builder and
 its read-back — plus a full collector run against a canned ARM surface (`tests/fake_arm.py`) that
 mirrors the shapes that matter: a passthrough MCP server, a tool projection over REST, a Foundry

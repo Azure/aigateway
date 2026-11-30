@@ -20,21 +20,35 @@ Three properties make a partial run recoverable without a transaction:
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import hashlib
 import json
 import os
 import subprocess
 import tempfile
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import arm as arm_mod
 from . import ids, secretrefs
 from .azcli import CLI_MISSING, az_argv
+# The marker the planner writes where a tool server's OpenAPI contract goes,
+# imported rather than respelled. A `$`-prefixed key is this tool's notation
+# for "resolved on the way out" and every one of them must have a resolver;
+# `$fromExport` had none for several releases, and a marker and its resolver
+# spelled in two places is how that stayed invisible.
+from .plan import OPENAPI_MARKER
 from .resolve import ResolveError, resolve_secret
 
 SCHEMA_VERSION = "1.0"
+
+# What a rehearsal puts where the contract would go. Distinct from the
+# credential placeholder beside it so a reviewer reading a dry run's payload
+# can see which of the two was left unresolved and why.
+EXPORTED_AT_APPLY_TIME = "<exported at apply time>"
 
 # Dependency order. MCP and telemetry do not depend on the model chain, but the
 # phases still run in sequence so an operator always knows where they are.
@@ -871,7 +885,10 @@ class Executor:
         # the toolServers phase on a server that is exactly as planned.
         if isinstance(desired, dict) and "decision" in desired:
             desired = {key: value for key, value in desired.items() if key != "decision"}
-        note = "; its credential is write-only and was not read back" if _has_write_only(obj) else ""
+        note = "".join(
+            f"; its {subject} is write-only and was not read back"
+            for subject in _write_only_subjects(obj)
+        )
 
         # What the source carried and the target has no field for. Said on the
         # step, because "verified" is otherwise read as the whole policy having
@@ -1084,11 +1101,64 @@ class Executor:
                 if not self.arm:
                     raise ApplyError("no ARM client available to resolve a credential")
                 return resolve_secret(self.arm, ref)
+            if set(value) == {OPENAPI_MARKER}:
+                return self._exported_spec(value[OPENAPI_MARKER])
             _refuse_placeholders(value)
             return {key: self._resolve_secrets(item) for key, item in value.items()}
         if isinstance(value, list):
             return [self._resolve_secrets(item) for item in value]
         return value
+
+    def _exported_spec(self, request: dict[str, Any]) -> dict[str, Any]:
+        """One REST API's OpenAPI contract, as a tool-server source takes it.
+
+        The only resolution in this tool that leaves the management plane, and
+        it is here because APIM gives no other way: `ApiExport_Get` at
+        2025-09-01-preview takes five formats, every one of them writes the
+        document to a storage blob, and the answer is a SAS URI valid for five
+        minutes. That URI cannot be the `specSource` -- it is a credential, and
+        it has expired long before the gateway would re-read it -- so the
+        document is fetched here and sent inline, once, in the payload.
+
+        Two rules bound it. The ARM read must be addressed to ARM, checked
+        before the token is attached, because this method is handed a URL out
+        of the plan file and a plan is a file somebody can edit: an unchecked
+        one would send the operator's management token wherever it said. The
+        fetch of the link that comes back carries no credential of ours at all
+        -- see `arm.fetch_document`.
+
+        A rehearsal resolves nothing. It is a dry run, the export costs a
+        request and returns a credential, and what it would produce is a
+        megabyte of base64 that tells a reviewer less than the marker does.
+        """
+        api = request.get("apiName") or "the source API"
+        if not self.execute:
+            return {"type": "inline", "contentBase64": EXPORTED_AT_APPLY_TIME}
+        if not self.arm:
+            raise ApplyError(
+                f"no ARM client available to export the OpenAPI contract of {api}"
+            )
+        url = str(request.get("url") or "")
+        _refuse_foreign_arm_url(url, self.arm.endpoint, api)
+        response = self.arm.request("GET", url)
+        if not response.ok:
+            raise ApplyError(
+                f"the OpenAPI export of {api} failed: {arm_mod.error_message(response)}"
+            )
+        link = ((response.body or {}).get("value") or {}).get("link")
+        if not link:
+            raise ApplyError(
+                f"the OpenAPI export of {api} returned no link, so there is no document to "
+                "register. APIM answers this read with the blob it wrote the definition to."
+            )
+        try:
+            document = _openapi_document(arm_mod.fetch_document(link), api)
+        except arm_mod.DocumentError as exc:
+            raise ApplyError(f"the OpenAPI contract of {api} could not be read: {exc}") from exc
+        encoded = base64.b64encode(
+            json.dumps(document, ensure_ascii=False).encode("utf-8")
+        ).decode("ascii")
+        return {"type": "inline", "contentBase64": encoded}
 
     # -- journal --------------------------------------------------------
 
@@ -1262,7 +1332,18 @@ def _alias_set(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[lis
 
 def _mcp_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[list[str], list[str]]:
     spec = obj
-    path = executor._json_file(spec.get("endpoints") or [])
+    endpoints = spec.get("endpoints") or []
+    if not endpoints:
+        # A tool server with no source serves nothing, and the CLI says as much
+        # ("at least one source is required") in its own words rather than in
+        # the plan's. The plan knows why there is none -- a REST contract APIM
+        # will not export -- and preflight blocks on that before here; this
+        # answers for a run that got past it.
+        raise ApplyError(
+            f"{step.item_id} shapes no tool-server source, so there is nothing to register. "
+            f"See the item's `incompleteReason`: {obj.get('incompleteReason') or 'none given'}"
+        )
+    path = executor._json_file(endpoints)
     return ([
         "az", "aigateway", "mcp", "create", *executor.target.selectors,
         "--gateway-name", executor.target.name, "-n", spec["name"],
@@ -1852,14 +1933,28 @@ def _shown_payload(value: Any, key: str | None = None) -> Any:
     return value
 
 
-def _has_write_only(value: Any) -> bool:
-    """Whether anything in this object is a field a read can never confirm."""
-    if write_only(value):
-        return True
+# Every marker `_resolve_secrets` answers for, and what each stands for in the
+# words a step's detail says it in. One list, because "which markers are
+# resolvable" and "which fields a read cannot confirm" are the same question
+# asked twice -- and a step has to name which field went unverified, since
+# "write-only" of a credential and of an inline contract are the same fact
+# about the read and two different things to have taken on trust.
+RESOLVED_MARKERS = {"$secretRef": "credential", OPENAPI_MARKER: "OpenAPI contract"}
+
+
+def _write_only_subjects(value: Any) -> list[str]:
+    """What in this object a read can never confirm, named."""
+    return [
+        subject for marker, subject in RESOLVED_MARKERS.items()
+        if _holds_marker(value, marker)
+    ]
+
+
+def _holds_marker(value: Any, marker: str) -> bool:
     if isinstance(value, dict):
-        return any(_has_write_only(item) for item in value.values())
+        return set(value) == {marker} or any(_holds_marker(item, marker) for item in value.values())
     if isinstance(value, list):
-        return any(_has_write_only(item) for item in value)
+        return any(_holds_marker(item, marker) for item in value)
     return False
 
 
@@ -1867,17 +1962,19 @@ def _refuse_placeholders(payload: dict[str, Any]) -> None:
     """Stop a value this tool meant to fill in from being sent as its marker.
 
     A `$`-prefixed key is this tool's own notation for "resolved later", and
-    `$secretRef` is the only one anything resolves. One still present when the
-    payload is being written out is a value nothing supplied, and sending it
-    puts the literal marker into the gateway: `specSource: {"type": "url",
+    the resolvers above are all there are. One still present when the payload
+    is being written out is a value nothing supplied, and sending it puts the
+    literal marker into the gateway: `specSource: {"type": "url",
     "$fromExport": "orders-rest"}` is the one that shipped, on every tool server
     projected from a REST API, and it would have failed its write with an
     opaque service error after the operator had already approved the phase.
 
-    The planner no longer emits that one, and raises a `plannerGap` instead, so
-    this answers for the case the gap cannot: a plan edited by hand. It is
-    cheap, it names the key and the field, and it fires in a rehearsal as well
-    as an execution, which is where it is of any use.
+    That marker is still refused and the one beside it resolved, which is the
+    distinction worth keeping: `$fromExport` names an API, and an API name is
+    not an export -- a plan written by a release that carried it has no ARM
+    read in it for this one to run. So an old plan fails closed rather than
+    half-resolving, and so does a hand-edited one, in a rehearsal as well as an
+    execution.
     """
     unresolved = sorted(key for key in payload if key.startswith("$"))
     if unresolved:
@@ -1889,16 +1986,87 @@ def _refuse_placeholders(payload: dict[str, Any]) -> None:
         )
 
 
+def _refuse_foreign_arm_url(url: str, endpoint: str, api: str) -> None:
+    """Keep the operator's management token on the management plane.
+
+    The export URL is read out of the plan, which is a file an operator edits
+    and a reviewer approves, so it is an input and not a constant. `ArmClient`
+    attaches a bearer token to whatever it is given; one pointed at another
+    host would hand that token over, from a step the operator had already
+    approved for a different reason. Checked by origin -- scheme and host of
+    the endpoint this client authenticates to -- because that is the whole
+    claim being made.
+    """
+    want, got = urllib.parse.urlsplit(endpoint), urllib.parse.urlsplit(url)
+    if (got.scheme, got.netloc) != (want.scheme, want.netloc):
+        raise ApplyError(
+            f"the plan asks for the OpenAPI contract of {api} from {got.netloc or url!r}, which "
+            f"is not {want.netloc}. This read carries your Azure management token, so it is sent "
+            "to Azure Resource Manager and nowhere else. Re-plan from a current inventory."
+        )
+
+
+def _openapi_document(body: bytes, api: str) -> dict[str, Any]:
+    """What the export link returned, if it is a contract the target can take.
+
+    Three things are checked and no more. It has to parse as JSON, because the
+    export was asked for as `openapi+json-link` and the gateway is handed JSON;
+    it has to declare `openapi`, since a `swagger: "2.0"` document is a
+    different language and means something other than what was asked for
+    answered; and `servers[].url` has to be an absolute http(s) address,
+    because that is where the gateway will call the tools and a relative one
+    would have it calling itself.
+
+    Nothing is rewritten. A document whose server URL this tool filled in would
+    be a guess at which host the operator wants the tools served from -- APIM's
+    gateway, which keeps the REST API's policies, or the backend behind it,
+    which does not -- and that is a migration decision, not a defect to patch
+    over silently.
+    """
+    try:
+        document = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise arm_mod.DocumentError(
+            "the exported definition is not the JSON document the export was asked for "
+            f"(`openapi+json-link`): {exc}"
+        ) from exc
+    if not isinstance(document, dict) or not document.get("openapi"):
+        version = document.get("swagger") if isinstance(document, dict) else None
+        raise arm_mod.DocumentError(
+            f"the exported definition of {api} declares no `openapi` version"
+            + (f" -- it is Swagger {version}" if version else "")
+            + ", and a tool-server source takes an OpenAPI 3 document."
+        )
+    servers = document.get("servers") or []
+    absolute = [
+        server.get("url") for server in servers
+        if isinstance(server, dict) and str(server.get("url") or "").startswith(("http://", "https://"))
+    ]
+    if not absolute:
+        raise arm_mod.DocumentError(
+            f"the exported definition of {api} names no absolute `servers[].url`, so the "
+            "gateway would have no address to call its tools at. Set the API's server URL in "
+            "APIM, or register this tool server by hand against the host you want called."
+        )
+    return document
+
+
 def write_only(value: Any) -> bool:
     """A field the control plane accepts but never returns.
 
     A credential is the obvious case: the API takes `apiKey.value` on write and
     omits it on every read, by design. Comparing it against a read-back can only
     ever fail, so a correctly configured provider reported as mismatched.
+
+    An inline OpenAPI contract is the other: the service stores the tools it
+    derived from the document, not the document, and `mcp update` is documented
+    as merging a `contentBase64` that is left out the way it merges a stored
+    secret. So the plan holds a marker, the read holds neither, and comparing
+    them would fail every tool server this tool ever builds from a REST API.
     """
-    if isinstance(value, dict) and set(value) == {"$secretRef"}:
+    if isinstance(value, dict) and len(value) == 1 and next(iter(value)) in RESOLVED_MARKERS:
         return True
-    return value == "<resolved at apply time>"
+    return value in ("<resolved at apply time>", EXPORTED_AT_APPLY_TIME)
 
 
 def _comparable(desired: Any) -> bool:

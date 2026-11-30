@@ -156,6 +156,10 @@
             "translation": {"$ref": "#/$defs/predicate"},
             "toolDiscovery": {"$ref": "#/$defs/predicate"},
             "toolsFromGateway": {"$ref": "#/$defs/predicate"},
+            "projectedContracts": {
+              "$ref": "#/$defs/predicate",
+              "description": "Whether the REST contracts a tool-projected MCP API's tools are operations of can be exported as OpenAPI. The target registers a tool server from that document, so `unavailable` is a server with nothing to register: a gap in the source, where `available` is a mapping the target performs natively."
+            },
             "catalogueFetched": {"$ref": "#/$defs/predicate"},
             "inferenceRoutes": {"$ref": "#/$defs/predicate"},
             "anyPublishable": {"$ref": "#/$defs/predicate"},

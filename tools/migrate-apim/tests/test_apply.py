@@ -2945,9 +2945,13 @@ class TestAPlaceholderCannotReachAWrite:
     `$fromExport` is the one that shipped: every tool server projected from a
     REST API carried `specSource: {"type": "url", "$fromExport": "<api>"}`, a
     marker nothing in `apply` resolves, so the literal would have gone to Azure
-    and failed the write after the operator had already approved the phase. The
-    planner no longer emits it and raises a `plannerGap` instead, which leaves
-    this to answer for a plan edited by hand -- and for the next marker somebody
+    and failed the write after the operator had already approved the phase.
+
+    It is still refused, and that is the point of keeping these: the planner
+    now writes `$openApiFromExport`, which carries the ARM read that answers
+    it, where `$fromExport` carried only an API name. A plan written by the
+    release that shipped the old marker therefore fails closed instead of
+    half-resolving -- as does one edited by hand, and the next marker somebody
     adds without wiring up its resolution.
     """
 
@@ -2993,8 +2997,7 @@ class TestAPlaceholderCannotReachAWrite:
             "a write was attempted carrying a placeholder"
 
     def test_a_credential_reference_is_still_resolved(self, settled, inventory):
-        # The guard sits beside `$secretRef` and must not swallow it: that one
-        # is a marker with a resolver, and the only one.
+        # The guard sits beside the resolvers and must not swallow one.
         from pathlib import Path
 
         executor = self._executor(settled, inventory, execute=True, skip_rehearsal=True,
@@ -3005,3 +3008,199 @@ class TestAPlaceholderCannotReachAWrite:
             assert "sk-ant-resolvedAndWrittenToTheFile" in Path(path).read_text()
         finally:
             Path(path).unlink()
+
+
+# The document a fake APIM exports, and the link it is exported to. The link
+# shape is the one the service's own example shows: a storage blob with the
+# SAS token in the query string, which is why nothing of ours is ever sent to
+# it and why it is in no error message.
+SPEC = {
+    "openapi": "3.0.1",
+    "info": {"title": "orders", "version": "1.0"},
+    "servers": [{"url": "https://apim-demo.azure-api.net/orders-rest"}],
+    "paths": {"/orders": {"get": {"operationId": "list_orders", "responses": {"200": {}}}}},
+}
+EXPORT_LINK = "https://apimgmtst0000.blob.core.windows.net/api-export/orders.json?sig=REDACTED"
+
+
+class _Export:
+    """An ARM that performs the APIM export the recipe asks for."""
+
+    endpoint = "https://management.azure.com"
+
+    def __init__(self, link=EXPORT_LINK, status=200):
+        self.link, self.status = link, status
+        self.urls: list[str] = []
+
+    def request(self, _method, url, **_kwargs):
+        from migrate_apim.arm import ArmResponse
+
+        self.urls.append(url)
+        body = {"format": "openapi-link", "value": {"link": self.link}} if self.link else {}
+        return ArmResponse(self.status, body, json.dumps(body))
+
+
+class TestTheRestContractIsExportedAtApplyTime:
+    """A tool server projected from a REST API is registered as that contract.
+
+    None of it has been run against a live APIM: no instance migrated so far
+    had a tool-projected server, so what is pinned here is the shape, the
+    bounds and the failure modes -- not that the service answers this way.
+    """
+
+    MARKER = {
+        "apiName": "orders-rest",
+        "apiId": "api:orders-rest",
+        "url": ("https://management.azure.com/subscriptions/s/resourceGroups/rg/providers/"
+                "Microsoft.ApiManagement/service/apim-demo/apis/orders-rest"
+                "?api-version=2025-09-01-preview&export=true&format=openapi%2Bjson-link"),
+        "valuePath": "$.link",
+    }
+
+    def _endpoints(self, marker=None):
+        from migrate_apim.apply import OPENAPI_MARKER
+
+        return [{
+            "kind": "openApi", "required": True, "namespace": "orders-mcp",
+            "openApi": {"specSource": {OPENAPI_MARKER: marker or self.MARKER}},
+        }]
+
+    def _executor(self, settled, inventory, arm=None, **kwargs):
+        kwargs.setdefault("execute", True)
+        kwargs.setdefault("skip_rehearsal", True)
+        return Executor(settled, inventory, new_journal(settled),
+                        runner=kwargs.pop("runner", _Runner()), arm_client=arm, **kwargs)
+
+    def _written(self, executor, endpoints=None):
+        from pathlib import Path
+
+        path = executor._json_file(endpoints or self._endpoints())
+        try:
+            return json.loads(Path(path).read_text())
+        finally:
+            Path(path).unlink()
+
+    def _fetches(self, monkeypatch, body=None):
+        """Stand in for the one request that leaves the management plane."""
+        from migrate_apim import apply as apply_mod
+
+        asked: list[str] = []
+
+        def fetch(url, **_kwargs):
+            asked.append(url)
+            return json.dumps(body if body is not None else SPEC).encode("utf-8")
+
+        monkeypatch.setattr(apply_mod.arm_mod, "fetch_document", fetch)
+        return asked
+
+    def test_the_contract_is_sent_inline_and_the_link_is_not(
+        self, settled, inventory, monkeypatch,
+    ):
+        """The link is a five-minute SAS URI, so a `specSource` of `{"type":
+        "url"}` would persist a credential and point the gateway at an address
+        that has expired by the time it reads it."""
+        import base64
+
+        asked = self._fetches(monkeypatch)
+        arm = _Export()
+        written = self._written(self._executor(settled, inventory, arm))
+        source = written[0]["openApi"]["specSource"]
+        assert source["type"] == "inline"
+        assert json.loads(base64.b64decode(source["contentBase64"]).decode("utf-8")) == SPEC
+        assert arm.urls == [self.MARKER["url"]], "the export is the read the plan named"
+        assert asked == [EXPORT_LINK]
+        assert EXPORT_LINK not in json.dumps(written), "the link must not be persisted"
+
+    def test_a_rehearsal_exports_nothing(self, settled, inventory, monkeypatch):
+        """A dry run costs no request and reads back no credential."""
+        asked = self._fetches(monkeypatch)
+        arm = _Export()
+        written = self._written(
+            self._executor(settled, inventory, arm, execute=False, skip_rehearsal=False)
+        )
+        assert written[0]["openApi"]["specSource"]["contentBase64"] == "<exported at apply time>"
+        assert arm.urls == [] and asked == []
+
+    def test_the_management_token_goes_to_arm_and_nowhere_else(
+        self, settled, inventory, monkeypatch,
+    ):
+        """The URL is read out of the plan, which is a file somebody edits.
+
+        `ArmClient` attaches the operator's bearer token to whatever it is
+        given, so an unchecked URL in an approved step would hand that token to
+        another host.
+        """
+        asked = self._fetches(monkeypatch)
+        arm = _Export()
+        marker = {**self.MARKER, "url": "https://evil.example/apis/orders-rest?export=true"}
+        with pytest.raises(ApplyError) as raised:
+            self._written(self._executor(settled, inventory, arm), self._endpoints(marker))
+        assert "evil.example" in str(raised.value)
+        assert "management token" in str(raised.value)
+        assert arm.urls == [] and asked == [], "nothing was sent before the check"
+
+    def test_an_export_that_returns_no_link_fails_the_step_and_says_so(
+        self, settled, inventory, monkeypatch,
+    ):
+        self._fetches(monkeypatch)
+        with pytest.raises(ApplyError) as raised:
+            self._written(self._executor(settled, inventory, _Export(link=None)))
+        assert "returned no link" in str(raised.value)
+
+    @pytest.mark.parametrize("document, said", [
+        ({"swagger": "2.0", "paths": {}}, "Swagger 2.0"),
+        ({"openapi": "3.0.1", "paths": {}}, "no absolute `servers[].url`"),
+        ({"openapi": "3.0.1", "servers": [{"url": "/orders"}]}, "no absolute `servers[].url`"),
+    ])
+    def test_a_document_the_target_cannot_take_is_refused(
+        self, settled, inventory, monkeypatch, document, said,
+    ):
+        """Refused and not repaired. Which host the tools should be called at
+        -- APIM's gateway, which keeps the REST API's policies, or the backend
+        behind it, which does not -- is a migration decision, and a server URL
+        this tool filled in would be a guess at it."""
+        self._fetches(monkeypatch, document)
+        with pytest.raises(ApplyError) as raised:
+            self._written(self._executor(settled, inventory, _Export()))
+        assert said in str(raised.value)
+        assert EXPORT_LINK not in str(raised.value), "an error must not quote the link"
+
+    def test_a_server_with_no_source_is_not_created(self, settled, inventory):
+        """`mcp create` requires at least one source. The plan knows why there
+        is none and the CLI does not, so the refusal is said here."""
+        from migrate_apim.apply import Step
+
+        runner = _Runner()
+        executor = self._executor(settled, inventory, runner=runner)
+        step = Step(item_id="item:mcp/orders-mcp/registration", capability_id="mcp.create",
+                    phase="toolServers",
+                    objects=[{"name": "orders-mcp", "endpoints": [],
+                              "configurationComplete": False,
+                              "incompleteReason": "`orders-rest` is a graphql-typed API"}])
+        executor.run_step(step)
+        assert step.status == "failed"
+        assert "graphql-typed" in step.detail
+        assert not [argv for argv in runner.calls if "create" in argv]
+
+    def test_the_contract_is_not_compared_against_a_read(self, settled, inventory):
+        """The service stores the tools it derived from the document, not the
+        document, and `mcp update` is documented as merging a `contentBase64`
+        left out of a payload the way it merges a stored secret. Compared, it
+        would fail every tool server this tool builds from a REST API.
+
+        The read shape here is a plausible one and not an observed one: no live
+        gateway has yet been given an `openApi` source by this tool.
+        """
+        from migrate_apim.apply import Step
+
+        read = {"name": "orders-mcp", "properties": {"provisioningState": "Succeeded",
+                "endpoints": [{"id": "<generated>", "kind": "openApi", "mode": "failClosed",
+                               "namespace": "orders-mcp",
+                               "openApi": {"specSource": {"type": "inline"}}}]}}
+        executor = self._executor(settled, inventory, runner=_Runner(reads={"orders-mcp": read}))
+        step = Step(item_id="item:mcp/orders-mcp/registration", capability_id="mcp.create",
+                    phase="toolServers",
+                    objects=[{"name": "orders-mcp", "endpoints": self._endpoints()}])
+        executor.run_step(step)
+        assert step.status == "verified", step.detail
+        assert "OpenAPI contract is write-only" in step.detail
