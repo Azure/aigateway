@@ -1,7 +1,8 @@
 // Optional: a sample Azure API Management instance that serves AI the classic way, to practice a migration to
 // AI Gateway. It deploys an APIM BasicV2 instance with a system-assigned identity, a Foundry account with one
 // gpt-5-mini deployment, an Azure OpenAI model API with a token limit and a header transformation, a product
-// with one subscription, and an MCP server that passes through to the Microsoft Learn MCP server.
+// with one subscription, and the two kinds of MCP server APIM serves: one that passes through to the Microsoft
+// Learn MCP server, and one whose tools APIM projects from the operations of a REST API.
 // Skip it if you migrate your own APIM instance. APIM BasicV2 and model inference are billed.
 // Deploy it with "az deployment group create". It takes about 10 minutes.
 targetScope = 'resourceGroup'
@@ -235,6 +236,99 @@ resource learnMcp 'Microsoft.ApiManagement/service/apis@2025-09-01-preview' = {
     mcpProperties: {
       transportType: 'streamable'
     }
+  }
+}
+
+// The second kind of MCP server APIM serves. Nothing upstream speaks MCP here: APIM projects each tool from an
+// operation of a REST API, so the thing that migrates is the API's OpenAPI contract rather than a backend URL.
+// On AI Gateway this becomes a tool server with an `openApi` source, which is a different mapping from the
+// passthrough above -- which is the point of having both in one sample.
+resource ordersApi 'Microsoft.ApiManagement/service/apis@2025-09-01-preview' = {
+  parent: apim
+  name: 'orders-rest'
+  properties: {
+    displayName: 'Contoso Orders'
+    description: 'A plain REST API. Its operations are what the MCP server below exposes as tools.'
+    path: 'orders'
+    protocols: [
+      'https'
+    ]
+    // A placeholder host: this sample migrates the contract, and never calls the backend.
+    serviceUrl: 'https://api.contoso.com/orders'
+    subscriptionRequired: true
+    subscriptionKeyParameterNames: {
+      header: 'api-key'
+      query: 'subscription-key'
+    }
+  }
+}
+
+var orderOperations = [
+  {
+    name: 'list-orders'
+    displayName: 'List orders'
+    method: 'GET'
+    urlTemplate: '/orders'
+    description: 'List every order.'
+  }
+  {
+    name: 'get-order'
+    displayName: 'Get an order'
+    method: 'GET'
+    urlTemplate: '/orders/{orderId}'
+    description: 'Read one order by its id.'
+  }
+]
+
+resource orderOperationResources 'Microsoft.ApiManagement/service/apis/operations@2025-09-01-preview' = [
+  for operation in orderOperations: {
+    parent: ordersApi
+    name: operation.name
+    properties: {
+      displayName: operation.displayName
+      description: operation.description
+      method: operation.method
+      urlTemplate: operation.urlTemplate
+      templateParameters: operation.name == 'get-order' ? [
+        {
+          name: 'orderId'
+          type: 'string'
+          required: true
+        }
+      ] : []
+    }
+  }
+]
+
+resource ordersMcp 'Microsoft.ApiManagement/service/apis@2025-09-01-preview' = {
+  parent: apim
+  name: 'orders-mcp'
+  dependsOn: [
+    orderOperationResources
+  ]
+  properties: {
+    type: 'mcp'
+    displayName: 'Contoso Orders MCP'
+    description: 'Order tools, projected by API Management from the Contoso Orders REST API'
+    path: 'orders-mcp'
+    protocols: [
+      'https'
+    ]
+    subscriptionRequired: true
+    subscriptionKeyParameterNames: {
+      header: 'api-key'
+      query: 'subscription-key'
+    }
+    // Each tool names the operation it projects from, by resource id. There is no backendId and no serviceUrl:
+    // that absence is how an inventory tells this kind of MCP server from a passthrough one.
+    #disable-next-line BCP037 // The API Management contract accepts mcpTools on MCP servers; the Bicep type doesn't declare it yet.
+    mcpTools: [
+      for operation in orderOperations: {
+        name: replace(operation.name, '-', '_')
+        description: operation.description
+        operationId: '${ordersApi.id}/operations/${operation.name}'
+      }
+    ]
   }
 }
 

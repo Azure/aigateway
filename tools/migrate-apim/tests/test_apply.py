@@ -90,6 +90,47 @@ class _Runner:
         return CommandResult(0 if self.writes_ok else 1, "{}", "" if self.writes_ok else "boom")
 
 
+class _Collides:
+    """An az whose first read establishes nothing and whose create is refused.
+
+    What a name already taken looks like from here. A control-plane read that
+    could not be performed and one that found nothing both come back as a
+    non-zero exit, so the step writes -- and the refusal it earns names the
+    command, not the object that was there the whole time.
+    """
+
+    def __init__(self, present):
+        self.present = present
+        self.calls: list[list[str]] = []
+        self.reads = 0
+
+    def __call__(self, argv, _payload=None):
+        self.calls.append(argv)
+        if "show" in argv:
+            self.reads += 1
+            if self.reads == 1:
+                return CommandResult(1, "", "the read could not be performed")
+            return CommandResult(0, json.dumps(self.present))
+        return CommandResult(1, "", "(Conflict) a model provider of that name already exists")
+
+
+class _Gateway:
+    """An az with one gateway, which exists once it has been created."""
+
+    def __init__(self, present=False):
+        self.present = present
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv, _payload=None):
+        self.calls.append(argv)
+        if "show" in argv:
+            if not self.present:
+                return CommandResult(1, "")
+            return CommandResult(0, json.dumps({"name": "gw", "location": "West US 2"}))
+        self.present = True
+        return CommandResult(0, "{}")
+
+
 class TestTarget:
     def test_a_gateway_id_parses(self):
         target = Target.parse(TARGET)
@@ -377,6 +418,7 @@ class TestWriteOnlyFields:
     def test_an_api_key_provider_verifies_against_a_real_read_back(self, inventory, settled):
         observed = {
             "name": "meta-ai-openai-endpoint",
+            "displayName": "meta-ai-openai-endpoint",
             "properties": {"kind": "Custom", "custom": {
                 "endpoint": "https://api.meta.ai",
                 "authentication": {"kind": "ApiKey", "apiKey": {"headerName": "Authorization"}}}},
@@ -400,6 +442,7 @@ class TestCredentialsAreReadLate:
         # secret for a step that needs no write -- the commonest case on a re-run.
         observed = {
             "name": "meta-ai-openai-endpoint",
+            "displayName": "meta-ai-openai-endpoint",
             "properties": {"kind": "Custom", "custom": {
                 "endpoint": "https://api.meta.ai",
                 "authentication": {"kind": "ApiKey", "apiKey": {"headerName": "Authorization"}}}},
@@ -541,7 +584,10 @@ class TestFieldsAReadCannotCarry:
         }
         steps = self._model_step(settled, inventory, {obj["name"]: wrong})
         step = next(s for s in steps if s.objects and s.objects[0]["name"] == obj["name"])
-        assert step.status == "failed"
+        # `conflict` and not `failed`, because nothing was written: a model of
+        # that name is registered on another route, which is a divergence for a
+        # person to settle rather than a create to send again.
+        assert step.status == "conflict"
 
 
 class TestPlannerGapsStopPreflight:
@@ -550,6 +596,109 @@ class TestPlannerGapsStopPreflight:
         findings = preflight(settled, inventory, runner=_Runner())
         gap = next(f for f in findings if f["code"] == "plannerGap")
         assert gap["blocking"] is True
+
+
+class TestIncompleteObjectsStopPreflight:
+    """`plan` marks an object it cannot fully configure and records why.
+
+    Nothing read that back, so a condition the planner had already detected and
+    explained surfaced as a step failing mid-phase, under whatever cause the
+    builder guessed at.
+    """
+
+    REASON = ("No model registration in this plan falls under api 'aoai-api', so there is "
+              "nothing to carry the policy.")
+
+    def _stranded(self, settled, *, reason=REASON):
+        """A policy object the plan says it cannot build, as `plan` shapes one."""
+        broken = copy.deepcopy(settled)
+        item = next(i for i in broken["items"] if i.get("capabilityId") == "model.policy")
+        obj = item["target"]["objects"][0]
+        obj.pop("modelName", None)
+        obj.pop("providerName", None)
+        obj["configurationComplete"] = False
+        obj.pop("incompleteReason", None)
+        if reason:
+            obj["incompleteReason"] = reason
+        return broken, item
+
+    def test_an_object_the_plan_cannot_build_blocks_before_the_first_write(
+        self, settled, inventory
+    ):
+        broken, _ = self._stranded(settled)
+        findings = preflight(broken, inventory, runner=_Runner())
+        incomplete = next(f for f in findings if f["code"] == "incompleteObject")
+        assert incomplete["blocking"] is True
+
+    def test_the_finding_carries_the_planners_reason_and_where_to_read_the_source(
+        self, settled, inventory
+    ):
+        broken, item = self._stranded(settled)
+        policy_id = item["target"]["objects"][0]["fullConfigurationAt"]["policyId"]
+        [incomplete] = [f for f in preflight(broken, inventory) if f["code"] == "incompleteObject"]
+        assert self.REASON in incomplete["message"]
+        assert item["id"] in incomplete["message"]
+        assert policy_id in incomplete["message"]
+
+    def test_an_object_marked_incomplete_without_a_reason_says_so_rather_than_quoting_nothing(
+        self, settled, inventory
+    ):
+        broken, item = self._stranded(settled, reason=None)
+        [incomplete] = [f for f in preflight(broken, inventory) if f["code"] == "incompleteObject"]
+        assert item["id"] in incomplete["message"]
+        assert "said no more" in incomplete["message"]
+
+    def test_objects_that_carry_no_completeness_flag_are_not_called_incomplete(
+        self, settled, inventory
+    ):
+        # Most objects never carry the field. Reading its absence as a false
+        # would raise the finding on every plan, which is the same as never.
+        codes = {f["code"] for f in preflight(settled, inventory)}
+        assert "incompleteObject" not in codes
+
+    def test_only_the_first_few_are_listed_and_the_rest_are_counted(self, settled, inventory):
+        broken = copy.deepcopy(settled)
+        for item in broken["items"]:
+            for obj in (item.get("target") or {}).get("objects") or []:
+                obj["configurationComplete"] = False
+        [incomplete] = [f for f in preflight(broken, inventory) if f["code"] == "incompleteObject"]
+        assert incomplete["message"].endswith("...")
+
+    def test_an_incomplete_object_no_phase_will_run_does_not_stop_the_migration(
+        self, settled, inventory, no_builder_for
+    ):
+        # The item becomes no step, so nothing it holds can fail mid-phase, and
+        # blocking here would stop a whole migration over work the operator was
+        # going to apply by hand anyway. notExecutable already names it.
+        broken, _ = self._stranded(settled)
+        no_builder_for("model.policy")
+        codes = {f["code"] for f in preflight(broken, inventory)}
+        assert "incompleteObject" not in codes
+        assert "notExecutable" in codes
+
+    def test_the_fields_apply_blocks_on_are_declared_in_the_plan_schema(self, settled):
+        # A cross-module contract nothing declared is how these three came to be
+        # written by the planner and read by nobody for as long as they were.
+        from migrate_apim.cli import validate_document
+
+        broken, item = self._stranded(settled)
+        assert validate_document(broken) == []
+        item["target"]["objects"][0]["configurationComplete"] = "no"
+        assert validate_document(broken) != []
+
+    def test_left_to_run_such_an_object_fails_its_step_under_a_borrowed_reason(
+        self, settled, inventory
+    ):
+        # What preflight now gets in front of. The step fails -- and a failed
+        # step stops its phase -- reporting whatever the builder could work out,
+        # while the explanation sits unread on the object a few lines away.
+        broken, _ = self._stranded(settled)
+        executor = Executor(broken, inventory, new_journal(broken), runner=_Runner(),
+                            execute=True, skip_rehearsal=True)
+        step = next(s for s in steps_for(broken) if s.capability_id == "model.policy")
+        executor.run_step(step)
+        assert step.status == "failed"
+        assert self.REASON not in step.detail
 
 
 class TestAliasVerification:
@@ -644,6 +793,152 @@ class TestRehearsalShowsEveryCommand:
         for step in steps:
             if step.item_id in recorded and step.commands:
                 assert len(recorded[step.item_id]["commands"]) == len(step.commands)
+
+
+class _Vault:
+    """An ARM that hands back a real credential, the way `--execute` gets one."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def request(self, _method, _url, **_kwargs):
+        from migrate_apim.arm import ArmResponse
+
+        return ArmResponse(200, {"value": self.value}, "")
+
+
+class TestTheRehearsedCommandCanBePasted:
+    """A printed command an operator cannot run is not the command they approved.
+
+    Every argv here is executed as a list and never through a shell, so these
+    are display defects only -- and the display is the whole review surface.
+    """
+
+    def _rehearse(self, settled, inventory, phase, capability):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        steps = [s for s in executor.run_phase(phase) if s.capability_id == capability]
+        assert steps
+        return [pair for step in steps for pair in step.rehearsal()]
+
+    def test_an_argument_with_a_space_is_quoted(self, settled, inventory):
+        # `--location Sweden Central` is two words when pasted, and `az` reads
+        # the second as a stray positional argument.
+        [(argv, _)] = self._rehearse(settled, inventory, "gateway", "gateway.create")
+        line = summary.quoted(argv)
+        assert "--location 'West US 2'" in line
+
+    def test_the_line_splits_back_into_the_argv_it_came_from(self, settled, inventory):
+        import shlex
+
+        for argv, _ in self._rehearse(settled, inventory, "gateway", "gateway.create"):
+            assert shlex.split(summary.quoted(argv)) == argv
+
+    def test_an_ordinary_word_is_left_alone(self, settled, inventory):
+        # Quoting everything would wrap a whole command in punctuation nobody
+        # reads past, so the common case has to stay bare.
+        [(argv, _)] = self._rehearse(settled, inventory, "gateway", "gateway.create")
+        line = summary.quoted(argv)
+        assert line.startswith("az aigateway create --subscription ")
+        assert "'az'" not in line and "'--subscription'" not in line
+
+    def test_the_backend_model_shorthand_is_quoted(self, settled, inventory):
+        # `{resource-id:...,priority:0,weight:100}` is brace expansion: bash
+        # turns one argument into three before `az` sees any of them.
+        lines = [summary.quoted(argv)
+                 for argv, _ in self._rehearse(settled, inventory, "aliases", "alias.create")]
+        assert any("--backend-model '{resource-id:" in line for line in lines)
+
+
+class TestTheRehearsedCommandShowsItsPayload:
+    """A `@file` argument hides the fields the step is being approved for.
+
+    The provider endpoint that kept APIM's `/openai` suffix -- and would have
+    404'd every inference call -- sat behind one of these through a whole
+    rehearsal, and was found by reading this tool's source instead.
+    """
+
+    def _provider(self, settled, inventory, name):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        step = next(s for s in executor.run_phase("providers")
+                    if s.capability_id == "provider.create" and name in s.item_id)
+        [(argv, payloads)] = step.rehearsal()
+        return argv, payloads
+
+    def test_the_endpoint_behind_a_file_argument_is_printed(self, settled, inventory):
+        argv, payloads = self._provider(settled, inventory, "aoai-east")
+        assert payloads["--foundry"]["endpoint"] == "https://aif.cognitiveservices.azure.com/"
+        shown = "\n".join(summary.render_command(argv, payloads))
+        assert "--foundry @<tempfile> is:" in shown
+        assert '"endpoint": "https://aif.cognitiveservices.azure.com/"' in shown
+
+    def test_a_command_with_no_file_argument_prints_one_line(self, settled, inventory):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        step = next(s for s in executor.run_phase("gateway") if s.capability_id == "gateway.create")
+        [(argv, payloads)] = step.rehearsal()
+        assert payloads == {}
+        assert len(summary.render_command(argv, payloads)) == 1
+
+    def test_a_step_read_back_without_payloads_still_prints(self):
+        # `commands` outlives a run in the journal and `payloads` does not, so
+        # the pairing has to tolerate a command that arrives without one.
+        from migrate_apim.apply import Step
+
+        step = Step("item:x", "provider.create", "providers",
+                    commands=[["az", "aigateway", "create"]])
+        assert step.rehearsal() == [(["az", "aigateway", "create"], {})]
+
+    def test_a_credential_is_named_and_not_shown(self, settled, inventory):
+        _, payloads = self._provider(settled, inventory, "meta-ai")
+        shown = payloads["--custom"]["authentication"]["apiKey"]
+        # Which credential is wired in is the reviewable half; the value is not.
+        assert shown["value"] == (
+            "<secret:namedValue/meta-ai-Authorization-LLM, resolved at apply time>"
+        )
+        # And the field beside it still reads, or the block answers nothing.
+        assert shown["headerName"] == "Authorization"
+
+    def test_the_resolved_credential_goes_to_the_file_and_nowhere_else(self, settled, inventory):
+        # The one case that matters: an `--execute` run really does resolve the
+        # secret. What is printed is taken upstream of that, from the builder's
+        # own payload, so the value has no path to the display at all.
+        from pathlib import Path
+
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner(),
+                            execute=True, skip_rehearsal=True,
+                            arm_client=_Vault("sk-ant-liveCredentialNobodyShouldPrint"))
+        path = executor._json_file({"authentication": {"kind": "ApiKey", "apiKey": {
+            "headerName": "api-key",
+            "value": {"$secretRef": "secret:namedValue/finance/claude-key"}}}})
+        try:
+            assert "sk-ant-liveCredentialNobodyShouldPrint" in Path(path).read_text()
+            shown = json.dumps(executor._payloads[path])
+            assert "sk-ant-liveCredentialNobodyShouldPrint" not in shown
+            assert "secret:namedValue/finance/claude-key" in shown
+        finally:
+            Path(path).unlink()
+
+    def test_a_credential_written_straight_into_a_decision_is_redacted(self, inventory, settled):
+        # The telemetry item asks the operator for a `connectionString`, so a
+        # payload can carry a credential that is no `$secretRef` and matches no
+        # key pattern -- `InstrumentationKey=<guid>` looks like configuration.
+        from migrate_apim.apply import _shown_payload
+
+        shown = _shown_payload({"connectionString":
+                                "InstrumentationKey=00000000-0000-0000-0000-000000000000;"
+                                "IngestionEndpoint=https://x.in.applicationinsights.azure.com/"})
+        assert "InstrumentationKey" not in shown["connectionString"]
+        assert shown["connectionString"].startswith("<redacted:")
+
+    def test_the_payload_stays_out_of_the_journal(self, settled, inventory):
+        # Printing a payload is bounded by the run that prints it; writing one
+        # to disk is one more place a credential could end up.
+        journal = new_journal(settled)
+        executor = Executor(settled, inventory, journal, runner=_Runner(), execute=True,
+                            skip_rehearsal=True)
+        executor.run_phase("providers")
+        assert journal["steps"]
+        for entry in journal["steps"]:
+            assert "payloads" not in entry
 
 
 class TestAFailedCheckIsNotACleanCheck:
@@ -1296,6 +1591,19 @@ class TestATokenLimitReadsBackDifferentlyFromHowItIsWritten:
                    "settings": {"count": "10000"}, "decision": "pooled"}
         assert "counterKey" not in self._desired(settled, inventory, planned)["policies"][0]
 
+    def test_a_token_ceiling_is_not_read_as_a_call_rate(self, settled, inventory):
+        """`count` is a token ceiling here and a call rate on a gateway-wide
+        rate limit, where the two releases spell it differently. Settling that
+        spelling must leave this one alone, or a model's quota would be
+        compared against a rate and the two called equal."""
+        from migrate_apim.apply import _matches
+
+        planned = {"type": "tokenLimit", "modelName": "gpt-4o",
+                   "settings": {"count": "10000"}, "decision": "identity"}
+        assert _matches(self._desired(settled, inventory, planned), self.LIVE_READ)
+        planned["settings"]["count"] = "500"
+        assert not _matches(self._desired(settled, inventory, planned), self.LIVE_READ)
+
     def test_a_gateway_wide_limit_nobody_has_written_claims_nothing(self, settled, inventory):
         """A tokenLimit baseline has never been written from here, so its
         read-back shape is a guess, and a guess fails correct writes."""
@@ -1354,6 +1662,33 @@ class TestTheGatewayWideBaselineReadsBackAsAnArray:
     def test_the_service_added_scope_is_not_compared(self, settled, inventory):
         assert "scope" not in self._desired(settled, inventory, self._planned())[0]
 
+    NOVEMBER_READ = [{
+        "count": 100000,
+        "counterKey": ["identity"],
+        "period": "minute",
+        "scope": "workspace",
+        "type": "requestRateLimit",
+    }]
+
+    def test_the_words_a_later_release_stores_it_in_also_match(self, settled, inventory):
+        """1.0.0b34 sends the rate as `count` and a period word, and `policy
+        list` hands back whatever was stored. One baseline, two spellings."""
+        from migrate_apim.apply import _matches
+
+        assert _matches(self._desired(settled, inventory, self._planned()), self.NOVEMBER_READ)
+
+    def test_a_different_rate_in_those_words_is_still_not_accepted(self, settled, inventory):
+        from migrate_apim.apply import _matches
+
+        assert not _matches(self._desired(settled, inventory, self._planned(callsPerPeriod="5")),
+                            self.NOVEMBER_READ)
+
+    def test_a_different_period_in_those_words_is_still_not_accepted(self, settled, inventory):
+        from migrate_apim.apply import _matches
+
+        assert not _matches(self._desired(settled, inventory, self._planned(periodSeconds="3600")),
+                            self.NOVEMBER_READ)
+
     IP_FILTER_READ = [{
         "action": "deny",
         "cidrRanges": ["192.0.2.1/32", "192.0.2.2/31", "192.0.2.254/32"],
@@ -1388,6 +1723,480 @@ class TestTheGatewayWideBaselineReadsBackAsAnArray:
 
         assert not _subset(self._desired(settled, inventory, self._filter(action="allow")),
                            self.IP_FILTER_READ)
+
+
+class TestAToolServerReadsBackInTheShapeTheServiceStores:
+    """The shape a live gateway returned, pinned.
+
+    `mcp create` succeeded, `mcp show` reported `provisioningState: Succeeded`
+    with the planned namespace, transport and URL, and an MCP `initialize` and
+    `tools/list` against the published endpoint came back with the server's
+    tools. The step reported "the object exists but does not match the desired
+    state" anyway, because the write is translated on its way to the control
+    plane: `required: true` is stored as `mode: "failClosed"`, the address moves
+    to `mcp.endpoint.url`, and the service adds an endpoint id the plan could
+    not have sent. Read from a gateway on the 1.0.0b34 extension; the id is a
+    generated one, a placeholder here because its value is the service's.
+    """
+
+    PLANNED = {
+        "name": "learn-mcp",
+        "endpoints": [{
+            "kind": "mcp",
+            "required": True,
+            "namespace": "learn-mcp",
+            "mcp": {"url": "https://learn.microsoft.com/api/mcp",
+                    "transport": "streamableHttp"},
+        }],
+    }
+
+    LIVE_READ = {
+        "name": "learn-mcp",
+        "properties": {
+            "provisioningState": "Succeeded",
+            "endpoints": [{
+                "id": "<generated by the service>",
+                "kind": "mcp",
+                "mode": "failClosed",
+                "namespace": "learn-mcp",
+                "mcp": {"endpoint": {"url": "https://learn.microsoft.com/api/mcp"},
+                        "transport": "streamableHttp"},
+            }],
+        },
+    }
+
+    def _read(self, **source):
+        read = copy.deepcopy(self.LIVE_READ)
+        read["properties"]["endpoints"][0].update(source)
+        return read
+
+    def _step(self, settled, inventory, read):
+        from migrate_apim.apply import Step
+
+        executor = Executor(settled, inventory, new_journal(settled),
+                            runner=_Runner(reads={"learn-mcp": read}),
+                            execute=True, skip_rehearsal=True)
+        return executor.run_step(Step(item_id="item:mcp/learn-mcp/registration",
+                                      capability_id="mcp.create", phase="toolServers",
+                                      objects=[copy.deepcopy(self.PLANNED)]))
+
+    def test_the_planned_object_matches_what_the_gateway_returned(self):
+        from migrate_apim.apply import _matches
+
+        assert _matches(self.PLANNED, self.LIVE_READ)
+
+    def test_the_planned_object_compared_raw_does_not(self):
+        """What the failure was: the plan's own spelling against the read."""
+        from migrate_apim.apply import _subset
+
+        assert not _subset(self.PLANNED, self.LIVE_READ)
+
+    def test_an_optional_source_where_a_required_one_was_planned_is_not_accepted(self):
+        """The field decides whether a backend that is down shortens the tool
+        list or fails discovery, so the two modes are not interchangeable."""
+        from migrate_apim.apply import _matches
+
+        assert not _matches(self.PLANNED, self._read(mode="failOpen"))
+
+    def test_a_different_upstream_is_not_accepted(self):
+        from migrate_apim.apply import _matches
+
+        assert not _matches(self.PLANNED, self._read(
+            mcp={"endpoint": {"url": "https://elsewhere.example/mcp"},
+                 "transport": "streamableHttp"}))
+
+    def test_a_different_transport_is_not_accepted(self):
+        from migrate_apim.apply import _matches
+
+        assert not _matches(self.PLANNED, self._read(
+            mcp={"endpoint": {"url": "https://learn.microsoft.com/api/mcp"},
+                 "transport": "sse"}))
+
+    def test_a_different_namespace_is_not_accepted(self):
+        """Every tool this source publishes is prefixed with it."""
+        from migrate_apim.apply import _matches
+
+        assert not _matches(self.PLANNED, self._read(namespace="something-else"))
+
+    def test_a_server_with_no_sources_at_all_is_not_accepted(self):
+        from migrate_apim.apply import _matches
+
+        empty = copy.deepcopy(self.LIVE_READ)
+        empty["properties"]["endpoints"] = []
+        assert not _matches(self.PLANNED, empty)
+
+    def test_the_service_generated_id_is_not_asked_of_the_plan(self):
+        """The plan never sent one and could not have, so a read is not held to
+        it -- in either direction."""
+        from migrate_apim.apply import _matches
+
+        read = self._read()
+        del read["properties"]["endpoints"][0]["id"]
+        assert _matches(self.PLANNED, read)
+
+    def test_the_shape_an_earlier_release_returns_still_matches(self):
+        """The catalogue pins 1.0.0b31, whose read is the shape the plan sends.
+        Translating the plan into b34's names alone would have broken it."""
+        from migrate_apim.apply import _matches
+
+        assert _matches(self.PLANNED, {"name": "learn-mcp", "properties": {
+            "endpoints": [copy.deepcopy(self.PLANNED["endpoints"][0])]}})
+
+    def test_the_planner_builds_the_shape_this_pins(self, settled):
+        """So the fixture above is the planner's object and not a likeness of
+        one that could drift from it."""
+        source = next(
+            endpoint
+            for item in settled["items"] if item.get("capabilityId") == "mcp.create"
+            for obj in (item.get("target") or {}).get("objects") or []
+            for endpoint in obj["endpoints"] if endpoint["kind"] == "mcp"
+        )
+        assert set(source) == set(self.PLANNED["endpoints"][0])
+        assert set(source["mcp"]) == set(self.PLANNED["endpoints"][0]["mcp"])
+
+    def test_a_correct_server_is_verified_rather_than_failed(self, settled, inventory):
+        assert self._step(settled, inventory, self.LIVE_READ).status == "verified"
+
+    def test_a_divergent_server_is_not_accepted_and_names_the_field(self, settled, inventory):
+        step = self._step(settled, inventory, self._read(mode="failOpen"))
+        # Not written over: `mcp create` would either replace a source somebody
+        # set to failOpen on purpose, or be rejected for the name.
+        assert step.status == "conflict"
+        # "does not match the desired state" on its own left the operator two
+        # shapes to diff by hand.
+        assert "endpoints[0].mode" in step.detail, step.detail
+        assert "failClosed" in step.detail and "failOpen" in step.detail, step.detail
+
+
+class TestAProviderReadsBackUnderTheNamesTheServiceStores:
+    """The same translation, on the object the providers phase writes.
+
+    `model-provider create` takes `--kind` and a section holding a flat
+    `endpoint` beside the credential that reaches it. 1.0.0b34 stores the kind
+    as `modelProviderType`, wraps the endpoint, and lifts the credential out to
+    sit beside the section, an api key becoming the request header it is sent
+    as. None of that is a different registration, and all of it failed a
+    read-back compared under the plan's names.
+
+    Taken from the serializer the extension applies to every provider write and
+    from the ARM shape the hand-written migrated-gateway template declares, not
+    from a live read: no provider has been read back off b34 from here.
+    """
+
+    def _planned(self, settled, name):
+        return next(
+            obj
+            for item in settled["items"] if item.get("capabilityId") == "provider.create"
+            for obj in (item.get("target") or {}).get("objects") or []
+            if obj["name"] == name
+        )
+
+    def _foundry_read(self, planned, **foundry):
+        return {
+            "name": planned["name"],
+            "properties": {
+                "modelProviderType": "Foundry",
+                "displayName": planned["displayName"],
+                "foundry": {"endpoint": {"url": planned["foundry"]["endpoint"]},
+                            "resourceIds": planned["foundry"]["resourceIds"], **foundry},
+                "authentication": {
+                    "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"}},
+            },
+        }
+
+    def test_a_foundry_provider_matches_what_the_service_stores(self, settled):
+        from migrate_apim.apply import _matches
+
+        planned = self._planned(settled, "aoai-east")
+        assert _matches(planned, self._foundry_read(planned))
+
+    def test_compared_under_the_plans_names_it_does_not(self, settled):
+        from migrate_apim.apply import _subset
+
+        planned = self._planned(settled, "aoai-east")
+        assert not _subset(planned, self._foundry_read(planned))
+
+    def test_a_provider_pointed_at_a_different_account_is_not_accepted(self, settled):
+        """The one thing a provider is: where the models behind it are called."""
+        from migrate_apim.apply import _matches, _mismatch
+
+        planned = self._planned(settled, "aoai-east")
+        read = self._foundry_read(planned)
+        read["properties"]["foundry"]["endpoint"]["url"] = "https://elsewhere.openai.azure.com/"
+        assert not _matches(planned, read)
+        assert "elsewhere" in _mismatch(planned, read)
+
+    def test_a_provider_registered_on_a_different_resource_is_not_accepted(self, settled):
+        from migrate_apim.apply import _matches
+
+        planned = self._planned(settled, "aoai-east")
+        assert not _matches(planned, self._foundry_read(
+            planned, resourceIds=["/subscriptions/s/providers/Microsoft.CognitiveServices/"
+                                  "accounts/somebody-elses"]))
+
+    def test_the_title_the_service_returns_is_still_compared(self, settled):
+        """A live `model-provider show` does return displayName, so it is a
+        field the read establishes rather than one to excuse."""
+        from migrate_apim.apply import _matches
+
+        planned = self._planned(settled, "aoai-east")
+        read = self._foundry_read(planned)
+        read["properties"]["displayName"] = "something nobody planned"
+        assert not _matches(planned, read)
+
+    def test_an_api_key_provider_matches_the_header_it_is_stored_as(self, settled):
+        from migrate_apim.apply import _matches
+
+        planned = self._planned(settled, "meta-ai-openai-endpoint")
+        assert _matches(planned, {
+            "name": planned["name"],
+            "properties": {
+                "modelProviderType": "Custom",
+                "displayName": planned["displayName"],
+                "custom": {"endpoint": {"url": planned["custom"]["endpoint"]}},
+                # The key itself comes back redacted, which is why the plan's
+                # reference is not compared against it.
+                "authentication": {"headers": [{"name": "Authorization", "value": "***"}]},
+            },
+        })
+
+    def test_a_key_sent_under_a_different_header_is_not_accepted(self, settled):
+        """The header is what the upstream reads the key from: the wrong one is
+        an unauthenticated call, and the value cannot be checked to catch it."""
+        from migrate_apim.apply import _matches
+
+        planned = self._planned(settled, "meta-ai-openai-endpoint")
+        assert not _matches(planned, {
+            "name": planned["name"],
+            "properties": {
+                "modelProviderType": "Custom",
+                "displayName": planned["displayName"],
+                "custom": {"endpoint": {"url": planned["custom"]["endpoint"]}},
+                "authentication": {"headers": [{"name": "api-key", "value": "***"}]},
+            },
+        })
+
+
+class TestAnObjectAlreadyThereIsReconciledNotCreatedAgain:
+    """Re-running a phase has to converge, and once did the opposite.
+
+    The `providers` phase stopped for an unrelated reason. The operator
+    registered the provider by hand, correctly, and ran the phase again: it sent
+    the identical create, the service refused it again, and the run ended
+    "8 in the plan, 3 failed, 5 verified" with all eight objects in the gateway
+    and serving traffic. A journal that under-reports is least trustworthy
+    exactly where somebody is relying on it to know what is left to do.
+
+    A create is the case that cannot simply be repeated. `model-provider create`
+    is documented as "not guaranteed create-only", so sending it again either
+    overwrites what the operator fixed or is rejected for the name -- and the
+    rejection names the command rather than the object already there.
+    """
+
+    GATEWAY_READ = {"name": "gw", "location": "West US 2"}
+
+    def _planned(self, settled, name):
+        return next(
+            obj
+            for item in settled["items"] if item.get("capabilityId") == "provider.create"
+            for obj in (item.get("target") or {}).get("objects") or []
+            if obj["name"] == name
+        )
+
+    def _stored(self, planned, **properties):
+        """One Foundry provider in the shape 1.0.0b34 stores it in.
+
+        The same shape the read-back translation is pinned against above, so
+        these tests turn on what the step decides rather than on a likeness of
+        a read that could drift from it.
+        """
+        return {
+            "name": planned["name"],
+            "properties": {
+                "modelProviderType": "Foundry",
+                "displayName": planned["displayName"],
+                "foundry": {"endpoint": {"url": planned["foundry"]["endpoint"]},
+                            "resourceIds": planned["foundry"]["resourceIds"]},
+                "authentication": {
+                    "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"}},
+                **properties,
+            },
+        }
+
+    def _provider_step(self, settled, name="aoai-east"):
+        return next(s for s in steps_for(settled)
+                    if s.capability_id == "provider.create" and s.objects[0]["name"] == name)
+
+    def _run(self, settled, inventory, runner, step):
+        Executor(settled, inventory, new_journal(settled), runner=runner, execute=True,
+                 skip_rehearsal=True).run_step(step)
+        return step
+
+    def test_a_provider_that_is_already_right_is_verified_without_a_create(
+        self, settled, inventory
+    ):
+        planned = self._planned(settled, "aoai-east")
+        runner = _Runner(reads={"aoai-east": self._stored(planned)})
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "verified", step.detail
+        assert "already present" in step.detail
+        assert not any("create" in argv for argv in runner.calls)
+
+    def test_a_provider_that_is_there_and_different_is_not_created_again(
+        self, settled, inventory
+    ):
+        """The live case: an object somebody else configured. Overwriting it
+        loses their work and passing claims a configuration nothing checked."""
+        planned = self._planned(settled, "aoai-east")
+        wrong = self._stored(planned)
+        wrong["properties"]["foundry"]["endpoint"]["url"] = "https://elsewhere.openai.azure.com/"
+        runner = _Runner(reads={"aoai-east": wrong})
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "conflict", step.detail
+        assert not any("create" in argv for argv in runner.calls)
+
+    def test_it_names_the_field_that_diverges(self, settled, inventory):
+        planned = self._planned(settled, "aoai-east")
+        wrong = self._stored(planned)
+        wrong["properties"]["displayName"] = "something nobody planned"
+        runner = _Runner(reads={"aoai-east": wrong})
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert "displayName" in step.detail, step.detail
+        assert "something nobody planned" in step.detail, step.detail
+        assert "nothing was overwritten" in step.detail, step.detail
+
+    def test_the_settled_decision_is_not_held_against_the_read(self, settled, inventory):
+        """`steps_for` writes the decision onto every object of an item that
+        carries one, so a builder can reach it. No read returns it, and holding
+        an object to it would report a tool server that is exactly as planned as
+        a conflict -- harmless while the answer was "write it again"."""
+        step = next(s for s in steps_for(settled)
+                    if s.capability_id == "mcp.create" and s.objects[0].get("decision"))
+        obj = step.objects[0]
+        assert obj["decision"], "the fixture should settle a decision on this item"
+        runner = _Runner(reads={obj["name"]: {
+            "name": obj["name"], "properties": {"endpoints": copy.deepcopy(obj["endpoints"])}}})
+        assert self._run(settled, inventory, runner, step).status == "verified", step.detail
+
+    def test_a_setter_still_reconciles_by_writing(self, settled, inventory):
+        """`model policy set` states the whole policy, so a divergent one is the
+        write this step exists to perform. Refusing it would leave a ceiling
+        nobody could ever correct."""
+        from migrate_apim.apply import Step
+
+        runner = _Runner(reads={"gpt-4o": {"properties": {"policies": [
+            {"count": 500, "counterKey": ["identity"], "period": "minute",
+             "scope": "resource", "type": "tokenLimit"},
+        ]}}})
+        step = self._run(settled, inventory, runner, Step(
+            item_id="item:test", capability_id="model.policy", phase="policies",
+            objects=[{"type": "tokenLimit", "modelName": "gpt-4o", "providerName": "aoai-east",
+                      "settings": {"count": "10000"}, "decision": "identity"}]))
+        assert step.status != "conflict", step.detail
+        assert any("policy" in argv and "set" in argv for argv in runner.calls)
+
+    def test_a_create_refused_for_a_name_that_is_taken_reads_the_object_back(
+        self, settled, inventory
+    ):
+        """What read-before-write cannot cover on its own: a control-plane read
+        that could not be performed and one that found nothing both arrive as
+        None, so the step writes, and the refusal it earns is about the command.
+        """
+        planned = self._planned(settled, "aoai-east")
+        runner = _Collides(self._stored(planned))
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "verified", step.detail
+        assert "already present with the desired state" in step.detail
+        assert "the write was refused" in step.detail
+
+    def test_and_says_so_when_what_is_there_is_not_what_was_planned(self, settled, inventory):
+        planned = self._planned(settled, "aoai-east")
+        wrong = self._stored(planned)
+        wrong["properties"]["foundry"]["resourceIds"] = ["/subscriptions/s/somebody-elses"]
+        step = self._run(settled, inventory, _Collides(wrong), self._provider_step(settled))
+        assert step.status == "conflict", step.detail
+        assert "the write was refused" in step.detail
+
+    def test_a_refusal_with_nothing_there_is_still_a_failure(self, settled, inventory):
+        """The second read is a question, not an excuse: it answers only when it
+        finds the object."""
+        runner = _Runner(writes_ok=False)
+        step = self._run(settled, inventory, runner, self._provider_step(settled))
+        assert step.status == "failed", step.detail
+        assert "boom" in step.detail
+
+    def test_a_phase_whose_objects_all_exist_does_not_stay_stopped(self, settled, inventory):
+        """The journal has to be able to recover. A phase that failed, and whose
+        objects a person then put right, reads as complete on the next run --
+        from the read, never from the earlier record."""
+        journal = new_journal(settled)
+        journal["steps"].append({
+            "itemId": self._provider_step(settled).item_id, "status": "failed",
+            "detail": "The displayName property is required."})
+        journal["phases"] = {"providers": {"status": "stopped", "steps": 1}}
+        gateway = next(s for s in steps_for(settled) if s.capability_id == "gateway.create")
+        executor = Executor(settled, inventory, journal, execute=True, skip_rehearsal=True,
+                            runner=_Runner(reads={"gw": self.GATEWAY_READ}))
+        executor.run_phase("gateway")
+        assert journal["phases"]["gateway"]["status"] == "complete"
+        assert gateway.item_id in executor.verified()
+
+    def test_a_conflicted_phase_stops_and_the_checklist_says_so(self, settled, inventory):
+        """Not optimistic either: nothing was written, so nothing is complete."""
+        journal = new_journal(settled)
+        elsewhere = {"name": "gw", "location": "North Europe"}
+        executor = Executor(settled, inventory, journal, runner=_Runner(reads={"gw": elsewhere}),
+                            execute=True, skip_rehearsal=True)
+        [step] = executor.run_phase("gateway")
+        assert step.status == "conflict", step.detail
+        assert journal["phases"]["gateway"]["status"] == "stopped"
+        assert not executor.phase_complete("gateway")
+        line = next(ln for ln in summary.render_phases(journal, steps_for(settled))
+                    if ln.strip().startswith("gateway"))
+        assert "stopped" in line, line
+
+    def test_every_builder_says_what_its_write_does_to_an_object_already_there(self):
+        """Declared per builder rather than inferred, because a capability added
+        without an answer would take the default that caused this: send the
+        create again and let the service decide."""
+        from migrate_apim.apply import _BUILDERS, _WRITE_KIND
+
+        assert sorted(_WRITE_KIND) == sorted(_BUILDERS)
+        assert set(_WRITE_KIND.values()) == {"create", "set"}
+
+    def test_the_journal_schema_declares_the_status_it_now_records(self, settled, inventory):
+        """A cross-module contract: a status the enum does not list makes every
+        journal holding one invalid, and the journal is what a migration is
+        resumed from."""
+        from migrate_apim.cli import validate_document
+
+        journal = new_journal(settled)
+        Executor(settled, inventory, journal,
+                 runner=_Runner(reads={"gw": {"name": "gw", "location": "North Europe"}}),
+                 execute=True, skip_rehearsal=True).run_phase("gateway")
+        assert any(entry["status"] == "conflict" for entry in journal["steps"])
+        assert validate_document(journal) == []
+
+    def test_running_a_phase_twice_leaves_the_same_state_and_the_same_report(
+        self, settled, inventory
+    ):
+        """Idempotence is the property all of this is for. The second run reads
+        the object the first one created and writes nothing."""
+        az = _Gateway()
+        first = new_journal(settled)
+        Executor(settled, inventory, first, runner=az, execute=True,
+                 skip_rehearsal=True).run_phase("gateway")
+        creates = len([argv for argv in az.calls if "create" in argv])
+
+        second = new_journal(settled)
+        [step] = Executor(settled, inventory, second, runner=az, execute=True,
+                          skip_rehearsal=True).run_phase("gateway")
+        assert creates == 1, az.calls
+        assert len([argv for argv in az.calls if "create" in argv]) == 1
+        assert step.status == "verified", step.detail
+        assert ([(e["itemId"], e["status"]) for e in first["steps"]]
+                == [(e["itemId"], e["status"]) for e in second["steps"]])
+        assert first["phases"]["gateway"]["status"] == second["phases"]["gateway"]["status"]
 
 
 class TestWhatDidNotTravelWithThePolicy:
@@ -1560,6 +2369,287 @@ class TestAGrantIsCheckedNotTakenOnTrust:
         assert "foundryRoleMissing" not in codes
 
 
+class TestThePrerequisiteNoteSaysWhereTheRunIs:
+    """Acknowledging one used to change nothing the operator could see.
+
+    A live run granted the Foundry role, read it back, recorded it -- and the
+    next preflight printed the same three ids as the one before it. The only
+    way to establish that the flag had done anything was to open the journal
+    and look for the id. An operator working through prerequisites one at a
+    time has to be able to watch the list shrink.
+    """
+
+    def _note(self, plan, inventory, acknowledged, runner=None):
+        journal = new_journal(plan)
+        journal["acknowledged"] = list(acknowledged)
+        return next(f for f in preflight(plan, inventory, runner=runner, journal=journal)
+                    if f["code"] == "prerequisites")
+
+    def test_nothing_acknowledged_says_so(self, settled, inventory):
+        note = self._note(settled, inventory, [])
+        total = len(settled["prerequisites"])
+        assert f"{total} step(s) outside this tool, none acknowledged yet" in note["message"]
+
+    def test_one_acknowledged_shortens_the_outstanding_list(self, settled, inventory):
+        first = settled["prerequisites"][0]["id"]
+        note = self._note(settled, inventory, [first])
+        total = len(settled["prerequisites"])
+        assert f"{total} step(s) outside this tool, 1 acknowledged, {total - 1} outstanding" \
+            in note["message"]
+        outstanding = [line for line in note["message"].splitlines() if "outstanding " in line]
+        assert len(outstanding) == total - 1
+        assert not any(first in line for line in outstanding)
+
+    def test_an_acknowledged_one_stays_on_the_list_marked(self, settled, inventory):
+        """It is what the migration depended on; dropping it loses the record."""
+        first = settled["prerequisites"][0]["id"]
+        line = next(line for line in self._note(settled, inventory, [first])["message"].splitlines()
+                    if first in line)
+        assert line.strip().startswith("acknowledged")
+
+    def test_all_acknowledged_reads_as_finished(self, settled, inventory):
+        note = self._note(settled, inventory, [p["id"] for p in settled["prerequisites"]])
+        assert "all acknowledged" in note["message"]
+        assert "outstanding" not in note["message"]
+
+    def test_an_id_from_another_plan_acknowledges_nothing_here(self, settled, inventory):
+        note = self._note(settled, inventory, ["prereq:from-some-other-run"])
+        assert "none acknowledged yet" in note["message"]
+
+    def test_without_a_journal_nothing_is_claimed_as_done(self, settled, inventory):
+        """`preflight` is called from elsewhere; absent state is not acknowledgement."""
+        note = next(f for f in preflight(settled, inventory) if f["code"] == "prerequisites")
+        assert "none acknowledged yet" in note["message"]
+
+    def test_the_note_still_does_not_gate_writing(self, settled, inventory):
+        note = self._note(settled, inventory, [])
+        assert "does not gate writing" in note["remedy"]
+        assert not note["blocking"]
+
+
+class TestAnAcknowledgementIsAClaimAndAReadIsEvidence:
+    """Where both exist, the note prints both rather than picking one.
+
+    `prereq:foundry-rbac` is acknowledged by hand and read back by preflight,
+    and the two can disagree -- a role granted on the wrong principal, or on an
+    account this plan does not name. Resolving that to one word hides whichever
+    half the reader needed.
+    """
+
+    ACCOUNT = ("/subscriptions/s/resourceGroups/rg/providers/Microsoft.CognitiveServices"
+               "/accounts/aif")
+    ROLE = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
+
+    class _Gateway:
+        """An az that knows the gateway's principal and what it is granted."""
+
+        def __init__(self, assigned, collision=False):
+            self.assigned = assigned
+            self.collision = collision
+
+        def __call__(self, argv, _payload=None):
+            if argv[:3] == ["az", "aigateway", "show"]:
+                return CommandResult(0, "11111111-2222-3333-4444-555555555555\n")
+            if argv[:4] == ["az", "role", "assignment", "list"]:
+                return CommandResult(0, json.dumps(self.assigned))
+            if "resource" in argv[:2]:
+                if self.collision:
+                    return CommandResult(0, json.dumps({"id": "/x"}))
+                return CommandResult(1, "", "ResourceNotFound: was not found")
+            return CommandResult(1, "")
+
+    def _plan(self, settled):
+        plan = copy.deepcopy(settled)
+        plan["prerequisites"] = [
+            {"id": "prereq:foundry-rbac", "owner": "azure-administrator",
+             "summary": "Grant the gateway identity data-plane access",
+             "commands": [{"command": "az role assignment create ...",
+                           "roleDefinitionId": self.ROLE, "scope": self.ACCOUNT}]},
+            {"id": "prereq:name-collision", "owner": "migrate-apim",
+             "summary": "Preflight the target name"},
+        ]
+        return plan
+
+    def _line(self, plan, inventory, runner, acknowledged, prereq_id):
+        journal = new_journal(plan)
+        journal["acknowledged"] = list(acknowledged)
+        note = next(f for f in preflight(plan, inventory, runner=runner, journal=journal)
+                    if f["code"] == "prerequisites")
+        return note, next(line for line in note["message"].splitlines() if prereq_id in line)
+
+    def test_an_acknowledgement_the_read_contradicts_is_marked_as_both(self, settled, inventory):
+        note, line = self._line(self._plan(settled), inventory, self._Gateway(assigned=[]),
+                                ["prereq:foundry-rbac"], "prereq:foundry-rbac")
+        assert "CONTRADICTED" in line
+        assert "acknowledged, but the role grant reads as absent" in line
+        # And the remedy says which of the two to believe.
+        assert "the read is the evidence" in note["remedy"]
+
+    def test_a_read_that_agrees_is_said_as_well(self, settled, inventory):
+        granted = [f"/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/{self.ROLE}"]
+        _, line = self._line(self._plan(settled), inventory, self._Gateway(assigned=granted),
+                             ["prereq:foundry-rbac"], "prereq:foundry-rbac")
+        assert "acknowledged" in line and "CONTRADICTED" not in line
+        assert "the role grant reads as present" in line
+
+    def test_a_read_nobody_could_perform_claims_nothing(self, settled, inventory):
+        """Silence is not a grant, and reporting it as one is the defect that
+        made the whole check necessary."""
+        class _Denied(self._Gateway):
+            def __call__(self, argv, _payload=None):
+                if argv[:4] == ["az", "role", "assignment", "list"]:
+                    return CommandResult(1, "", "AuthorizationFailed")
+                return super().__call__(argv, _payload)
+
+        _, line = self._line(self._plan(settled), inventory, _Denied(assigned=[]),
+                             ["prereq:foundry-rbac"], "prereq:foundry-rbac")
+        assert "reads as" not in line
+
+    def test_no_read_at_all_claims_nothing(self, settled, inventory):
+        _, line = self._line(self._plan(settled), inventory, None, [], "prereq:foundry-rbac")
+        assert "reads as" not in line
+
+    def test_a_grant_that_is_absent_is_named_unacknowledged_too(self, settled, inventory):
+        _, line = self._line(self._plan(settled), inventory, self._Gateway(assigned=[]),
+                             [], "prereq:foundry-rbac")
+        assert line.strip().startswith("outstanding")
+        assert "the role grant reads as absent" in line
+
+    def test_the_check_this_tool_performs_itself_is_reported_on_its_prerequisite(
+        self, settled, inventory
+    ):
+        """`prereq:name-collision` is owned by migrate-apim, and preflight is
+        where it is done. The operator should not have to match the finding to
+        the prerequisite by hand."""
+        _, clean = self._line(self._plan(settled), inventory, self._Gateway(assigned=[]),
+                              [], "prereq:name-collision")
+        assert "no Microsoft.ApiManagement/service has that name" in clean
+        _, taken = self._line(self._plan(settled), inventory,
+                              self._Gateway(assigned=[], collision=True), [],
+                              "prereq:name-collision")
+        assert "a Microsoft.ApiManagement/service has that name" in taken
+
+    def test_a_collision_check_that_failed_claims_nothing(self, settled, inventory):
+        class _Denied(self._Gateway):
+            def __call__(self, argv, _payload=None):
+                if "resource" in argv[:2]:
+                    return CommandResult(1, "", "AuthorizationFailed")
+                return super().__call__(argv, _payload)
+
+        _, line = self._line(self._plan(settled), inventory, _Denied(assigned=[]), [],
+                             "prereq:name-collision")
+        assert "that name" not in line
+
+
+class TestAcknowledgeIsNotAModeOfPreflight:
+    """`--acknowledge` recorded nothing unless `--preflight` came with it.
+
+    Lab 17 documents the workaround -- "always add --preflight" -- which is the
+    shape of a flag that silently does nothing. An acknowledgement is state,
+    not a mode, so it is written wherever it is given.
+    """
+
+    def _run(self, plan, inventory, tmp_path, monkeypatch, *args, journal=None):
+        from migrate_apim import apply as apply_mod, cli
+
+        monkeypatch.setattr(apply_mod, "_run", lambda argv, payload=None: CommandResult(1, ""))
+        plan_path, inventory_path = tmp_path / "plan.json", tmp_path / "inventory.json"
+        plan_path.write_text(json.dumps(plan))
+        inventory_path.write_text(json.dumps(inventory))
+        journal_path = journal or tmp_path / "journal.json"
+        code = cli.main(["apply", "--plan", str(plan_path), "--inventory", str(inventory_path),
+                         "--journal", str(journal_path), *args])
+        recorded = (json.loads(journal_path.read_text()).get("acknowledged")
+                    if journal_path.exists() else None)
+        return code, recorded
+
+    def test_it_records_on_its_own(self, settled, inventory, tmp_path, monkeypatch):
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch,
+                                   "--acknowledge", "prereq:caller-rbac")
+        assert code == 0
+        assert recorded == ["prereq:caller-rbac"]
+
+    def test_it_says_what_landed_and_what_is_left(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge", "prereq:caller-rbac")
+        err = capsys.readouterr().err
+        assert "Acknowledged prereq:caller-rbac" in err, err
+        # Named, not counted: the next thing to do is one of these.
+        assert f"{len(settled['prerequisites']) - 1} prerequisite(s) still outstanding" in err, err
+        assert "prereq:name-collision" in err, err
+
+    def test_the_last_one_reads_as_the_last_one(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        self._run(settled, inventory, tmp_path, monkeypatch,
+                  *[arg for p in settled["prerequisites"] for arg in ("--acknowledge", p["id"])])
+        assert "All prerequisites this plan raises are acknowledged." in capsys.readouterr().err
+
+    def test_acknowledging_twice_neither_duplicates_nor_fails(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        """An operator who is not sure the first one landed runs it again."""
+        journal_path = tmp_path / "journal.json"
+        self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge",
+                  "prereq:caller-rbac", journal=journal_path)
+        capsys.readouterr()
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge",
+                                   "prereq:caller-rbac", journal=journal_path)
+        assert code == 0
+        assert recorded == ["prereq:caller-rbac"]
+        assert "Already acknowledged prereq:caller-rbac" in capsys.readouterr().err
+
+    def test_an_id_this_plan_does_not_raise_is_refused(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        """A typo recorded is an acknowledgement of nothing, and leaves the real
+        prerequisite outstanding while the operator believes it is recorded."""
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch,
+                                   "--acknowledge", "prereq:caller-rbacc")
+        assert code == 2
+        assert not recorded
+        err = capsys.readouterr().err
+        assert "raises no such prerequisite" in err, err
+        # With the ones it does raise, so the next attempt can be right.
+        assert "prereq:caller-rbac" in err, err
+
+    def test_an_unknown_id_stops_the_run_before_it_writes(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        code, _ = self._run(settled, inventory, tmp_path, monkeypatch, "--phase", "gateway",
+                            "--acknowledge", "prereq:nope")
+        assert code == 2
+        assert "Phase gateway" not in capsys.readouterr().err
+
+    def test_it_still_records_alongside_a_phase(self, settled, inventory, tmp_path, monkeypatch):
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch, "--next-phase",
+                                   "--acknowledge", "prereq:caller-rbac")
+        assert recorded == ["prereq:caller-rbac"], code
+
+    def test_a_journal_from_before_this_field_still_loads(
+        self, settled, inventory, tmp_path, monkeypatch
+    ):
+        journal_path = tmp_path / "journal.json"
+        journal = new_journal(settled)
+        del journal["acknowledged"]
+        journal_path.write_text(json.dumps(journal))
+        code, recorded = self._run(settled, inventory, tmp_path, monkeypatch, "--acknowledge",
+                                   "prereq:caller-rbac", journal=journal_path)
+        assert (code, recorded) == (0, ["prereq:caller-rbac"])
+
+    def test_the_preflight_that_follows_reflects_it(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        """The point of recording before the checks run: one command shows both
+        the acknowledgement landing and the list it shortened."""
+        self._run(settled, inventory, tmp_path, monkeypatch, "--preflight",
+                  "--acknowledge", "prereq:caller-rbac")
+        err = capsys.readouterr().err
+        assert "1 acknowledged" in err, err
+        assert "acknowledged  [azure-administrator] prereq:caller-rbac" in err, err
+
+
 class TestTheClosingLinesNameWhatIsStillOutstanding:
     """"No phases remain" has to stop reading as "the migration is done"."""
 
@@ -1645,3 +2735,511 @@ class TestAByteOrderMarkIsNotACorruptPlan:
         cli.main(["apply", "--plan", str(plan_path), "--inventory", str(inventory_path),
                   "--journal", str(journal_path), "--preflight"])
         assert not journal_path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+class TestAnOrdinaryPolicyDoesNotStopPreflight:
+    """`incompleteObject` turns every hole in the planner into a hard stop,
+    which is the point -- and makes a hole on a common policy cost a whole
+    migration rather than one phase."""
+
+    def _with(self, inventory, element):
+        document = copy.deepcopy(inventory)
+        aoai = next(d for d in document["apim"]["policies"] if d["id"] == "policy:api/aoai-api")
+        aoai["elements"].append(element)
+        plan = build_plan(document, CapabilityMap.load(), target=TARGET)
+        for item in plan["items"]:
+            if item["status"] == "needs-decision":
+                item["status"] = "adapted"
+                item["decision"] = item["proposal"] or "accept"
+        return plan, document
+
+    def test_validate_jwt_is_a_decision_and_not_an_object(self, inventory):
+        """It becomes Entra auth and data-plane RBAC, which is not something
+        `api-key create` writes. Shaped as a gateway baseline anyway, it
+        produced an object with no settings on it -- so every plan carrying a
+        `validate-jwt` had one the plan could not finish configuring."""
+        plan, document = self._with(inventory, {
+            "section": "inbound", "path": "inbound/validate-jwt[1]", "name": "validate-jwt",
+            "family": "authentication", "depth": 1,
+            "attributes": {"header-name": "Authorization"},
+            "text": None, "expressionIds": [], "namedValueRefs": [], "childNames": [],
+        })
+        item = next(i for i in plan["items"]
+                    if (i.get("evidence") or {}).get("element") == "validate-jwt")
+        assert item["target"] == {}, "there is no object to write"
+        assert item["rationale"], "and the item still says what happens instead"
+        codes = {f["code"] for f in preflight(plan, document) if f["blocking"]}
+        assert "incompleteObject" not in codes
+
+    def test_a_policy_in_a_fragment_nothing_includes_does_not_either(self, inventory):
+        # It governs no traffic, which is a fact about the fragment and not an
+        # object the plan failed to build. Reported on its own item instead.
+        document = copy.deepcopy(inventory)
+        document["apim"]["policies"].append({
+            "id": "policy:fragment/unused",
+            "scope": {"level": "fragment", "name": "unused", "workspace": "default"},
+            "stats": {"sections": ["fragment"]}, "fragmentRefs": [],
+            "elements": [{
+                "section": "fragment", "path": "fragment/llm-token-limit[1]",
+                "name": "llm-token-limit", "family": "tokenLimit", "depth": 1,
+                "attributes": {"tokens-per-minute": "7000", "counter-key": "shared"},
+                "text": None, "expressionIds": [], "namedValueRefs": [], "childNames": [],
+            }],
+        })
+        # Two objects, as the collector emits: the APIM policyFragments resource
+        # the rules select, and the policy document holding its body.
+        document["apim"]["policyFragments"].append({
+            "id": "policyFragment:unused", "name": "unused", "workspace": "default",
+            "description": None, "policyId": "policy:fragment/unused",
+            "elementCount": 1, "parseError": None,
+        })
+        plan = build_plan(document, CapabilityMap.load(), target=TARGET)
+        for item in plan["items"]:
+            if item["status"] == "needs-decision":
+                item["status"] = "adapted"
+                item["decision"] = item["proposal"] or "accept"
+        codes = {f["code"] for f in preflight(plan, document) if f["blocking"]}
+        assert "incompleteObject" not in codes
+        assert next(i for i in plan["items"]
+                    if i["source"]["assetKind"] == "policyFragment"
+                    and i["source"]["aspect"] == "unused")
+
+
+class TestAModelWithNoRoutesIsNotRegisteredOnADefault:
+    """`model create` without `--supported-endpoints` takes the gateway default.
+
+    So omitting the flag is not "no routes", it is "whichever route the gateway
+    picks" -- which registered models nothing established could serve. The
+    planner no longer builds such an object; this refuses to execute one.
+    """
+
+    def test_building_the_step_refuses_rather_than_omitting_the_flag(self, inventory, settled):
+        from migrate_apim.apply import _model_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError) as caught:
+            _model_create(executor, None, {"name": "decision-1", "providerName": "p",
+                                           "supportedEndpoints": []})
+        assert "no supported endpoints" in str(caught.value)
+        assert "default" in str(caught.value)
+
+    def test_a_model_with_routes_still_passes_them(self, inventory, settled):
+        from migrate_apim.apply import _model_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        argv, _ = _model_create(executor, None, {
+            "name": "gpt-5", "displayName": "gpt-5", "providerName": "p",
+            "supportedEndpoints": ["/openai/v1/chat/completions", "/openai/v1/responses"],
+        })
+        joined = " ".join(argv)
+        assert "--supported-endpoints /openai/v1/chat/completions /openai/v1/responses" in joined
+
+
+class TestPreflightSaysWhenTheCliWasNeverAsked:
+    """A declared capability table is a claim about the catalog, not the host.
+
+    `--probe-cli` is opt-in, apply never probes, and SKILL.md does not mention
+    it, so nothing told anyone the reconciliation existed. A command the
+    catalog declares and the installed extension lacks then surfaced as a
+    failed step mid-apply.
+    """
+
+    def codes(self, findings):
+        return {f["code"] for f in findings}
+
+    def test_an_unprobed_plan_is_noted(self, inventory, settled):
+        findings = preflight(settled, inventory)
+        assert "capabilitiesNotProbed" in self.codes(findings)
+
+    def test_it_does_not_block(self, inventory, settled):
+        note = next(f for f in preflight(settled, inventory)
+                    if f["code"] == "capabilitiesNotProbed")
+        assert note["blocking"] is False
+        assert "--probe-cli" in note["remedy"]
+
+    def test_a_probed_plan_is_not_noted(self, inventory, settled):
+        probed = copy.deepcopy(settled)
+        probed["target"]["capabilities"]["probed"] = True
+        assert "capabilitiesNotProbed" not in self.codes(preflight(probed, inventory))
+
+
+class TestNothingIsCreatedWithoutTheTitleTheServiceRequires:
+    """`displayName` is required on a provider and on a model.
+
+    Neither `model-provider create` nor `model create` marks `--display-name`
+    required, so both argvs built without it and both were rejected by the
+    service with `(ValidationError) The displayName property is required` --
+    which made the providers and models phases impossible to complete, every
+    object, every run.
+    """
+
+    def _argv_for(self, settled, inventory, capability):
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        steps = [s for s in executor.run_phase(PHASE_FOR_CAPABILITY[capability])
+                 if s.capability_id == capability]
+        assert steps
+        return [cmd for s in steps for cmd in s.commands]
+
+    def _titles(self, argvs):
+        return {argv[argv.index("--display-name") + 1]
+                for argv in argvs if "--display-name" in argv}
+
+    def test_every_provider_is_created_with_a_title(self, settled, inventory):
+        argvs = self._argv_for(settled, inventory, "provider.create")
+        for argv in argvs:
+            assert "--display-name" in argv, " ".join(argv)
+        # The backend APIM names, not the workspace-qualified registration name.
+        assert "aoai-east" in self._titles(argvs)
+
+    def test_every_model_is_created_with_a_title(self, settled, inventory):
+        argvs = self._argv_for(settled, inventory, "model.create")
+        for argv in argvs:
+            assert "--display-name" in argv, " ".join(argv)
+        assert "gpt-5" in self._titles(argvs)
+
+    def test_building_a_provider_without_one_refuses_rather_than_omitting_the_flag(
+        self, inventory, settled
+    ):
+        from migrate_apim.apply import _provider_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError) as caught:
+            _provider_create(executor, None, {"name": "aoai-east", "kind": "Foundry",
+                                              "foundry": {"endpoint": "https://x"}})
+        assert "displayName property is required" in str(caught.value)
+        assert "aoai-east" in str(caught.value)
+
+    def test_building_a_model_without_one_refuses_too(self, inventory, settled):
+        from migrate_apim.apply import _model_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError) as caught:
+            _model_create(executor, None, {
+                "name": "gpt-5", "providerName": "p",
+                "supportedEndpoints": ["/openai/v1/chat/completions"],
+            })
+        assert "displayName property is required" in str(caught.value)
+
+    def test_a_blank_title_is_no_title(self, inventory, settled):
+        # The service rejects an empty string the same way it rejects an absent
+        # field, so reading one as "supplied" only moves the failure to Azure.
+        from migrate_apim.apply import _provider_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        with pytest.raises(ApplyError):
+            _provider_create(executor, None, {"name": "aoai-east", "displayName": "  ",
+                                              "kind": "Foundry", "foundry": {}})
+
+    def test_a_refused_provider_writes_no_settings_file(self, inventory, settled):
+        # Refused before the settings are written, like a model short of its
+        # routes: a step that cannot be built leaves no temp file behind, and
+        # the file holds a credential often enough for that to matter.
+        from migrate_apim.apply import _provider_create
+        executor = Executor(settled, inventory, new_journal(settled), runner=_Runner())
+        written = []
+        executor._json_file = lambda payload: written.append(payload) or "/tmp/never"
+        with pytest.raises(ApplyError):
+            _provider_create(executor, None, {"name": "aoai-east", "kind": "Foundry",
+                                              "foundry": {"endpoint": "https://x"}})
+        assert written == []
+
+
+class TestAPlaceholderCannotReachAWrite:
+    """A `$`-prefixed key is a value this tool meant to supply and did not.
+
+    `$fromExport` is the one that shipped: every tool server projected from a
+    REST API carried `specSource: {"type": "url", "$fromExport": "<api>"}`, a
+    marker nothing in `apply` resolves, so the literal would have gone to Azure
+    and failed the write after the operator had already approved the phase.
+
+    It is still refused, and that is the point of keeping these: the planner
+    now writes `$openApiFromExport`, which carries the ARM read that answers
+    it, where `$fromExport` carried only an API name. A plan written by the
+    release that shipped the old marker therefore fails closed instead of
+    half-resolving -- as does one edited by hand, and the next marker somebody
+    adds without wiring up its resolution.
+    """
+
+    ENDPOINTS = [{
+        "kind": "openApi",
+        "required": True,
+        "namespace": "orders-mcp",
+        "openApi": {"specSource": {"type": "url", "$fromExport": "orders-rest"}},
+    }]
+
+    def _executor(self, settled, inventory, **kwargs):
+        return Executor(settled, inventory, new_journal(settled),
+                        runner=kwargs.pop("runner", _Runner()), **kwargs)
+
+    def test_the_payload_is_refused_before_it_is_written_out(self, settled, inventory):
+        executor = self._executor(settled, inventory, execute=True, skip_rehearsal=True,
+                                  arm_client=_Vault("unused"))
+        with pytest.raises(ApplyError) as raised:
+            executor._json_file({"endpoints": self.ENDPOINTS})
+        assert "$fromExport" in str(raised.value)
+        assert "plannerGap" in str(raised.value), "the message has to say where to look"
+
+    def test_a_rehearsal_refuses_it_too(self, settled, inventory):
+        # The rehearsal is the gate a phase is approved from, so it is the last
+        # moment the operator can act on this rather than read about it.
+        executor = self._executor(settled, inventory)
+        with pytest.raises(ApplyError):
+            executor._json_file({"endpoints": self.ENDPOINTS})
+
+    def test_the_step_fails_instead_of_calling_az(self, settled, inventory):
+        from migrate_apim.apply import Step
+
+        runner = _Runner()
+        executor = self._executor(settled, inventory, runner=runner,
+                                  execute=True, skip_rehearsal=True)
+        step = Step(item_id="item:mcp/orders-mcp/registration", capability_id="mcp.create",
+                    phase="toolServers",
+                    objects=[{"name": "orders-mcp", "endpoints": self.ENDPOINTS}])
+        executor.run_step(step)
+        assert step.status == "failed"
+        assert "$fromExport" in step.detail
+        assert not [argv for argv in runner.calls if "create" in argv], \
+            "a write was attempted carrying a placeholder"
+
+    def test_a_credential_reference_is_still_resolved(self, settled, inventory):
+        # The guard sits beside the resolvers and must not swallow one.
+        from pathlib import Path
+
+        executor = self._executor(settled, inventory, execute=True, skip_rehearsal=True,
+                                  arm_client=_Vault("sk-ant-resolvedAndWrittenToTheFile"))
+        path = executor._json_file({"apiKey": {
+            "value": {"$secretRef": "secret:namedValue/finance/claude-key"}}})
+        try:
+            assert "sk-ant-resolvedAndWrittenToTheFile" in Path(path).read_text()
+        finally:
+            Path(path).unlink()
+
+
+# The document a fake APIM exports, and the link it is exported to. The link
+# shape is the one the service's own example shows: a storage blob with the
+# SAS token in the query string, which is why nothing of ours is ever sent to
+# it and why it is in no error message.
+SPEC = {
+    "openapi": "3.0.1",
+    "info": {"title": "orders", "version": "1.0"},
+    "servers": [{"url": "https://apim-demo.azure-api.net/orders-rest"}],
+    "paths": {"/orders": {"get": {"operationId": "list_orders", "responses": {"200": {}}}}},
+}
+EXPORT_LINK = "https://apimgmtst0000.blob.core.windows.net/api-export/orders.json?sig=REDACTED"
+
+
+class _Export:
+    """An ARM that performs the APIM export the recipe asks for."""
+
+    endpoint = "https://management.azure.com"
+
+    def __init__(self, link=EXPORT_LINK, status=200):
+        self.link, self.status = link, status
+        self.urls: list[str] = []
+        self.accepts: list[str | None] = []
+
+    def request(self, _method, url, **kwargs):
+        from migrate_apim.arm import ArmResponse
+
+        self.urls.append(url)
+        self.accepts.append(kwargs.get("accept"))
+        # The shape a live 2025-09-01-preview export answers with: `link` at the
+        # top level. The published spec describes `ApiExportResult.value.link`
+        # and this fake was built from it, which is exactly how the executor
+        # came to read `$.value.link` and fail a successful export. Pinned from
+        # a real run against a BasicV2 instance.
+        body = {"link": self.link} if self.link else {}
+        return ArmResponse(self.status, body, json.dumps(body))
+
+
+class TestTheRestContractIsExportedAtApplyTime:
+    """A tool server projected from a REST API is registered as that contract.
+
+    None of it has been run against a live APIM: no instance migrated so far
+    had a tool-projected server, so what is pinned here is the shape, the
+    bounds and the failure modes -- not that the service answers this way.
+    """
+
+    MARKER = {
+        "apiName": "orders-rest",
+        "apiId": "api:orders-rest",
+        "url": ("https://management.azure.com/subscriptions/s/resourceGroups/rg/providers/"
+                "Microsoft.ApiManagement/service/apim-demo/apis/orders-rest"
+                "?api-version=2025-09-01-preview&export=true&format=openapi%2Bjson-link"),
+        "valuePath": "$.link",
+    }
+
+    def _endpoints(self, marker=None):
+        from migrate_apim.apply import OPENAPI_MARKER
+
+        return [{
+            "kind": "openApi", "required": True, "namespace": "orders-mcp",
+            "openApi": {"specSource": {OPENAPI_MARKER: marker or self.MARKER}},
+        }]
+
+    def _executor(self, settled, inventory, arm=None, **kwargs):
+        kwargs.setdefault("execute", True)
+        kwargs.setdefault("skip_rehearsal", True)
+        return Executor(settled, inventory, new_journal(settled),
+                        runner=kwargs.pop("runner", _Runner()), arm_client=arm, **kwargs)
+
+    def _written(self, executor, endpoints=None):
+        from pathlib import Path
+
+        path = executor._json_file(endpoints or self._endpoints())
+        try:
+            return json.loads(Path(path).read_text())
+        finally:
+            Path(path).unlink()
+
+    def _fetches(self, monkeypatch, body=None):
+        """Stand in for the one request that leaves the management plane."""
+        from migrate_apim import apply as apply_mod
+
+        asked: list[str] = []
+
+        def fetch(url, **_kwargs):
+            asked.append(url)
+            return json.dumps(body if body is not None else SPEC).encode("utf-8")
+
+        monkeypatch.setattr(apply_mod.arm_mod, "fetch_document", fetch)
+        return asked
+
+    def test_the_contract_is_sent_inline_and_the_link_is_not(
+        self, settled, inventory, monkeypatch,
+    ):
+        """The link is a five-minute SAS URI, so a `specSource` of `{"type":
+        "url"}` would persist a credential and point the gateway at an address
+        that has expired by the time it reads it."""
+        import base64
+
+        asked = self._fetches(monkeypatch)
+        arm = _Export()
+        written = self._written(self._executor(settled, inventory, arm))
+        source = written[0]["openApi"]["specSource"]
+        assert source["type"] == "inline"
+        assert json.loads(base64.b64decode(source["contentBase64"]).decode("utf-8")) == SPEC
+        assert arm.urls == [self.MARKER["url"]], "the export is the read the plan named"
+        assert asked == [EXPORT_LINK]
+        assert EXPORT_LINK not in json.dumps(written), "the link must not be persisted"
+
+    def test_a_rehearsal_exports_nothing(self, settled, inventory, monkeypatch):
+        """A dry run costs no request and reads back no credential."""
+        asked = self._fetches(monkeypatch)
+        arm = _Export()
+        written = self._written(
+            self._executor(settled, inventory, arm, execute=False, skip_rehearsal=False)
+        )
+        assert written[0]["openApi"]["specSource"]["contentBase64"] == "<exported at apply time>"
+        assert arm.urls == [] and asked == []
+
+    def test_the_management_token_goes_to_arm_and_nowhere_else(
+        self, settled, inventory, monkeypatch,
+    ):
+        """The URL is read out of the plan, which is a file somebody edits.
+
+        `ArmClient` attaches the operator's bearer token to whatever it is
+        given, so an unchecked URL in an approved step would hand that token to
+        another host.
+        """
+        asked = self._fetches(monkeypatch)
+        arm = _Export()
+        marker = {**self.MARKER, "url": "https://evil.example/apis/orders-rest?export=true"}
+        with pytest.raises(ApplyError) as raised:
+            self._written(self._executor(settled, inventory, arm), self._endpoints(marker))
+        assert "evil.example" in str(raised.value)
+        assert "management token" in str(raised.value)
+        assert arm.urls == [] and asked == [], "nothing was sent before the check"
+
+    def test_an_export_that_returns_no_link_fails_the_step_and_says_so(
+        self, settled, inventory, monkeypatch,
+    ):
+        self._fetches(monkeypatch)
+        with pytest.raises(ApplyError) as raised:
+            self._written(self._executor(settled, inventory, _Export(link=None)))
+        assert "answered without a link at $.link" in str(raised.value)
+
+    def test_the_link_is_read_where_the_recipe_says_it_is(
+        self, settled, inventory, monkeypatch,
+    ):
+        """The recorded `valuePath`, not a path this file happens to believe in.
+
+        Reading `$.value.link` instead -- the shape the published spec
+        documents -- failed every real export, because the preview this tool
+        pins answers `{"link": ...}` flat. The recipe is the one statement of
+        where the answer lives, so the executor reads it rather than agreeing
+        with the collector by coincidence.
+        """
+        fetched = self._fetches(monkeypatch)
+        self._written(self._executor(settled, inventory, _Export()))
+        assert fetched == [EXPORT_LINK], "the flat link was found and fetched"
+
+    def test_the_export_does_not_ask_for_application_json(
+        self, settled, inventory, monkeypatch,
+    ):
+        """ARM performs the export only when the request does not ask for JSON.
+
+        With `Accept: application/json` -- this client's default -- ARM ignores
+        `export=true` and answers the plain API resource, with no link in it at
+        all. Observed against a live BasicV2 instance: the same URL returns
+        `id, name, properties, type` for `application/json`, `{"link": ...}`
+        for `*/*`, and the `value.link` wrapper when Accept is omitted. The
+        first live export failed on exactly this and read as a missing link.
+        """
+        self._fetches(monkeypatch)
+        arm = _Export()
+        self._written(self._executor(settled, inventory, arm))
+        assert arm.accepts == ["*/*"], "the export asked for anything but JSON"
+
+    @pytest.mark.parametrize("document, said", [
+        ({"swagger": "2.0", "paths": {}}, "Swagger 2.0"),
+        ({"openapi": "3.0.1", "paths": {}}, "no absolute `servers[].url`"),
+        ({"openapi": "3.0.1", "servers": [{"url": "/orders"}]}, "no absolute `servers[].url`"),
+    ])
+    def test_a_document_the_target_cannot_take_is_refused(
+        self, settled, inventory, monkeypatch, document, said,
+    ):
+        """Refused and not repaired. Which host the tools should be called at
+        -- APIM's gateway, which keeps the REST API's policies, or the backend
+        behind it, which does not -- is a migration decision, and a server URL
+        this tool filled in would be a guess at it."""
+        self._fetches(monkeypatch, document)
+        with pytest.raises(ApplyError) as raised:
+            self._written(self._executor(settled, inventory, _Export()))
+        assert said in str(raised.value)
+        assert EXPORT_LINK not in str(raised.value), "an error must not quote the link"
+
+    def test_a_server_with_no_source_is_not_created(self, settled, inventory):
+        """`mcp create` requires at least one source. The plan knows why there
+        is none and the CLI does not, so the refusal is said here."""
+        from migrate_apim.apply import Step
+
+        runner = _Runner()
+        executor = self._executor(settled, inventory, runner=runner)
+        step = Step(item_id="item:mcp/orders-mcp/registration", capability_id="mcp.create",
+                    phase="toolServers",
+                    objects=[{"name": "orders-mcp", "endpoints": [],
+                              "configurationComplete": False,
+                              "incompleteReason": "`orders-rest` is a graphql-typed API"}])
+        executor.run_step(step)
+        assert step.status == "failed"
+        assert "graphql-typed" in step.detail
+        assert not [argv for argv in runner.calls if "create" in argv]
+
+    def test_the_contract_is_not_compared_against_a_read(self, settled, inventory):
+        """The service stores the tools it derived from the document, not the
+        document, and `mcp update` is documented as merging a `contentBase64`
+        left out of a payload the way it merges a stored secret. Compared, it
+        would fail every tool server this tool builds from a REST API.
+
+        The read shape here is a plausible one and not an observed one: no live
+        gateway has yet been given an `openApi` source by this tool.
+        """
+        from migrate_apim.apply import Step
+
+        read = {"name": "orders-mcp", "properties": {"provisioningState": "Succeeded",
+                "endpoints": [{"id": "<generated>", "kind": "openApi", "mode": "failClosed",
+                               "namespace": "orders-mcp",
+                               "openApi": {"specSource": {"type": "inline"}}}]}}
+        executor = self._executor(settled, inventory, runner=_Runner(reads={"orders-mcp": read}))
+        step = Step(item_id="item:mcp/orders-mcp/registration", capability_id="mcp.create",
+                    phase="toolServers",
+                    objects=[{"name": "orders-mcp", "endpoints": self._endpoints()}])
+        executor.run_step(step)
+        assert step.status == "verified", step.detail
+        assert "OpenAPI contract is write-only" in step.detail

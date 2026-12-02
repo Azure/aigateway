@@ -194,7 +194,7 @@ class ArmClient:
         if resp.status == 404:
             return None
         if not resp.ok:
-            raise ArmError(_error_message(resp), status=resp.status, url=url, body=resp.body)
+            raise ArmError(error_message(resp), status=resp.status, url=url, body=resp.body)
         return resp.body if isinstance(resp.body, dict) else None
 
     def list(self, url: str, api_version: str, **params: str) -> list[dict]:
@@ -205,7 +205,7 @@ class ArmClient:
             if resp.status == 404:
                 return items
             if not resp.ok:
-                raise ArmError(_error_message(resp), status=resp.status, url=url, body=resp.body)
+                raise ArmError(error_message(resp), status=resp.status, url=url, body=resp.body)
             body = resp.body if isinstance(resp.body, dict) else {}
             items.extend(body.get("value") or [])
             next_link = body.get("nextLink")
@@ -226,10 +226,87 @@ class ArmClient:
         if resp.status == 404:
             return None
         if not resp.ok:
-            raise ArmError(_error_message(resp), status=resp.status, url=url, body=resp.body)
+            raise ArmError(error_message(resp), status=resp.status, url=url, body=resp.body)
         if isinstance(resp.body, dict):
             return resp.body.get("properties") or None
         return {"format": "rawxml", "value": resp.text}
+
+
+# How much of a fetched document is read before giving up, and how long the
+# fetch may take. An OpenAPI contract for an APIM API is tens of kilobytes;
+# four megabytes is generous for one and small enough that a URL answering
+# forever cannot exhaust this process.
+MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
+DOCUMENT_TIMEOUT = 30
+
+
+class DocumentError(RuntimeError):
+    """A document could not be fetched, said without quoting where from."""
+
+
+def fetch_document(url: str, *, timeout: int = DOCUMENT_TIMEOUT,
+                   max_bytes: int = MAX_DOCUMENT_BYTES) -> bytes:
+    """Read a document from a URL ARM handed back, carrying nothing of ours.
+
+    This is the one request in the tool that leaves the management plane, and
+    everything about it is narrowed to the single thing it is for: APIM exports
+    an API definition by writing it to a storage blob and returning a SAS URI,
+    so the document can only be had by fetching that URI. Deliberately not a
+    method on ``ArmClient``: that client attaches the operator's ARM bearer
+    token to every request it makes, and attaching it to an address that merely
+    arrived in an ARM response body is how a management token ends up at
+    somebody else's host.
+
+    So: no Authorization header, no cookies, no credential of any kind; https
+    only, because the SAS token is in the query string and a plaintext request
+    would publish it; no redirect followed, so the egress is to the host ARM
+    named and not to one a response points at; a byte ceiling and a timeout, so
+    neither a large nor a slow answer is unbounded.
+
+    The URL is never in an error message. It *is* the credential -- that is
+    what a SAS URI is -- and this tool's errors are quoted into step details,
+    journals and bug reports.
+    """
+    split = urllib.parse.urlsplit(url)
+    if split.scheme != "https":
+        raise DocumentError(
+            f"the export link is a {split.scheme or 'scheme-less'} URL and only https is "
+            "fetched: the link carries its own access token in the query string, which a "
+            "plaintext request would hand to anyone on the path."
+        )
+    request = urllib.request.Request(url, method="GET")
+    request.add_header("Accept", "application/json")
+    # A client that follows no redirect. `urlopen` follows them by default, and
+    # a 302 would move the fetch to a host nothing in this run vouched for.
+    opener = urllib.request.build_opener(_NoRedirect())
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            body = response.read(max_bytes + 1)
+    except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise DocumentError(
+                f"the export link answered {exc.code} and redirects are not followed, so the "
+                "document was not read. Nothing in this run vouches for the host a redirect "
+                "names."
+            ) from exc
+        raise DocumentError(
+            f"the export link answered {exc.code}. A link is valid for five minutes, so a "
+            "403 or 404 usually means it expired before it was read."
+        ) from exc
+    except _TRANSPORT_ERRORS as exc:
+        raise DocumentError(f"the export link could not be read: {_reason(exc)}") from exc
+    if len(body) > max_bytes:
+        raise DocumentError(
+            f"the exported document is larger than {max_bytes} bytes and was not read."
+        )
+    return body
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect, so a fetch goes where it was pointed and nowhere else."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
 
 
 def _maybe_json(raw: str) -> Any:
@@ -252,7 +329,10 @@ def _retry_delay(resp: ArmResponse, attempt: int) -> float:
     return min(2 ** attempt, 20)
 
 
-def _error_message(resp: ArmResponse) -> str:
+def error_message(resp: ArmResponse) -> str:
+    """Why ARM refused, in its own words. Public because `apply` reads a
+    response of its own -- the OpenAPI export -- and a second rendering of an
+    ARM error would say the same thing differently."""
     if isinstance(resp.body, dict):
         error = resp.body.get("error") or {}
         code = error.get("code") or "Unknown"

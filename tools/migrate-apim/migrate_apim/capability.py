@@ -21,31 +21,75 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from . import dispatch
 from .azcli import az_argv
 from .dispatch import selector
 
-# `policy_rule` runs three passes in order: an element-specific rule wins, then
-# a family rule, then the expression fallback. Each pass is its own selection
-# site, so each declares what it looks at.
+# Everything a policy rule may narrow on, declared once. There used to be four
+# sites here -- an element-name pass, a family pass, an expression pass and a
+# terminal one -- tried in order, with the first to answer winning and every
+# later rule discarded. That ordering lived in code and nothing in the data
+# showed it, so a family rule could state something false about one of its
+# members and compile clean because a name rule shadowed it.
 #
-# All three hand the chosen rule back to the same reader in `plan._policies`, so
-# they read the same fields; they differ only in how the rule is found.
+# Now every applicable rule applies and `dispatch.combine` adds them up.
 _POLICY_FIELDS = (
-    "verdict", "itemKind", "capabilityId", "target", "proposal", "rationale",
+    "verdict", "answer", "capabilityId", "target", "proposal", "rationale",
     "options", "partial", "partialWhen", "batchOn",
+    # A rule that hands its subject to another object names what carries it,
+    # and what to say when nothing does. Read in `plan._policies`, which checks
+    # the promise rather than taking it: an element excluded on the strength of
+    # an item that was never raised leaves no trace at all.
+    "carriedBy", "uncarried",
 )
-POLICY_BY_ELEMENT = selector(
-    "policies", keys=("element",), site="capability.policy_rule element",
-    reads=_POLICY_FIELDS,
+POLICY_RULE = selector(
+    "policies", selects="apim.policies[].elements[]",
+    keys=("name", "family", "expressionIds", "credentialParameter", "underConditional"),
+    # Whether a branch decides if this element runs is a property of how the
+    # element was reached, not of the element: a fragment included inside a
+    # `choose` runs conditionally however unconditionally its own body reads.
+    # The planner works it out from the policy graph, so there is no field for
+    # the path check to find.
+    computed=("underConditional",),
+    site="capability.policy_rules", reads=_POLICY_FIELDS,
 )
-POLICY_BY_FAMILY = selector(
-    "policies", keys=("family",), site="capability.policy_rule family",
-    reads=_POLICY_FIELDS,
+# What answers when nothing else does. The one ordering-dependent construct
+# left, and it is a default rather than a search: a fallback applies only to a
+# subject no ordinary rule matched. Two rules are fallbacks -- the terminal one,
+# which makes an unmapped element impossible rather than merely unlikely, and
+# the expression rule, whose own note said it was "reached only by an element
+# with no rule of its own and no family rule. The ordering is in the code, not
+# in a priority here." Flagging it moves that ordering out of the code and into
+# the data, where it can be read.
+POLICY_FALLBACK = selector(
+    "policies", selects="apim.policies[].elements[]", fallback=True,
+    keys=("expressionIds",),
+    site="capability.policy_rules fallback", reads=_POLICY_FIELDS,
 )
-POLICY_BY_EXPRESSION = selector(
-    "policies", keys=("hasExpression",), site="capability.policy_rule expression",
-    reads=_POLICY_FIELDS,
-)
+
+
+def resolve_policy_rules(
+    rules: list[dict[str, Any]], element_name: str, *, family: str = "",
+    has_expression: bool = False, credential_parameter: str | None = None,
+    under_conditional: bool = False,
+) -> list[dict[str, Any]]:
+    """Every rule that applies to one policy element, in file order.
+
+    A module-level function because `compile` has to ask the same question of a
+    raw rules document, and asking it a second way is how the two answers drift.
+
+    `has_expression` is `bool(element["expressionIds"])`, which is all the
+    `nonEmpty` form asks, so the bool stands in for the list.
+    """
+    criteria = {
+        "name": element_name,
+        "family": family,
+        "expressionIds": has_expression,
+        "credentialParameter": credential_parameter,
+        "underConditional": under_conditional,
+    }
+    matched = POLICY_RULE.all(rules, **criteria)
+    return matched or POLICY_FALLBACK.all(rules, **criteria)
 
 CAPABILITIES_DIR = Path(__file__).resolve().parent.parent / "capabilities"
 # Discovered rather than written down. The catalog is renamed on every CLI
@@ -136,6 +180,11 @@ class CapabilityMap:
             entry for entry in (catalog.get("serviceOnly") or []) if isinstance(entry, dict)
         ]
         self.probed = False
+        # What `az aigateway` is actually installed, filled in by a probe.
+        # `cliVersion` is the catalog's documented version and says nothing
+        # about this machine, so a plan reporting only that read as a claim
+        # about the install -- "against CLI 1.0.0b31" beside a b26 extension.
+        self.installed_version: str | None = None
 
     # ------------------------------------------------------------- loading
 
@@ -197,6 +246,8 @@ class CapabilityMap:
             capability.missing_options = missing
             capability.support = "unavailable" if missing else "conditional"
         self.probed = True
+        if self.installed_version is None:
+            self.installed_version = az_extension_version()
         return self
 
     # --------------------------------------------------------------- rules
@@ -210,37 +261,46 @@ class CapabilityMap:
     def structural_rules(self) -> list[dict[str, Any]]:
         return list(self.rules.get("structural") or [])
 
-    def policy_rule(self, element_name: str, *, family: str = "", has_expression: bool = False
-                    ) -> dict[str, Any] | None:
-        """The rule governing one policy element.
+    def policy_rules(self, element_name: str, *, family: str = "",
+                     has_expression: bool = False,
+                     credential_parameter: str | None = None,
+                     under_conditional: bool = False) -> list[dict[str, Any]]:
+        """Every rule that applies to one policy element.
 
-        Element-specific rules win. An expression does not by itself demote a
-        policy that has a real target: a token limit whose ``counter-key`` is
-        ``@(context.Subscription.Id)`` still maps to ``tokenLimit`` -- only the
-        partitioning needs choosing, which the rule expresses through
-        ``partialWhen``. The expression rule is the fallback for elements with no
-        mapping of their own, where arbitrary C# genuinely has no target.
+        More than one is ordinary and is the point: a rule saying the element
+        maps and another saying some property of it does not are both true, and
+        `dispatch.combine` is what says what they amount to together.
+
+        ``credential_parameter`` and ``under_conditional`` are the two things a
+        rule may narrow on that are not plain fields of the element -- the first
+        is written by the collector only for a parameter setter carrying the
+        upstream credential, the second is worked out from the policy graph.
+        Left unsupplied they read as absent.
         """
-        rules = self.rules.get("policies") or []
-        for rule in rules:
-            if not POLICY_BY_ELEMENT.governs(rule):
-                continue
-            names = (rule.get("match") or {}).get("element")
-            if names and element_name in names:
-                return rule
-        for rule in rules:
-            if not POLICY_BY_FAMILY.governs(rule):
-                continue
-            match = rule.get("match") or {}
-            if match.get("family") and match["family"] == family:
-                return rule
-        if has_expression:
-            for rule in rules:
-                if not POLICY_BY_EXPRESSION.governs(rule):
-                    continue
-                if (rule.get("match") or {}).get("hasExpression"):
-                    return rule
-        return None
+        return resolve_policy_rules(
+            self.rules.get("policies") or [], element_name,
+            family=family, has_expression=has_expression,
+            credential_parameter=credential_parameter,
+            under_conditional=under_conditional,
+        )
+
+    def policy_decision(self, element_name: str, **criteria: Any) -> dict[str, Any]:
+        """What every applicable rule decides about one policy element."""
+        return dispatch.combine(self.policy_rules(element_name, **criteria))
+
+    def terminal_policy_rule(self) -> dict[str, Any] | None:
+        """The rule that answers for an element nothing else recognises.
+
+        Named apart from the rest because reaching it is not the same as being
+        mapped: `compile` holds every element the tool knows of to a rule of its
+        own, so arriving here means the vocabulary has grown. It is the last
+        fallback in the file, which is the one that pins no predicate at all.
+        """
+        return next(
+            (rule for rule in self.rules.get("policies") or []
+             if POLICY_FALLBACK.governs(rule) and not (rule.get("where") or {})),
+            None,
+        )
 
     def service_only_entry(self, entry_id: str) -> dict[str, Any] | None:
         """A capability the gateway has and the CLI cannot author."""
@@ -255,7 +315,11 @@ class CapabilityMap:
     def to_dict(self) -> dict[str, Any]:
         return {
             "catalog": self.catalog_name,
+            # The version the catalog documents. It is a fact about this file,
+            # not about the machine, which is why the installed one is reported
+            # beside it rather than folded into it.
             "cliVersion": self.cli_version,
+            "installedVersion": self.installed_version,
             "probed": self.probed,
             "capabilities": {cid: cap.support for cid, cap in sorted(self.capabilities.items())},
             "unsupported": self.unsupported,
@@ -280,6 +344,25 @@ def az_extension_present(*, timeout: int = 30) -> bool:
     except (FileNotFoundError, subprocess.TimeoutExpired):  # pragma: no cover
         return False
     return proc.returncode == 0
+
+
+def az_extension_version(*, timeout: int = 30) -> str | None:
+    """The installed `aigateway` extension's version, or None if unreadable.
+
+    Reported beside the catalog's documented version rather than in place of
+    it: the two answer different questions, and a plan that printed only the
+    documented one read as a statement about the machine it was built on.
+    """
+    try:
+        proc = subprocess.run(
+            az_argv(["az", "extension", "show", "-n", "aigateway", "--query", "version", "-o", "tsv"]),
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):  # pragma: no cover
+        return None
+    if proc.returncode != 0:  # pragma: no cover
+        return None
+    return proc.stdout.strip() or None
 
 
 def az_option_probe(command: Iterable[str], *, timeout: int = 30) -> set[str] | None:

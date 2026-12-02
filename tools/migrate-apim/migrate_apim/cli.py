@@ -14,7 +14,10 @@ from . import summary as summary_mod
 from . import apply as apply_mod
 from .arm import ArmAuthError, ArmClient, ArmError
 from .azcli import CLI_MISSING, az_argv, az_available
-from .collect import Collector, CollectOptions, DEFAULT_APIM_API_VERSION, GENERATOR_VERSION
+from .collect import (
+    Collector, CollectOptions, DEFAULT_APIM_API_VERSION, GENERATOR_VERSION,
+    refresh_api_readings,
+)
 
 _SERVICE_ID = re.compile(
     r"^/subscriptions/(?P<sub>[^/]+)/resourceGroups/(?P<rg>[^/]+)/providers/"
@@ -200,9 +203,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict", action="store_true", help="Fail on warnings as well as errors"
     )
 
-    summarize = subparsers.add_parser("summary", help="Print a readable summary of an inventory")
-    summarize.add_argument("file", help="Path to inventory.json")
+    summarize = subparsers.add_parser(
+        "summary", help="Print a readable view of an inventory or a plan"
+    )
+    summarize.add_argument("file", help="Path to inventory.json or plan.json")
     summarize.add_argument("--format", choices=["text", "markdown"], default="text")
+    summarize.add_argument(
+        "--item", action="append", default=[], metavar="ITEM",
+        help=(
+            "Explain one plan item in full: the question, what each option costs, the proposal, "
+            "the evidence, and whether it is a question at all. Name it by its id or by the "
+            "`asset/aspect` label the plan view prints; any fragment of either naming exactly "
+            "one item will do; repeatable"
+        ),
+    )
+    summarize.add_argument(
+        "--unsettled", action="store_true",
+        help="Explain every item still waiting on a decision, in that same detail",
+    )
 
     for name, description in NOT_IMPLEMENTED.items():
         stub = subparsers.add_parser(name, help=f"(planned) {description.split('.')[0]}")
@@ -414,6 +432,10 @@ def _resolve_models(args: argparse.Namespace) -> int:
 
     resolved = [result for result in results if result.status == "resolved"]
     if resolved:
+        # The readings on `apim.apis[]` summarise the assets this just
+        # rewrote, so they are re-rendered rather than left describing what
+        # was true before the catalogue was fetched.
+        refresh_api_readings(inventory)
         output = Path(args.output) if args.output else path
         output.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"\nUpdated {output} ({len(resolved)} provider(s) resolved)", file=sys.stderr)
@@ -421,7 +443,7 @@ def _resolve_models(args: argparse.Namespace) -> int:
 
 
 def _discover_tools(args: argparse.Namespace) -> int:
-    from .mcp import discover_tools, discoverable
+    from .tooldiscovery import discover_tools, discoverable
 
     path = Path(args.inventory)
     try:
@@ -458,6 +480,9 @@ def _discover_tools(args: argparse.Namespace) -> int:
 
     found = [result for result in results if result.status == "discovered"]
     if found:
+        # Same reason as `resolve-models`: the tool list just moved, and
+        # `toolDiscovery` / `toolsFromGateway` are readings of it.
+        refresh_api_readings(inventory)
         output = Path(args.output) if args.output else path
         output.write_text(json.dumps(inventory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"\nUpdated {output} ({len(found)} server(s) discovered)", file=sys.stderr)
@@ -465,7 +490,7 @@ def _discover_tools(args: argparse.Namespace) -> int:
 
 
 def _apply(args: argparse.Namespace) -> int:
-    from .apply import ApplyError, Executor, new_journal, preflight, steps_for
+    from .apply import STUCK, ApplyError, Executor, new_journal, preflight, steps_for
 
     try:
         plan = read_json(Path(args.plan))
@@ -483,13 +508,13 @@ def _apply(args: argparse.Namespace) -> int:
         if journal_path.exists() else new_journal(plan)
     )
     journal["_path"] = str(journal_path)
-    for entry in args.acknowledge:
-        if entry not in journal["acknowledged"]:
-            journal["acknowledged"].append(entry)
+    journal.setdefault("acknowledged", [])
+    if args.acknowledge and (code := _acknowledge(args.acknowledge, plan, journal, journal_path)):
+        return code
 
     from .apply import _run as _az
 
-    findings = preflight(plan, inventory, runner=_az)
+    findings = preflight(plan, inventory, runner=_az, journal=journal)
     outstanding = [
         f for f in findings
         if f["blocking"] or f["code"] not in {"prerequisites"}
@@ -576,12 +601,16 @@ def _apply(args: argparse.Namespace) -> int:
         if step.detail:
             print(f"                   {step.detail}", file=sys.stderr)
         if not args.execute:
-            # Every command, because this is the gate the phase is approved from.
-            for argv in step.commands or ([step.argv] if step.argv else []):
-                print(f"                   $ {' '.join(argv)}", file=sys.stderr)
+            # Every command, and what every `@file` in one carries, because this
+            # is the gate the phase is approved from. Only here: an `--execute`
+            # run has already written, so printing the payload then would be a
+            # disclosure in exchange for a review nobody can still act on.
+            for argv, payloads in step.rehearsal():
+                for line in summary_mod.render_command(argv, payloads, indent=" " * 19):
+                    print(line, file=sys.stderr)
     _write_journal(journal, journal_path)
 
-    stuck = [s for s in steps if s.status in {"failed", "mutationUnknown"}]
+    stuck = [s for s in steps if s.status in STUCK]
     if stuck:
         print(file=sys.stderr)
         for line in summary_mod.render_phases(journal, steps_for(plan), plan=plan, current=phase):
@@ -607,6 +636,46 @@ def _apply(args: argparse.Namespace) -> int:
         print(file=sys.stderr)
         for line in summary_mod.render_verify(journal, plan):
             print(line, file=sys.stderr)
+    return 0
+
+
+def _acknowledge(entries: list[str], plan: dict, journal: dict, journal_path: Path) -> int:
+    """Record that manual prerequisites are done, whatever else this run does.
+
+    Written here, before preflight and before any phase, for two reasons. An
+    acknowledgement is state and not a mode: it used to be saved only on the
+    paths that happened to write the journal afterwards, so `--acknowledge`
+    without `--preflight` printed a status and recorded nothing -- a flag whose
+    documented usage was "remember to pass this other one too". And recording
+    before the checks run is what lets the preflight note below reflect it.
+
+    An id the plan does not raise is refused rather than appended. It is an
+    acknowledgement of nothing, and the mistake it usually is -- a typo, or an
+    id from another plan -- leaves the real prerequisite outstanding while the
+    operator believes they have recorded it.
+    """
+    known = {entry["id"]: entry for entry in plan.get("prerequisites") or []}
+    if unknown := [entry for entry in entries if entry not in known]:
+        print(f"error: --acknowledge {', '.join(unknown)}: this plan raises no such prerequisite. "
+              f"It raises: {', '.join(known) or 'none'}.", file=sys.stderr)
+        return 2
+    for entry in entries:
+        # Acknowledging twice is how an operator repeats a command they are not
+        # sure landed, so it reports the state rather than duplicating it.
+        if entry in journal["acknowledged"]:
+            print(f"Already acknowledged {entry}: {known[entry].get('summary')}", file=sys.stderr)
+        else:
+            journal["acknowledged"].append(entry)
+            print(f"Acknowledged {entry}: {known[entry].get('summary')}", file=sys.stderr)
+    _write_journal(journal, journal_path)
+    # Named rather than counted: the next thing to do is one of these, and a
+    # number sends the operator back to the plan to find out which.
+    outstanding = [p["id"] for p in known.values() if p["id"] not in journal["acknowledged"]]
+    if outstanding:
+        print(f"  {len(outstanding)} prerequisite(s) still outstanding: "
+              + ", ".join(outstanding), file=sys.stderr)
+    else:
+        print("  All prerequisites this plan raises are acknowledged.", file=sys.stderr)
     return 0
 
 
@@ -673,13 +742,75 @@ def _validate(args: argparse.Namespace) -> int:
 
 
 def _summary(args: argparse.Namespace) -> int:
+    """Read an artifact aloud, dispatching on the `kind` it declares.
+
+    It used to render every file as an inventory. Pointed at a plan that
+    produced `APIM AI inventory: None`, `0 model providers`, `0 APIs on the
+    service` and exit code 0 -- a confident report of an empty instance, from
+    an artifact that is nothing of the sort. Refusing by kind is the only
+    reading that cannot be believed by mistake.
+    """
+    path = Path(args.file)
     try:
-        document = read_json(Path(args.file))
+        document = read_json(path)
     except (OSError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(summary_mod.render(document, fmt=args.format))
-    return 0
+    kind = document.get("kind") if isinstance(document, dict) else None
+    detail = bool(args.item or args.unsettled)
+
+    if kind == summary_mod.PLAN_KIND:
+        if not detail:
+            print(summary_mod.render_plan(document, fmt=args.format))
+            return 0
+        items, problems = summary_mod.select_items(
+            document, args.item, unsettled=args.unsettled
+        )
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        # Nothing matched and something was wrong with the asking: an empty
+        # view on stdout under that is noise a reader can take for the answer.
+        # `--unsettled` finding nothing is the opposite -- that is the answer.
+        if items or not problems:
+            print(summary_mod.render_items(
+                document, items, unsettled=args.unsettled, fmt=args.format
+            ))
+        # A name that matched nothing is a bad invocation, not an empty answer.
+        # Exiting 0 would let "no such item" read as "that item says nothing".
+        return 2 if problems else 0
+
+    if detail:
+        print(
+            f"error: --item and --unsettled read a migration plan; {path} is "
+            f"{_artifact_phrase(kind)}",
+            file=sys.stderr,
+        )
+        return 2
+    if kind == summary_mod.INVENTORY_KIND:
+        print(summary_mod.render(document, fmt=args.format))
+        return 0
+    if kind == summary_mod.JOURNAL_KIND:
+        print(
+            f"error: {path} is a migration journal. Its readable view is `apply --status`, "
+            "which needs the plan and the inventory to say what is left to run.",
+            file=sys.stderr,
+        )
+        return 2
+    print(
+        f"error: {path} is {_artifact_phrase(kind)}. `summary` reads an inventory from "
+        "`collect` or a plan from `plan`.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def _artifact_phrase(kind: Any) -> str:
+    """What the file turned out to be, named the way the operator would name it."""
+    return {
+        summary_mod.INVENTORY_KIND: "an APIM AI inventory",
+        summary_mod.PLAN_KIND: "a migration plan",
+        summary_mod.JOURNAL_KIND: "a migration journal",
+    }.get(kind, f"not an artifact this tool writes (kind {kind!r})")
 
 
 # ------------------------------------------------------------------ helpers

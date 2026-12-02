@@ -4,6 +4,16 @@ The inventory never carries a secret value. Wherever APIM holds one, the
 inventory carries a *reference*: what the secret is, what consumes it, whether
 an automated migration can retrieve it, and the exact control-plane call that
 retrieves it at apply time. The collector itself never issues those calls.
+
+Named `secretrefs` and not `secrets` because `secrets` is a standard-library
+module, and Python puts the current directory on `sys.path` for `-m` and `-c`.
+A file named `secrets.py` here shadowed the real one for *any* process started
+from this directory: `msal`, `oauthlib` and `msrest` all `import secrets`, so
+`az` -- the one external command this tool drives -- failed with an ImportError
+raised from line 1 of this file, in a traceback that named oauthlib and never
+named this tool. The name also says what the module holds, which is references
+(`secretRefs` in the inventory, `$secretRef` in a plan payload) and never a
+value.
 """
 
 from __future__ import annotations
@@ -52,6 +62,17 @@ _NOT_A_SECRET = re.compile(r"^(?:\d+|true|false|null|none|bearer|basic|negotiate
 _MIN_SECRET_LENGTH = 8
 
 
+def is_credential_parameter(name: str | None) -> bool:
+    """Whether a header or query parameter name declares a credential.
+
+    The same vocabulary `classify_literal` uses, asked of a name on its own.
+    `policy` needs the question answered for a `set-header` whose value is an
+    indirection, where there is no literal to classify: the name is then the
+    only thing saying what the header is for.
+    """
+    return (name or "").strip().lower() in _SECRET_PARAM_NAMES
+
+
 def is_named_value_reference(value: str) -> bool:
     return bool(_NAMED_VALUE_REF.match(value or ""))
 
@@ -90,6 +111,19 @@ def redact(value: str) -> str:
     """A non-reversible placeholder that preserves shape but no content."""
     length = len(value or "")
     return f"<redacted:{length}>"
+
+
+_REDACTED = re.compile(r"^<redacted:\d+>$")
+
+
+def is_redacted(value: Any) -> bool:
+    """Whether a captured value is a placeholder this module wrote.
+
+    The inventory keeps no literal credential, so "a secret was here" survives
+    only as the placeholder. Reading it back is how a later pass can tell a
+    value that was withheld from one that was never a secret.
+    """
+    return isinstance(value, str) and bool(_REDACTED.match(value))
 
 
 # ---------------------------------------------------------------------------

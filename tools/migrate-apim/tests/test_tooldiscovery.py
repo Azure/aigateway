@@ -5,7 +5,7 @@ import pytest
 
 from migrate_apim.capability import CapabilityMap
 from migrate_apim.collect import Collector, CollectOptions
-from migrate_apim.mcp import _parse, discover_tools, discoverable, gateway_url, upstream_url
+from migrate_apim.tooldiscovery import _parse, discover_tools, discoverable, gateway_url, upstream_url
 from migrate_apim.plan import build_plan
 from migrate_apim.resolve import ResolveError
 from fake_arm import SERVICE, FakeArmClient

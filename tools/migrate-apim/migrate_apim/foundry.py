@@ -189,15 +189,53 @@ _CAPABILITY_ROUTES = {
 }
 
 
+def _declares(value: Any) -> bool:
+    """Whether a capability's value says the deployment has it.
+
+    Foundry reports these as the strings `"true"` and `"false"`, so the value
+    has to be compared rather than tested: `bool("false")` is True, which is
+    the trap that made reading the key enough. A deployment carrying
+    `chatCompletion: "false"` is stating it cannot serve that route.
+    """
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() == "true"
+
+
 def supported_endpoints(deployment: dict[str, Any]) -> list[str]:
-    """The publishable routes this deployment declares it can serve."""
+    """The publishable routes this deployment declares it can serve.
+
+    The value matters as much as the key. Reading only the key published
+    `Microsoft-Decision-1` -- `chatCompletion: "false"` -- on
+    `/openai/v1/chat/completions`, where it registered cleanly and could only
+    ever fail at the upstream.
+    """
     capabilities = deployment.get("capabilities") or {}
     found: list[str] = []
-    for name in capabilities:
+    for name, value in capabilities.items():
         route = _CAPABILITY_ROUTES.get(str(name).lower())
-        if route and route not in found:
+        if route and _declares(value) and route not in found:
             found.append(route)
     return sorted(found)
+
+
+def provider_endpoint(account: FoundryAccount) -> str | None:
+    """The base URL an AI Gateway model provider calls this account on.
+
+    Read off the account, never off whatever APIM points at. `endpoint` on a
+    Foundry provider is a *base* URL -- "Base URL of the Foundry provider
+    endpoint", says the CLI -- and the gateway appends the published route to
+    it. APIM's backend URL for an Azure OpenAI backend ends in `/openai`, so
+    copying it across registers a provider that calls
+    `https://<account>.cognitiveservices.azure.com/openai/openai/v1/chat/completions`
+    and 404s. Nothing short of an inference call finds it: the provider is
+    created, reads back `verified`, and looks migrated.
+
+    `None` says the endpoint is unknown, which happens when the account's own
+    hosts could not be read. It is not an invitation to fall back on APIM's
+    URL -- that is the defect -- so each caller states what it does with it.
+    """
+    return f"https://{sorted(account.hosts)[0]}/" if account.hosts else None
 
 
 def target_model_registration(account: FoundryAccount, deployment: dict[str, Any]) -> dict[str, Any]:
@@ -210,6 +248,38 @@ def target_model_registration(account: FoundryAccount, deployment: dict[str, Any
             "resourceId": deployment.get("resourceId"),
         },
         "supportedEndpoints": supported_endpoints(deployment),
-        "providerEndpoint": f"https://{sorted(account.hosts)[0]}/" if account.hosts else None,
+        "providerEndpoint": provider_endpoint(account),
         "providerResourceIds": [account.resource_id],
     }
+
+
+
+
+def resolved_model(account: FoundryAccount, deployment: dict[str, Any],
+                   **extra: Any) -> dict[str, Any]:
+    """One resolved-deployment record, with the reading the rules narrow on.
+
+    Both callers built this shape literally and neither named the routes the
+    model can serve anywhere a rule could reach, so a deployment serving only
+    images or transcription was registered exactly like one serving chat.
+    `inferenceRoutes` is that list, rendered here from the registration so the
+    two cannot disagree about it.
+    """
+    registration = target_model_registration(account, deployment)
+    record: dict[str, Any] = {
+        "deploymentName": deployment["name"],
+        "modelName": deployment["modelName"],
+        "modelVersion": deployment["modelVersion"],
+        "modelFormat": deployment["modelFormat"],
+        "sku": deployment["sku"],
+        "raiPolicyName": deployment["raiPolicyName"],
+        # The same list the registration carries, not a second reading of it:
+        # `--supported-endpoints` is what `model create` requires, so the rules
+        # narrow on the routes themselves rather than on a verdict about them.
+        # A rule cannot reach into `target`, which is this tool's shaping of
+        # the record, so it is named here where the subject is the model.
+        "inferenceRoutes": registration["supportedEndpoints"],
+        "target": registration,
+    }
+    record.update(extra)
+    return record

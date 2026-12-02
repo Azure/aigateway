@@ -7,13 +7,13 @@ duration: 45
 tracks: [code, cli, iac, terraform]
 order: 17
 illustration: diagrams/architecture.svg
-tags: [plugin, skills, aigateway, GitHub Copilot CLI, Claude Code, Cursor, Gemini CLI, MCP, AI_GATEWAY_API_KEY, migration, API Management, migrate-apim, Bicep, Terraform]
+tags: [plugin, skills, aigateway, GitHub Copilot CLI, Claude Code, Cursor, Gemini CLI, MCP, tool projection, OpenAPI, AI_GATEWAY_API_KEY, migration, API Management, migrate-apim, Bicep, Terraform]
 objectives:
   - Install the aigateway plugin in your coding agent
   - Discover a gateway's model aliases and MCP tool servers from its Azure resource ID
   - Generate and run app code that calls the gateway with a runtime key
   - Review generated code for the right endpoint, alias, and secret handling
-  - Migrate model APIs and MCP servers from Azure API Management, directly or as Bicep or Terraform
+  - Migrate model APIs and both kinds of MCP server from Azure API Management, directly or as Bicep or Terraform
 prereqs:
   - 02-first-model-call
 -->
@@ -36,7 +36,7 @@ prereqs:
 - Discover a gateway's model aliases and MCP tool servers from its Azure resource ID
 - Generate and run app code that calls the gateway with a runtime key
 - Review generated code for the right endpoint, alias, and secret handling
-- Migrate model APIs and MCP servers from Azure API Management, directly or as Bicep or Terraform
+- Migrate model APIs and both kinds of MCP server from Azure API Management, directly or as Bicep or Terraform
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/17-coding-agent-plugin/) with your own values filled in · 📓 [Jupyter notebook](17-coding-agent-plugin.ipynb) · 📁 [Lab files](infra/)
 
@@ -435,8 +435,14 @@ Skip this step if you migrate your own instance. Set `MIG_RG` to its resource gr
 
 Otherwise, deploy a sample that serves AI the way many API Management instances do: an Azure OpenAI API in front of
 a new Foundry account with `gpt-5-mini`, a token limit for each subscription, a header that names the calling app,
-a product with one subscription for a ticket app, and an MCP server that passes through to the Microsoft Learn MCP
-server. It takes about 10 minutes. API Management BasicV2 bills by the hour until you delete it.
+a product with one subscription for a ticket app, and both kinds of MCP server that API Management serves:
+
+- `learn-mcp`, a **passthrough** that proxies to the Microsoft Learn MCP server, which already speaks MCP.
+- `orders-mcp`, a **tool projection**: nothing upstream speaks MCP, so API Management synthesizes one tool from
+  each operation of `orders-rest`, a plain REST API that the sample also deploys and never calls.
+
+They migrate by two different mappings, which is why the sample has both. The plan works out which one each server
+takes. It takes about 10 minutes. API Management BasicV2 bills by the hour until you delete it.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -452,7 +458,7 @@ echo "📝 API Management $APIM and Foundry account $FOUNDRY, in $MIG_RG"
 # Create the resource group
 az group create -n "$MIG_RG" -l "$MIG_LOCATION" -o none && echo "📂 Resource group $MIG_RG is ready"
 
-# Deploy API Management, the Foundry account, the model API, and the MCP server. It takes about 10 minutes
+# Deploy API Management, the Foundry account, the model API, and the two MCP servers. It takes about 10 minutes
 az deployment group create -g "$MIG_RG" -n apim-source \
   -f ~/aigateway/labs/17-coding-agent-plugin/infra/apim-source.bicep \
   -p apimName="$APIM" foundryName="$FOUNDRY" -o none &&
@@ -479,7 +485,7 @@ Write-Host "📝 API Management $APIM and Foundry account $FOUNDRY, in $MIG_RG"
 az group create -n $MIG_RG -l $MIG_LOCATION -o none
 if ($?) { Write-Host "📂 Resource group $MIG_RG is ready" }
 
-# Deploy API Management, the Foundry account, the model API, and the MCP server. It takes about 10 minutes
+# Deploy API Management, the Foundry account, the model API, and the two MCP servers. It takes about 10 minutes
 az deployment group create -g $MIG_RG -n apim-source `
   -f ~/aigateway/labs/17-coding-agent-plugin/infra/apim-source.bicep `
   -p apimName=$APIM foundryName=$FOUNDRY -o none
@@ -580,7 +586,9 @@ migrate-apim collect --apim $APIM -g $MIG_RG --operation-policies -o inventory.j
 It prints a line for each read, a summary, and `Wrote inventory.json`.
 
 The inventory can't know which tools a passthrough MCP server exposes until something asks the server. Asking calls
-the server, maybe with a subscription key, so `discover-tools` calls nothing until you authorize the server.
+the server, maybe with a subscription key, so `discover-tools` calls nothing until you authorize the server. A
+projected server takes no call at all: its tools are API Management operations, so `collect` already holds the
+authoritative list, and only `learn-mcp` shows up below.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -646,17 +654,19 @@ migrate-apim summary inventory.json
 APIM AI inventory: apim-contoso-<suffix>
   /subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/service/apim-contoso-<suffix>
   sku BasicV2, region Sweden Central, vnet None, identity SystemAssigned
-  collected <time> in 30 ARM reads
+  collected <time> in 36 ARM reads
 
 Assets
   1 model providers
       modelProvider:foundry-ai-endpoint [foundry] endpoint=https://aigwsrc<suffix>.cognitiveservices.azure.com/openai auth=managedIdentity models=1 refs=0 apis/1 policies
   1 model APIs
       azure-openai [inferenceProxy, confidence=high] provider=foundry auth=managedIdentity models=1
-  1 MCP servers
+  2 MCP servers
+      orders-mcp [toolProjection, confidence=high] tools=2 upstream=1
       learn-mcp [passthrough, confidence=high] tools=3 upstream=1
   0 A2A agents
-  0 APIs excluded as non-AI
+  4 APIs on the service, 3 inventoried, 1 not
+      notAnAiAssetButReferencedByOne: 1
 
 Secrets
   3 references, 3 retrievable automatically, 0 needing manual re-provisioning
@@ -668,10 +678,14 @@ Policy surface
   top families: composition (4), routing (2), other (1), tokenLimit (1), transform (1)
 ```
 
-The inventory found the three assets to migrate: the Foundry backend as a model provider, the Azure OpenAI API as
-a model API that signs in to Foundry with API Management's managed identity, and the MCP server with its three
-tools. It also found the secrets that callers use, here two subscription keys, and the policies that the plan must
-translate.
+The inventory found the four assets to migrate: the Foundry backend as a model provider, the Azure OpenAI API as
+a model API that signs in to Foundry with API Management's managed identity, and the two MCP servers, told apart by
+what they carry. `learn-mcp` has a backend that speaks MCP, so it reads as a `passthrough`. `orders-mcp` has no
+`backendId` and no `serviceUrl`, only tools that name the operations they project, so it reads as a
+`toolProjection`. The line that counts the APIs says one of the four wasn't inventoried: `orders-rest` is no AI
+asset of its own, but the inventory keeps it as `notAnAiAssetButReferencedByOne`, because `orders-mcp` projects
+from it. The inventory also found the secrets that callers use, here two subscription keys, and the policies that
+the plan must translate.
 
 ### Review the migration strategy for each asset
 
@@ -699,21 +713,19 @@ migrate-apim plan --inventory inventory.json -o plan.json
 note: this plan says nothing about where it deploys, and `apply` refuses without it.
       Re-run with --target /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/aigateways/<gateway>
 Migration plan: apim-contoso-<suffix>
-  10 items against CLI 1.0.0b31 (declared, not probed)
-  6 needs-decision, 4 ready
+  11 items against catalog 1.0.0b31 (declared, installed CLI not probed)
+  7 needs-decision, 4 ready
 
-Needs a decision (6, 3 blocking)
-  accept-loss: 1
-  name: 1
-  reduce-surface: 1
-  scope: 1
-  translate: 2
-    ! [reduce-surface] model:azure-openai -> proposal=split of split/inference-only/retain-in-apim/block
-      [name] model:azure-openai -> proposal=use-model-names of use-model-names/override
-      [translate] policy:llm-token-limit -> proposal=identity of identity/ipAddress/identity+ipAddress/pooled
-    ! [accept-loss] policy:set-header -> proposal=accept of accept/compensate/retain-in-apim/block
-    ! [scope] access:subscriptions -> proposal=entra-rbac of gateway-key-per-consumer/entra-rbac/retain-in-apim
-      [translate] telemetry:destination -> proposal=reuse-appinsights of reuse-appinsights/new-appinsights/gateway-metrics-only/retain-in-apim
+Needs a decision (7, 3 blocking)
+  choose: 6
+  supply: 1
+    ! [choose] model:azure-openai/publishedSurface -> proposal=split of split/inference-only/retain-in-apim/block
+      [supply] model:azure-openai/aliasNames -> proposal=use-model-names of use-model-names/override
+      [choose] mcp:orders-mcp/registration -> proposal=accept of accept/retain-in-apim/block
+    ! [choose] policy/set-header -> proposal=accept of accept/compensate/retain-in-apim/block
+      [choose] policy/llm-token-limit -> proposal=identity of identity/ipAddress/identity+ipAddress/pooled
+    ! [choose] access/subscriptions -> proposal=entra-rbac of gateway-key-per-consumer/entra-rbac/retain-in-apim
+      [choose] telemetry/destination -> proposal=gateway-metrics-only of new-appinsights/gateway-metrics-only/retain-in-apim
 
 Ready to execute (4)
     identity.assign: identity [gatewayIdentity]
@@ -723,30 +735,49 @@ Ready to execute (4)
 
 Manual prerequisites (4)
   [azure-administrator] Grant the gateway identity data-plane access on each Foundry account
-  [azure-administrator] Enable the OTLP endpoint on the Application Insights resource APIM reports to
+  [azure-administrator] Create an Application Insights resource with the OTLP endpoint enabled
   [azure-administrator] Assign callers AI Gateway Models User / Tools User at the right scope
   [migrate-apim] Preflight the target name against Microsoft.ApiManagement/service
 
-Wrote plan.json (28,110 bytes)
+Wrote plan.json (33,728 bytes)
 ```
 
+The two MCP servers land on opposite sides of that list, because they map to different things:
+
+| In API Management | On AI Gateway | In the plan |
+|---|---|---|
+| A **passthrough**, proxying to an upstream that already speaks MCP (`learn-mcp`) | A federated tool server with one `kind: mcp` backend, pointed at the same upstream | **Ready**, verdict `native`: it maps one to one |
+| A **tool projection**, whose tools API Management synthesizes from a REST API's operations (`orders-mcp`) | A tool server with a `kind: openApi` source: the REST API's OpenAPI contract, exported from API Management and sent inline | **Needs a decision**, verdict `partial` |
+| A projection whose source API has no OpenAPI contract to export, because it isn't `http`-typed or isn't in the inventory | Nothing: with no contract, there's no source to register | The item says so in its own words, and preflight blocks the run rather than building a thinner server |
+
+The projection needs a decision because API Management's per-tool policies and tool-name overrides have no
+equivalent on the gateway, and the plan never carries a loss silently. On this sample the loss it names is empty:
+the inventory records `hasToolPolicy: false` for both tools, and the names that API Management gives them turn out
+to be the ones the gateway derives from the contract anyway, as **Verify** shows. That's why `accept` is
+reasonable *here*. On your own instance, read the item's `evidence` first: a server with per-tool policies, or
+with tool names that don't follow from its contract, really does lose them.
+
 A `!` marks a blocking item: nothing gets built until you settle it. Each item in `plan.json` has a `rationale`,
-its `options` with their consequences, and a `proposal`. Your agent presents them with its recommendation. This
-lab settles them as follows:
+its `options` with their consequences, and a `proposal`. Your agent presents them with its recommendation.
+`summary` reads a plan as well as an inventory: `migrate-apim summary plan.json --unsettled` prints every open
+item in full, and `migrate-apim summary plan.json --item publishedSurface` prints one, named the way the short
+list above prints it. This lab settles them as follows:
 
 | Item | Why it needs a decision | Options | This lab's choice |
 |---|---|---|---|
-| `model:azure-openai`, published surface | 2 of the 3 operations map to the gateway's routes: image generation has no target | `split`, `inference-only`, `retain-in-apim`, `block` | `split`: chat completions and embeddings move, image generation stays on API Management |
-| `model:azure-openai`, alias names | Apps send the alias as `model`, and API Management has none | `use-model-names`, `override` | `use-model-names`: apps keep sending `gpt-5-mini` |
-| `policy:llm-token-limit` | API Management counts tokens by subscription, and the gateway by identity, IP address, both, or one pool. `estimate-prompt-tokens` and `remaining-tokens-header-name` have no equivalent | `identity`, `ipAddress`, `identity+ipAddress`, `pooled` | `identity`: each key or Entra identity gets 5,000 tokens a minute |
-| `policy:set-header` | The gateway doesn't rewrite requests, so the `x-caller-app` header is lost | `accept`, `compensate`, `retain-in-apim`, `block` | `accept`: the sample's backend doesn't read the header |
-| `access:subscriptions` | Gateway keys are gateway-wide, and no key value can be imported, so every caller gets a new credential | `gateway-key-per-consumer`, `entra-rbac`, `retain-in-apim` | `gateway-key-per-consumer`: a key named after the `ticket-app` subscription |
-| `telemetry:destination` | API Management reports to Application Insights, and the gateway exports OpenTelemetry | `reuse-appinsights`, `new-appinsights`, `gateway-metrics-only`, `retain-in-apim` | `gateway-metrics-only`: the gateway's built-in metrics, with nothing to set up |
+| `model:azure-openai/publishedSurface` | 1 of the 3 operations moves: image generation has no route on the gateway, and no model behind the API serves embeddings | `split`, `inference-only`, `retain-in-apim`, `block` | `split`: chat completions moves, image generation and embeddings stay on API Management |
+| `model:azure-openai/aliasNames` | Apps send the alias as `model`, and API Management has none | `use-model-names`, `override` | `use-model-names`: apps keep sending `gpt-5-mini` |
+| `mcp:orders-mcp/registration` | The projected tools migrate as the `orders-rest` contract, an `openApi` source, but per-tool policies and tool-name overrides don't come with it | `accept`, `retain-in-apim`, `block` | `accept`: both tools are `hasToolPolicy: false`, so neither loses anything here |
+| `policy/set-header` | The gateway doesn't rewrite requests, so the `x-caller-app` header is lost | `accept`, `compensate`, `retain-in-apim`, `block` | `accept`: the sample's backend doesn't read the header |
+| `policy/llm-token-limit` | API Management counts tokens by subscription, and the gateway by identity, IP address, both, or one pool. `estimate-prompt-tokens` and `remaining-tokens-header-name` have no equivalent | `identity`, `ipAddress`, `identity+ipAddress`, `pooled` | `identity`: each key or Entra identity gets 5,000 tokens a minute |
+| `access/subscriptions` | Gateway keys are gateway-wide, and no key value can be imported, so every caller gets a new credential | `gateway-key-per-consumer`, `entra-rbac`, `retain-in-apim` | `gateway-key-per-consumer`: a key named after the `ticket-app` subscription |
+| `telemetry/destination` | Something reports telemetry, but nothing names an Application Insights resource: the `azureMonitor` logger reports through diagnostic settings, so there's no component to enable an OTLP endpoint on | `new-appinsights`, `gateway-metrics-only`, `retain-in-apim` | `gateway-metrics-only`: the gateway's built-in metrics, with nothing to set up |
 
 Your agent may recommend otherwise, and for production it should. When this lab was tested, the agent recommended
 `entra-rbac`, so that callers sign in instead of holding keys, `compensate` or `retain-in-apim` for the header,
-and `new-appinsights`, so that no shared resource changes. The lab picks keys and built-in metrics to stay
-self-contained: [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) and
+and `new-appinsights`, which is the only option that gets gateway telemetry into Application Insights at all. The
+lab picks keys and built-in metrics to stay self-contained:
+[Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) and
 [Attribute tokens and cost with OpenTelemetry](../14-otel-chargeback/README.md) cover the other options.
 
 Tell your agent your decisions, and it records them. It sets only each item's `status` to `adapted` and its
@@ -755,12 +786,13 @@ Tell your agent your decisions, and it records them. It sets only each item's `s
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Record a decision for each item that needs one, keyed by the aspect of the source that it covers
+# Record a decision for each item that needs one, keyed by the aspect it covers, or by its asset and aspect
 python3 - <<'EOF'
 import json
 decisions = {
     "publishedSurface": "split",
     "aliasNames": "use-model-names",
+    "mcp:orders-mcp/registration": "accept",
     "llm-token-limit": "identity",
     "set-header": "accept",
     "subscriptions": "gateway-key-per-consumer",
@@ -769,7 +801,8 @@ decisions = {
 with open("plan.json", encoding="utf-8") as f:
     plan = json.load(f)
 for item in plan["items"]:
-    choice = decisions.get(item.get("source", {}).get("aspect"))
+    source = item.get("source", {})
+    choice = decisions.get(f"{source.get('assetId')}/{source.get('aspect')}") or decisions.get(source.get("aspect"))
     if item.get("status") == "needs-decision" and choice:
         item["status"], item["decision"] = "adapted", choice
         print(f"📝 {item['id']}: {choice}")
@@ -782,12 +815,13 @@ EOF
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Record a decision for each item that needs one, keyed by the aspect of the source that it covers
+# Record a decision for each item that needs one, keyed by the aspect it covers, or by its asset and aspect
 @'
 import json
 decisions = {
     "publishedSurface": "split",
     "aliasNames": "use-model-names",
+    "mcp:orders-mcp/registration": "accept",
     "llm-token-limit": "identity",
     "set-header": "accept",
     "subscriptions": "gateway-key-per-consumer",
@@ -796,7 +830,8 @@ decisions = {
 with open("plan.json", encoding="utf-8") as f:
     plan = json.load(f)
 for item in plan["items"]:
-    choice = decisions.get(item.get("source", {}).get("aspect"))
+    source = item.get("source", {})
+    choice = decisions.get(f"{source.get('assetId')}/{source.get('aspect')}") or decisions.get(source.get("aspect"))
     if item.get("status") == "needs-decision" and choice:
         item["status"], item["decision"] = "adapted", choice
         print(f"📝 {item['id']}: {choice}")
@@ -806,18 +841,20 @@ with open("plan.json", "w", encoding="utf-8") as f:
 ```
 </details> <!-- gh -->
 
-It prints the six items that it settled:
+It prints the seven items that it settled:
 
 ```text
 📝 item:model/azure-openai/surface: split
 📝 item:model/azure-openai/aliasNames: use-model-names
-📝 item:policy/52c23f672ef3: identity
-📝 item:policy/800b18024fa2: accept
+📝 item:mcp/orders-mcp/registration: accept
+📝 item:policy/da79943af481: accept
+📝 item:policy/ea1ffb3ae788: identity
 📝 item:access/subscriptions: gateway-key-per-consumer
 📝 item:telemetry/destination: gateway-metrics-only
 ```
 
-The two policy items are named after a hash of the policy, so their IDs differ in your plan.
+The two policy items are named after a hash of the policy, so their IDs differ in your plan. The MCP decision is
+keyed by its asset as well as its aspect, because every server's registration item has the aspect `registration`.
 
 ### Identify the assets that are ready to migrate
 
@@ -843,8 +880,8 @@ migrate-apim plan --inventory inventory.json -o plan.json
 note: this plan says nothing about where it deploys, and `apply` refuses without it.
       Re-run with --target /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/aigateways/<gateway>
 Migration plan: apim-contoso-<suffix>
-  10 items against CLI 1.0.0b31 (declared, not probed)
-  6 adapted, 4 ready
+  11 items against catalog 1.0.0b31 (declared, installed CLI not probed)
+  7 adapted, 4 ready
 
 Needs a decision (0, 0 blocking)
 
@@ -859,24 +896,25 @@ Manual prerequisites (3)
   [azure-administrator] Assign callers AI Gateway Models User / Tools User at the right scope
   [migrate-apim] Preflight the target name against Microsoft.ApiManagement/service
 
-Wrote plan.json (30,035 bytes)
+Wrote plan.json (34,714 bytes)
 ```
 
 Nothing needs a decision anymore, so every asset is ready to migrate:
 
 - **Ready** items map one to one: the gateway's identity, the Foundry provider, the `gpt-5-mini` model, and the
   `learn-mcp` MCP server.
-- **Adapted** items, which `plan.json` holds but the summary doesn't list, carry your decisions: the chat completions and embeddings routes under the alias `gpt-5-mini`,
-  the token limit for each identity, and the `ticket-app` key. The header and the image generation operation stay
-  behind, as decided.
-- **Manual prerequisites** are what only an administrator can do, outside the gateway. The telemetry prerequisite
-  is gone, because no exporter needs it. The gateway's identity needs a role on the Foundry account, and the
-  callers need a role on the gateway if they sign in with Entra ID.
+- **Adapted** items, which `plan.json` holds but the summary doesn't list, carry your decisions: the chat
+  completions route under the alias `gpt-5-mini`, the `orders-mcp` tool server with the `orders-rest` contract as
+  its source, the token limit for each identity, and the `ticket-app` key. The header, the image generation
+  operation, and the embeddings operation stay behind, as decided.
+- **Manual prerequisites** are what happens outside the gateway: two for an administrator, one for the tool
+  itself. The telemetry prerequisite is gone, because no exporter needs it. The gateway's identity needs a role on
+  the Foundry account, and the callers need a role on the gateway if they sign in with Entra ID.
 
 <!-- /steps -->
 
 > **Checkpoint**
-> `plan.json` shows `6 adapted, 4 ready` and `Needs a decision (0, 0 blocking)`.
+> `plan.json` shows `7 adapted, 4 ready` and `Needs a decision (0, 0 blocking)`.
 
 ## Build the migrated gateway
 
@@ -921,8 +959,8 @@ migrate-apim plan --inventory inventory.json -o plan.json --target $TARGET_ID
 ```text
 🆔 Target gateway: /subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>
 Migration plan: apim-contoso-<suffix>
-  11 items against CLI 1.0.0b31 (declared, not probed)
-  6 adapted, 5 ready
+  12 items against catalog 1.0.0b31 (declared, installed CLI not probed)
+  7 adapted, 5 ready
 
 Needs a decision (0, 0 blocking)
 
@@ -938,10 +976,10 @@ Manual prerequisites (3)
   [azure-administrator] Assign callers AI Gateway Models User / Tools User at the right scope
   [migrate-apim] Preflight the target name against Microsoft.ApiManagement/service
 
-Wrote plan.json (31,769 bytes)
+Wrote plan.json (36,448 bytes)
 ```
 
-The plan now has 11 items: `gateway.create` comes first.
+The plan now has 12 items: `gateway.create` comes first.
 
 ### Preflight the migration
 
@@ -972,8 +1010,13 @@ migrate-apim apply --plan plan.json --inventory inventory.json --preflight
 
 ```text
 Preflight:
-  [ note] prerequisites: 3 step(s) only an administrator can do: prereq:foundry-rbac, prereq:caller-rbac, prereq:name-collision
-          Acknowledge each with --acknowledge <id> once it is done. Acknowledgement is recorded and does not gate writing. Where the grant is readable it is checked as well -- see foundryRoleMissing -- but a gateway builds cleanly without any of them while failing to serve traffic.
+  [ note] capabilitiesNotProbed: The plan was built against catalog 1.0.0b31 as declared; the installed `az aigateway` was not asked what it exposes. A command this catalog declares and your extension lacks will fail when its step runs.
+          Re-run plan with --probe-cli to reconcile the two before writing anything.
+  [ note] prerequisites: 3 step(s) outside this tool, none acknowledged yet:
+      outstanding   [azure-administrator] prereq:foundry-rbac: Grant the gateway identity data-plane access on each Foundry account
+      outstanding   [azure-administrator] prereq:caller-rbac: Assign callers AI Gateway Models User / Tools User at the right scope
+      outstanding   [migrate-apim] prereq:name-collision: Preflight the target name against Microsoft.ApiManagement/service -- checked here: no Microsoft.ApiManagement/service has that name
+          Acknowledge each with --acknowledge <id> once it is done, on its own or alongside any other apply flag. Acknowledgement is recorded and does not gate writing: a gateway builds cleanly without any of them while failing to serve traffic. Where the grant is readable it is read as well -- see foundryRoleMissing -- and a line that disagrees with its acknowledgement is marked CONTRADICTED.
 
 Phases to run:
   gateway      pending    (1 steps)
@@ -981,7 +1024,7 @@ Phases to run:
   providers    pending    (1 steps)
   models       pending    (1 steps)
   aliases      pending    (1 steps)
-  toolServers  pending    (1 steps)
+  toolServers  pending    (2 steps)
   policies     pending    (1 steps)
   keys         pending    (1 steps)
 
@@ -992,8 +1035,7 @@ time, and a list kept alongside it drifts.
 
 `apply` runs a phase as a rehearsal unless you add `--execute`, and refuses to execute a phase that you haven't
 rehearsed. Your agent rehearses each phase, shows you the commands, and asks before it executes, one phase at a
-time. Always name the phase with `--phase`: with migrate-apim 0.1.0, `--next-phase` goes back to the `providers`
-phase after `models`.
+time. Every run ends by naming the phase that comes next.
 
 ### Create the gateway and its identity
 
@@ -1033,7 +1075,7 @@ the command, and an execution reads the result back. This excerpt shows the rest
 Phase gateway -- rehearsal (pass --execute to write)
   planned          item:gateway/create
                    aigw-contoso-<suffix>: dry run; not executed
-                   $ az aigateway create --subscription <subscription-id> -g rg-aigw-lab17mig -n aigw-contoso-<suffix> --location Sweden Central -o json
+                   $ az aigateway create --subscription <subscription-id> -g rg-aigw-lab17mig -n aigw-contoso-<suffix> --location 'Sweden Central' -o json
 
 Rehearsed gateway. Nothing was written. Run the same phase with --execute to apply it.
 
@@ -1052,29 +1094,75 @@ Phase identity complete. Next: providers.
 
 The gateway is created in the region of API Management.
 
-### Publish the model
+### Grant the gateway access to the Foundry account
 
-The `providers` phase of migrate-apim 0.1.0 fails with `az aigateway` 1.0.0b34: it copies API Management's backend
-URL, which ends in `/openai`, so inference would fail, and it sends no display name
-([#62](https://github.com/Azure/aigateway/issues/62)). Create the provider and the model with `az aigateway`
-instead. `--foundry-resource-id` uses the account's root endpoint and grants the gateway's identity the
-**Foundry User** role on the account, the prerequisite that the plan lists first. Then let the plan check the model
-and publish the alias.
+The provider that the next phase creates authenticates with the gateway's identity, and role assignments live
+outside the gateway's resource provider, so no phase grants one: that's what `prereq:foundry-rbac` is for, and the
+principal it needs exists only now that the `identity` phase has run. Grant the role, then acknowledge the
+prerequisite. `--acknowledge` records on its own, alongside any other `apply` flag or none at all, and prints what
+it recorded and which prerequisites are still outstanding. Your agent never acknowledges one for you.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Create the Foundry provider, and grant the gateway's identity access to the account
-az aigateway model-provider create -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" -n foundry-ai-endpoint \
-  --foundry-resource-id "$FOUNDRY_ID" -o none && echo "🔌 Provider foundry-ai-endpoint is ready"
+# Read the principal ID of the identity that the identity phase assigned
+PRINCIPAL_ID="$(az aigateway show -g "$MIG_RG" -n "$MIG_GATEWAY" --query identity.principalId -o tsv)"
+echo "👤 Gateway identity: $PRINCIPAL_ID"
 
-# Register the deployment that the model API served
-az aigateway model create -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" --provider-name foundry-ai-endpoint \
-  -n gpt-5-mini --deployment gpt-5-mini --foundry-resource-id "$FOUNDRY_ID" -o none &&
-  echo "🤖 Model gpt-5-mini is registered"
+# Give it the Foundry User role on the Foundry account, the command that prereq:foundry-rbac carries
+az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
+  --role "53ca6127-db72-4b80-b1b0-d745d6d5456d" --scope "$FOUNDRY_ID" -o none &&
+  echo "🔐 The gateway's identity has the Foundry User role on the Foundry account"
 
-# Let the plan check the model, then publish the alias that apps call
+# Record in journal.json that the role is granted
+migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the principal ID of the identity that the identity phase assigned
+$PRINCIPAL_ID = az aigateway show -g $MIG_RG -n $MIG_GATEWAY --query identity.principalId -o tsv
+Write-Host "👤 Gateway identity: $PRINCIPAL_ID"
+
+# Give it the Foundry User role on the Foundry account, the command that prereq:foundry-rbac carries
+az role assignment create --assignee-object-id $PRINCIPAL_ID --assignee-principal-type ServicePrincipal `
+  --role "53ca6127-db72-4b80-b1b0-d745d6d5456d" --scope $FOUNDRY_ID -o none
+if ($?) { Write-Host "🔐 The gateway's identity has the Foundry User role on the Foundry account" }
+
+# Record in journal.json that the role is granted
+migrate-apim apply --plan plan.json --inventory inventory.json --acknowledge prereq:foundry-rbac
+```
+</details> <!-- gh -->
+
+```text
+👤 Gateway identity: <principal-id>
+🔐 The gateway's identity has the Foundry User role on the Foundry account
+
+Acknowledged prereq:foundry-rbac: Grant the gateway identity data-plane access on each Foundry account
+  2 prerequisite(s) still outstanding: prereq:caller-rbac, prereq:name-collision
+```
+
+Skip this step and nothing stops you: the phases still read back as verified and the gateway reads as configured,
+but no call through it reaches the account.
+
+### Publish the model
+
+Three phases publish the model: `providers` registers the Foundry account as a model provider, `models` registers
+the deployment that the model API served, and `aliases` publishes the name that apps call. Rehearse each one, then
+execute it.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Rehearse, then create the Foundry provider
+migrate-phase providers && migrate-phase providers --execute
+
+# Rehearse, then register the deployment that the model API served
 migrate-phase models && migrate-phase models --execute
+
+# Rehearse, then publish the alias that apps call
 migrate-phase aliases && migrate-phase aliases --execute
 ```
 </details> <!-- gh -->
@@ -1082,88 +1170,128 @@ migrate-phase aliases && migrate-phase aliases --execute
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Create the Foundry provider, and grant the gateway's identity access to the account
-az aigateway model-provider create -g $MIG_RG --gateway-name $MIG_GATEWAY -n foundry-ai-endpoint `
-  --foundry-resource-id $FOUNDRY_ID -o none
-if ($?) { Write-Host "🔌 Provider foundry-ai-endpoint is ready" }
+# Rehearse, then create the Foundry provider
+migrate-phase providers
+if ($LASTEXITCODE -eq 0) { migrate-phase providers --execute }
 
-# Register the deployment that the model API served
-az aigateway model create -g $MIG_RG --gateway-name $MIG_GATEWAY --provider-name foundry-ai-endpoint `
-  -n gpt-5-mini --deployment gpt-5-mini --foundry-resource-id $FOUNDRY_ID -o none
-if ($?) { Write-Host "🤖 Model gpt-5-mini is registered" }
-
-# Let the plan check the model, then publish the alias that apps call
+# Rehearse, then register the deployment that the model API served
 migrate-phase models
 if ($LASTEXITCODE -eq 0) { migrate-phase models --execute }
+
+# Rehearse, then publish the alias that apps call
 migrate-phase aliases
 if ($LASTEXITCODE -eq 0) { migrate-phase aliases --execute }
 ```
 </details> <!-- gh -->
 
-The `models` phase finds the model that you registered, and the `aliases` phase publishes it under its name. An
-excerpt of the output:
+A rehearsal prints the command as it will run, quoted so that you can paste it, and the file it passes to
+`--foundry`. Read the payload before you execute: the provider calls the Foundry account's root endpoint, not the
+backend URL that API Management called, which ends in `/openai`, and it authenticates with the gateway's identity.
+An excerpt of the output:
 
 ```text
-🔌 Provider foundry-ai-endpoint is ready
-🤖 Model gpt-5-mini is registered
+Phase providers -- rehearsal (pass --execute to write)
+  planned          item:modelProvider/modelProvider-foundry-ai-endpoint
+                   foundry-ai-endpoint: dry run; not executed
+                   $ az aigateway model-provider create --subscription <subscription-id> -g rg-aigw-lab17mig --gateway-name aigw-contoso-<suffix> -n foundry-ai-endpoint --display-name foundry-ai-endpoint --kind Foundry --foundry '@<tempfile>' -o json
+                     --foundry @<tempfile> is:
+                       {
+                         "endpoint": "https://aigwsrc<suffix>.cognitiveservices.azure.com/",
+                         "resourceIds": [
+                           "/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.CognitiveServices/accounts/aigwsrc<suffix>"
+                         ],
+                         "authentication": {
+                           "kind": "ManagedIdentity",
+                           "managedIdentity": {
+                             "resource": "https://cognitiveservices.azure.com/"
+                           }
+                         }
+                       }
+
+Rehearsed providers. Nothing was written. Run the same phase with --execute to apply it.
+
+Phase providers -- EXECUTING
+  verified         item:modelProvider/modelProvider-foundry-ai-endpoint
+                   foundry-ai-endpoint: created and read back
+
+Phase providers complete. Next: models.
 
 Phase models -- EXECUTING
   verified         item:model/azure-openai/model/gpt-5-mini
-                   gpt-5-mini: already present with the desired state; apiFormat is not returned by a read and was not compared
+                   gpt-5-mini: created and read back; apiFormat is not returned by a read and was not compared
 
-Phase models complete. Next: providers.
-
-Phase aliases -- rehearsal (pass --execute to write)
-  planned          item:model/azure-openai/aliasNames
-                   gpt-5-mini: dry run; not executed
-                   $ az aigateway model-alias set --subscription <subscription-id> -g rg-aigw-lab17mig --gateway-name aigw-contoso-<suffix> -n gpt-5-mini --routing-name gpt-5-mini --backend-model {resource-id:/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>/workspaces/default/modelProviders/foundry-ai-endpoint/models/gpt-5-mini,priority:0,weight:100} -o json
+Phase models complete. Next: aliases.
 
 Phase aliases -- EXECUTING
   verified         item:model/azure-openai/aliasNames
                    gpt-5-mini: created and read back
 
-Phase aliases complete. Next: providers.
+Phase aliases complete. Next: toolServers.
 ```
 
-### Federate the MCP server
+Each execution reads the object back and says what it couldn't compare: a read doesn't return `apiFormat`, so the
+`models` phase reports that it didn't check that field.
+
+### Register the two MCP servers
+
+One phase, two steps: the passthrough and the projection, each by its own mapping.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Rehearse, then create the MCP server
+# Rehearse, then create both MCP servers
 migrate-phase toolServers && migrate-phase toolServers --execute
 
-# Check the MCP server on the gateway
-az aigateway mcp show -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" -n learn-mcp \
-  --query properties.provisioningState -o tsv
+# Read back the projected server: the contract it holds is not part of the answer
+az aigateway mcp show -g "$MIG_RG" --gateway-name "$MIG_GATEWAY" -n orders-mcp --query properties.endpoints
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Rehearse, then create the MCP server
+# Rehearse, then create both MCP servers
 migrate-phase toolServers
 if ($LASTEXITCODE -eq 0) { migrate-phase toolServers --execute }
 
-# Check the MCP server on the gateway
-az aigateway mcp show -g $MIG_RG --gateway-name $MIG_GATEWAY -n learn-mcp `
-  --query properties.provisioningState -o tsv
+# Read back the projected server: the contract it holds is not part of the answer
+az aigateway mcp show -g $MIG_RG --gateway-name $MIG_GATEWAY -n orders-mcp --query properties.endpoints
 ```
 </details> <!-- gh -->
 
 ```text
 Phase toolServers -- EXECUTING
-  failed           item:mcp/learn-mcp/registration
-                   learn-mcp: the object exists but does not match the desired state
+  verified         item:mcp/orders-mcp/registration
+                   orders-mcp: created and read back; its OpenAPI contract is write-only and was not read back
+  verified         item:mcp/learn-mcp/registration
+                   learn-mcp: created and read back
 
-Stopped in toolServers. The source APIM is untouched; the gateway is partially built.
-Succeeded
+Phase toolServers complete. Next: policies.
 ```
 
-The phase stops with an error although the server exists: migrate-apim 0.1.0 compares it with the shape that an
-older `az aigateway` returned ([#62](https://github.com/Azure/aigateway/issues/62)). `Succeeded` confirms the
-server, so go on with the next phase.
+`learn-mcp` passes through to the same Microsoft Learn server that API Management did, as a `kind: mcp` endpoint.
+For `orders-mcp` the step first asks API Management to export the OpenAPI contract of `orders-rest`, then sends
+that document inline as a `kind: openApi` source. The read-back shows the endpoint that holds it:
+
+```json
+[
+  {
+    "id": "fb07ce1fd8e74090bc3a374f495105dd",
+    "kind": "openApi",
+    "mode": "failClosed",
+    "namespace": "orders-mcp",
+    "openApi": {
+      "specSource": {
+        "type": "inline"
+      }
+    }
+  }
+]
+```
+
+The document itself isn't in the answer: the gateway stores it write-only. So the step says what it couldn't
+compare instead of implying that it checked the contract, and no read-back can tell you that the right document
+arrived. The tool list can, and **Verify** lists the tools of both servers through the gateway.
 
 ### Carry over the token limit and the keys
 
@@ -1195,16 +1323,16 @@ An excerpt of the output:
 
 ```text
 Phase policies -- EXECUTING
-  verified         item:policy/52c23f672ef3
+  verified         item:policy/ea1ffb3ae788
                    gpt-5-mini: created and read back; the source also set estimate-prompt-tokens=false, remaining-tokens-header-name=x-remaining-tokens, which the target has no equivalent for
 
-Phase policies complete. Next: providers.
+Phase policies complete. Next: keys.
 
 Phase keys -- EXECUTING
   verified         item:access/subscriptions
                    2/2 objects: master: already present with the desired state; ticket-app: created and read back
 
-Phase keys complete. Next: providers.
+Phase keys complete. No phases remain.
 ```
 
 The token limit is 5,000 tokens a minute for each identity, as decided. API Management's built-in all-access
@@ -1212,16 +1340,11 @@ subscription maps to the `master` key that every gateway has, and the `ticket-ap
 
 ### Check the migration status
 
-Acknowledge the Foundry role, which `az aigateway` granted when it created the provider. Your agent never
-acknowledges a prerequisite for you. Add `--preflight`: with migrate-apim 0.1.0, `--acknowledge` alone prints the
-status but doesn't record the acknowledgement in `journal.json`. Then print where the run is.
+Every phase has run. Print where the migration stands, and read the values that **Verify** uses.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Record in journal.json that the gateway's identity has its role on the Foundry account
-migrate-apim apply --plan plan.json --inventory inventory.json --preflight --acknowledge prereq:foundry-rbac
-
 # Print the state of each phase, from journal.json
 migrate-apim apply --plan plan.json --inventory inventory.json --status
 
@@ -1235,9 +1358,6 @@ echo "🌐 Migrated gateway: $MIG_URL"
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Record in journal.json that the gateway's identity has its role on the Foundry account
-migrate-apim apply --plan plan.json --inventory inventory.json --preflight --acknowledge prereq:foundry-rbac
-
 # Print the state of each phase, from journal.json
 migrate-apim apply --plan plan.json --inventory inventory.json --status
 
@@ -1253,25 +1373,33 @@ The `--status` run prints the preflight note, then:
 ```text
 Migration run
   target: /subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>
-  steps: 8 in the plan, 1 failed, 6 verified
+  steps: 9 in the plan, 9 verified
     gateway      complete   (1 steps)
     identity     complete   (1 steps)
-    providers    pending    (1 steps)
+    providers    complete   (1 steps)
     models       complete   (1 steps)
     aliases      complete   (1 steps)
-    toolServers  stopped    (1 steps) (rehearsed)
+    toolServers  complete   (2 steps)
     policies     complete   (1 steps)
     keys         complete   (1 steps)
-  stuck:
-    failed: item:mcp/learn-mcp/registration -- learn-mcp: the object exists but does not match the desired state
   acknowledged: prereq:foundry-rbac
+
+2 prerequisite(s) outside this tool were never acknowledged:
+  [azure-administrator] prereq:caller-rbac: Assign callers AI Gateway Models User / Tools User at the right scope
+  [migrate-apim] prereq:name-collision: Preflight the target name against Microsoft.ApiManagement/service
+Until they are done the gateway reads as configured and does not serve traffic.
+
+These objects exist. Whether the gateway serves traffic is a separate question:
+every check above is a management read-back, not a call through the gateway.
+Open it and see what the run provisioned:
+  https://ai.gateway.azure.com/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab17mig/providers/Microsoft.ApiManagement/aigateways/aigw-contoso-<suffix>/overview
 🌐 Migrated gateway: https://aigw-conto-<hash>.swedencentral-01.ai.gateway.azure.com
 ```
 
-The `providers` phase stays pending because you created the provider yourself, and `toolServers` shows the failed
-read-back. Every other phase is complete, and `acknowledged` lists the role. The other two prerequisites don't
-apply here: the sample's callers use a key, and every preflight checks the name. It stops the run if an API
-Management instance in the resource group has the gateway's name.
+Every phase is complete, every step read back, and `acknowledged` lists the Foundry role. The other two
+prerequisites stay outstanding, and neither applies to the sample: its callers use a gateway key rather than an
+Entra role, and the name check runs in every preflight. It stops the run if an API Management instance in the
+resource group has the gateway's name. **Verify** makes the call that no read-back can stand in for.
 
 </details> <!-- gh -->
 <!-- track: iac | Bicep -->
@@ -1295,14 +1423,19 @@ there, and nothing that you decided to leave behind.
 ### Review the reference template
 
 This is the template that the settled plan describes for the sample. It creates the gateway and its identity, the
-Foundry User role, the provider on the account's root endpoint, the model with its token limit, the alias, the MCP
-server, and the `ticket-app` key.
+Foundry User role, the provider on the account's root endpoint, the model with its token limit, the alias, the
+`learn-mcp` tool server, and the `ticket-app` key.
+
+It stops at the passthrough server. `orders-mcp` has no upstream URL to write down: its source is the OpenAPI
+contract that API Management exports, which the gateway takes inline, so a template can only carry it as a literal
+document or a parameter. The **Migrate directly** track exports it and sends it for you. If your agent's template
+declares `orders-mcp`, check where its contract comes from before you deploy it.
 
 <!-- include: infra/migrated-gateway.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/migrated-gateway.bicep`](infra/migrated-gateway.bicep)
 
-<details><summary>Show all 185 lines</summary>
+<details><summary>Show all 186 lines</summary>
 
 ```bicep
 // The infrastructure-as-code path of the migration: the AI Gateway that the settled plan.json describes for the
@@ -1316,8 +1449,9 @@ server, and the `ticket-app` key.
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
 // - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). Every gateway also has a
 //   built-in master key.
-// What stays out, as decided: the image generation operation stays on APIM (split), the x-caller-app header has
-// no equivalent (accept), and telemetry uses the gateway's built-in metrics (gateway-metrics-only).
+// What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
+// x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
+// (gateway-metrics-only).
 // Deploy it with "az deployment group create". It takes about 2 minutes.
 targetScope = 'resourceGroup'
 
@@ -1554,7 +1688,9 @@ you decided to leave behind.
 ### Review the configuration
 
 The reference configuration creates the resource group `rg-aigw-lab17-tf` with [lab 01's gateway
-module](../01-provision-gateway/terraform/gateway), then what the settled plan maps.
+module](../01-provision-gateway/terraform/gateway), then what the settled plan maps. Like the Bicep template, it
+covers the passthrough server only: `orders-mcp` takes its OpenAPI contract inline, so a configuration has to
+carry that document itself. The **Migrate directly** track exports it from API Management and sends it.
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
@@ -1595,7 +1731,7 @@ module "gateway" {
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/migrated-gateway.tf`](terraform/migrated-gateway.tf)
 
-<details><summary>Show all 152 lines</summary>
+<details><summary>Show all 153 lines</summary>
 
 ```tf
 # What the settled plan maps, written as Terraform:
@@ -1607,8 +1743,9 @@ module "gateway" {
 # - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 # - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
 # - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer)
-# What stays out, as decided: the image generation operation stays on APIM (split), the x-caller-app header has no
-# equivalent (accept), and telemetry uses the gateway's built-in metrics (gateway-metrics-only).
+# What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
+# x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
+# (gateway-metrics-only).
 locals {
   workspace_id         = "${module.gateway.gateway_id}/workspaces/default"
   foundry_user_role_id = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
@@ -1839,14 +1976,19 @@ if ($?) { Write-Host "📂 Migration folder: $(Get-Location)" }
 <!-- /tracks -->
 
 > **Checkpoint**
-> The new gateway has the model `gpt-5-mini` with its alias, the MCP server `learn-mcp`, and the key `ticket-app`.
-> API Management is unchanged and still serves the same calls.
+> The new gateway has the model `gpt-5-mini` with its alias, the tool server `learn-mcp`, and the key
+> `ticket-app`. On the **Migrate directly** track it also has `orders-mcp`. API Management is unchanged and still
+> serves the same calls.
 
 Before you move callers from API Management to the gateway, tell their owners what changes:
 
 - **The endpoint.** Model calls move from `https://<apim-name>.azure-api.net/openai/deployments/gpt-5-mini/...` to
   `<gateway-url>/default/models/openai/v1/...`, with `"model": "gpt-5-mini"` in the body. MCP clients move to
-  `<gateway-url>/default/toolservers/learn-mcp/mcp`, where each tool name starts with `learn-mcp_`.
+  `<gateway-url>/default/toolservers/<server>/mcp`.
+- **The tool names.** The gateway publishes a federated tool as `<namespace>_<tool>`, so `get_order` becomes
+  `orders-mcp_get_order` and `microsoft_docs_search` becomes `learn-mcp_microsoft_docs_search`. Every client that
+  names a tool has to use the new name. The base names survive, including the ones the gateway rebuilds from the
+  contract of a projected server.
 - **The credential.** No subscription key carries over: each caller gets its gateway key, or an Entra role.
 - **What stays behind.** Image generation stays on API Management. The token limit counts for each identity
   instead of each subscription, the `x-remaining-tokens` header is gone, and so is `x-caller-app`.
@@ -1961,14 +2103,24 @@ $body = @{ model = "gpt-5-mini"; messages = @(@{ role = "user"; content = "ping"
 
 Expect `HTTP 200` (`200` in PowerShell).
 
-### List the migrated MCP tools
+### List the tools of both migrated MCP servers
+
+One call for each server, which is how you check what no read-back can tell you: that the passthrough reaches its
+upstream, and that the projected server got the right contract. The second call needs `orders-mcp`, so run it only
+if you migrated directly: the reference templates of the other tracks create `learn-mcp` alone.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# List the tools of the migrated MCP server, and print their names
+# List the tools of the passthrough server, and print their names
 echo "🔌 Tools of learn-mcp on the migrated gateway:"
 curl -sS "$MIG_URL/default/toolservers/learn-mcp/mcp" -H "Authorization: Bearer $MIG_KEY" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep -o '"name":"[^"]*"'
+
+# List the tools of the projected server, which the gateway builds from the OpenAPI contract
+echo "🔌 Tools of orders-mcp on the migrated gateway:"
+curl -sS "$MIG_URL/default/toolservers/orders-mcp/mcp" -H "Authorization: Bearer $MIG_KEY" \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep -o '"name":"[^"]*"'
 ```
@@ -1977,10 +2129,17 @@ curl -sS "$MIG_URL/default/toolservers/learn-mcp/mcp" -H "Authorization: Bearer 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# List the tools of the migrated MCP server, and print their names
+# List the tools of the passthrough server, and print their names
 Write-Host "🔌 Tools of learn-mcp on the migrated gateway:"
 $body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 $response = Invoke-WebRequest -Method Post -Uri "$MIG_URL/default/toolservers/learn-mcp/mcp" `
+  -Headers @{ Authorization = "Bearer $MIG_KEY"; Accept = "application/json, text/event-stream" } `
+  -ContentType "application/json" -Body $body
+[regex]::Matches($response.Content, '"name":"[^"]*"').Value
+
+# List the tools of the projected server, which the gateway builds from the OpenAPI contract
+Write-Host "🔌 Tools of orders-mcp on the migrated gateway:"
+$response = Invoke-WebRequest -Method Post -Uri "$MIG_URL/default/toolservers/orders-mcp/mcp" `
   -Headers @{ Authorization = "Bearer $MIG_KEY"; Accept = "application/json, text/event-stream" } `
   -ContentType "application/json" -Body $body
 [regex]::Matches($response.Content, '"name":"[^"]*"').Value
@@ -1995,11 +2154,23 @@ Expect the three tools that `discover-tools` found in API Management, each with 
 "name":"learn-mcp_microsoft_docs_fetch"
 ```
 
+And the two tools that API Management projected from `orders-rest`:
+
+```text
+"name":"orders-mcp_get_order"
+"name":"orders-mcp_list_orders"
+```
+
+This is the proof that the contract arrived: the gateway read the OpenAPI document and built a tool for each
+operation. The names round-tripped, too. API Management called them `get_order` and `list_orders`, and the gateway
+derived the same base names from the contract rather than from the operation ids `get-order` and `list-orders`.
+
 <!-- /steps -->
 
 > **Checkpoint**
 > The direct call returns `200`, the app works, and no key can reach Git. If you migrated the sample, the migrated
-> gateway answers `200` and lists the three Microsoft Learn tools.
+> gateway answers `200` and lists the three Microsoft Learn tools, plus the two order tools on the
+> **Migrate directly** track.
 
 ## Go further
 

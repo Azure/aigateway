@@ -9,8 +9,9 @@
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
 // - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). Every gateway also has a
 //   built-in master key.
-// What stays out, as decided: the image generation operation stays on APIM (split), the x-caller-app header has
-// no equivalent (accept), and telemetry uses the gateway's built-in metrics (gateway-metrics-only).
+// What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
+// x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
+// (gateway-metrics-only).
 // Deploy it with "az deployment group create". It takes about 2 minutes.
 targetScope = 'resourceGroup'
 

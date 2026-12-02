@@ -69,8 +69,34 @@ Do not provision a gateway because someone asked whether a migration is possible
 `collect` is read-only and never reads a secret. If the operator has already named a subset, honour
 it; do not open by asking "the whole instance or just AI?".
 
-Check `collection.coverage` for `failed` entries before trusting the result. A failed read is an
-unknown, not an absence.
+**Read the inventory with `summary`, not by hand.** `collect` prints it at the end of its own run,
+on stderr; run the command again for an inventory collected in an earlier turn, or for your own once
+it has scrolled past.
+
+```
+migrate-apim summary inventory.json          # --format markdown to paste into a report
+```
+
+One call gives the service and its sku, every asset with the pattern it was detected as and its
+provider, model or tool counts, how many of the instance's APIs were inventoried and how many were
+not and why, the secret references and which are retrievable, and the policy surface by family.
+Rebuilding that with `jq` or `python3 -c` over `inventory.json` costs a dozen calls and hands the
+operator a worse answer.
+
+It dispatches on the artifact's `kind` and refuses one it does not read, so `summary plan.json` is
+the plan's view (§2) and never an empty instance. Nor is it the coverage check: a `failed` read
+appears under **Gaps in collection**, a `notCollected` one appears nowhere, so a summary with no
+such heading is not an inventory with no gaps.
+
+Check `collection.coverage` before trusting the result, for **two** statuses and not one. A
+`failed` read is an unknown, not an absence. A `notCollected` read is also an unknown — the tool
+skipped it deliberately, because APIM has no bulk read for it, and said so rather than letting
+silence read as "none exist". Operation policies are off by default for that reason, and on a real
+instance that is routinely over a hundred policy documents nobody has looked at.
+
+Neither is "clean". The plan raises an item for each, and the `notCollected` one names the
+`collect` flag that resolves it — re-collect and the decision rests on what those documents
+actually say, rather than on not having read them.
 
 The tool writes progress to stderr and results to stdout. Do not read stderr output as failure —
 some shells, PowerShell among them, present it as an error. Use the exit code. If a command does
@@ -79,8 +105,22 @@ fail, report its message as written rather than working around it: it names the 
 ## 2. Adapt the plan
 
 Every item arrives **proposed**, with a rationale and the options spelled out. `needs-decision`
-means "confirm or change this", not "the tool has no opinion". Read `plan.json`, then work through
-the unsettled items with `AskUserQuestion`.
+means "confirm or change this", not "the tool has no opinion".
+
+**Read the items with `summary`, not by hand.**
+
+```
+migrate-apim summary plan.json                     # counts, what is open, what is ready, prerequisites
+migrate-apim summary plan.json --unsettled         # every open item in full, in one call
+migrate-apim summary plan.json --item telemetry    # one item; any fragment naming exactly one
+```
+
+The detail is what you need to put an item to the operator: the question, why it is asked, what
+each option costs, which one the tool proposes, whether it is blocking, the evidence behind it, and
+the flags below that say it is not a question at all. Rebuilding that with `jq` or `python3 -c`
+over `plan.json` costs a call per field and loses the flags. Then work through the unsettled items
+one at a time, with whatever question tool your host exposes — names differ between hosts, so look
+at the tools you have. With none, ask in prose and wait for the answer before the next one.
 
 **Group by kind, ask one dependency-ready question at a time.** The plan already batches identical
 things — three identical rate limits are one item. Do not unbatch them.
@@ -115,6 +155,8 @@ produces no object is the plan telling you one is still missing:
 ```jsonc
 "decision": "split"                                    // most items
 "decision": {"value": "list-models", "models": ["gpt-4o", "gpt-5"]}   // names the catalogue
+"decision": {"value": "override",                      // what clients will send
+             "names": {"gpt-4o": "chat-fast"}}         // keyed by the proposed name
 "decision": {"kind": "OpenTelemetry",                  // where telemetry reports
              "openTelemetry": {"metricsEndpoint": "https://<app-insights-otlp>/v1/metrics"}}
 ```
@@ -126,6 +168,10 @@ produces no object is the plan telling you one is still missing:
 
 > An item needs a human only when the target cannot do something, or when the answer exists only in
 > a caller's head. **If the answer is derivable from APIM configuration, it is a collector bug.**
+
+`summary --item` and `--unsettled` mark them: **not a question** for `rulesGap`, `cannotAccept` and
+an item named in `plannerGaps`; **ask it differently** for `evidence.targetSupports` and
+`appliedByHand`.
 
 So: a provider you cannot identify, a dialect you cannot read, a tool list you did not fetch — these
 are engineering work on `migrate-apim`, not questions for the operator. An item carrying `rulesGap`
@@ -175,10 +221,11 @@ anything from APIM is the operator's decision after they have validated the new 
 do it, and do not offer to.
 
 **Make the TODO list before the first write.** `apply --preflight` prints the eight phases and
-asks for it: create one entry per phase, in that order, with whatever task tool your host gives
-you — `TodoWrite` in Claude Code. If you have none, say so once and print the checklist in every
-reply instead. A migration runs one phase per turn over many turns; the list is what holds it
-together, and the phase nobody is tracking is the phase that goes missing.
+asks for it: create one entry per phase, in that order, with whatever task tool your host
+exposes — names differ between hosts, so look at the tools you have rather than reaching for a
+particular one. If you have none, say so once and print the checklist in every reply instead. A
+migration runs one phase per turn over many turns; the list is what holds it together, and the
+phase nobody is tracking is the phase that goes missing.
 
 Every later `apply` run reprints the checklist with `>` on the phase being run. Tick your entries
 from what the tool printed, never from memory: its list is rebuilt from the journal, yours is not.
@@ -197,8 +244,11 @@ migrate-apim apply --plan plan.json --inventory inventory.json --next-phase --ex
 ```
 
 Start with `--preflight` and resolve everything blocking. Then **rehearse each phase before
-executing it** — a run without `--execute` prints the exact commands, which is what you show the
-operator. A rehearsal writes nothing and advances nothing, so rehearse the same phase you are about
+executing it** — a run without `--execute` prints the exact commands, quoted so they can be pasted
+and with the JSON behind each `@<tempfile>` printed under them, which is what you show the
+operator. Read that payload: the endpoint, the resource ids and the authentication mode are only
+there, and a credential in it shows as its reference id, never its value. A rehearsal writes
+nothing and advances nothing, so rehearse the same phase you are about
 to execute; `--execute` refuses a phase you have not. Phases are `gateway → identity → providers → models → aliases → toolServers → policies →
 keys`; run one per turn, report what it produced, and stop before the next.
 
@@ -212,6 +262,13 @@ no APIM key value crosses: every caller is re-keyed, which is a cutover task, no
 
 If a step comes back `mutationUnknown`, the write was accepted but its outcome could not be
 established. Do not retry it. Re-running the phase reconciles it by reading the target.
+
+If a step comes back `conflict`, **nothing was written**: an object of that name is already in the
+gateway and is not the one the plan asks for, and the step names the fields that diverge. Put those
+to the operator — correct the object, or settle the item and re-plan — then run the phase again.
+Never work around it by creating the object yourself: where the write is a create, repeating it
+either overwrites what is there or is refused for the name. Re-running a phase is always safe and
+is how it converges: objects already correct are reported `verified` and nothing is sent for them.
 
 Read what a phase prints, not just whether it failed. `unverified` means the write happened and
 could not be confirmed — report it as written, never as verified. A line marked `not performed`
@@ -231,10 +288,17 @@ yourself — the role name, its definition id and the scope are all decided ther
 
 - Show the command and say what it changes: which principal gets which role on which scope.
 - Get explicit agreement first. A role assignment is a privilege change, not a step in a checklist.
-- Never acknowledge a prerequisite to get past preflight. `--acknowledge` records that the work is
-  *done*, so acknowledging it yourself asserts something you have not established.
+- Acknowledge only a prerequisite you performed and verified in this session. `--acknowledge`
+  records that the work is *done*, so acknowledging one to get past preflight asserts something you
+  have not established — but recording one you just carried out and read back is what the flag is
+  for, and leaving it unacknowledged misreports finished work as outstanding. Say which of the two
+  you are doing.
 - Say when it failed and why. Lacking the permission to grant a role is a normal outcome and the
   operator needs to hear it, not a retry.
+- `--acknowledge <id>` records on its own; it needs no other flag, and an id the plan does not
+  raise is refused. The preflight note then lists what is outstanding and what is acknowledged. A
+  line marked `CONTRADICTED` is one acknowledged here that the live read says is not in place —
+  report the read, not the acknowledgement.
 - A grant made is part of the migration record: report it alongside what `apply` provisioned.
 
 Some prerequisites are not commands at all — Entra consent and private endpoint approval are
@@ -243,6 +307,12 @@ decisions someone makes in a portal. Do not simulate those.
 Never pass a secret as a scalar CLI flag; process arguments are visible. A `{"$secretRef": "..."}`
 placeholder is resolved from the inventory's retrieval recipe at apply time and written to a
 mode-`0600` file passed as `@path`.
+
+The same care applies to what you *read*. Several Azure reads hand you a credential whether you
+wanted one or not — `az monitor app-insights component create` and a plain ARM GET on the component
+both return a connection string containing an instrumentation key. Project the field you need
+(`--query properties.OTLPMetricsEndpoint`), not the whole resource, so the key never reaches your
+transcript.
 
 ## 4. Report honestly
 

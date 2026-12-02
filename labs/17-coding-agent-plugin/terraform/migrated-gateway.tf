@@ -7,8 +7,9 @@
 # - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 # - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
 # - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer)
-# What stays out, as decided: the image generation operation stays on APIM (split), the x-caller-app header has no
-# equivalent (accept), and telemetry uses the gateway's built-in metrics (gateway-metrics-only).
+# What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
+# x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
+# (gateway-metrics-only).
 locals {
   workspace_id         = "${module.gateway.gateway_id}/workspaces/default"
   foundry_user_role_id = "53ca6127-db72-4b80-b1b0-d745d6d5456d"

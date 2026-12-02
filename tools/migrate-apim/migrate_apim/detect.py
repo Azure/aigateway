@@ -592,5 +592,52 @@ def _mcp_pattern(props: dict[str, Any], api: dict[str, Any]) -> str:
     return "unconfigured"
 
 
+# The APIM API types whose definition the service will hand back as an OpenAPI
+# document. `ApiExport_Get` takes one of five formats and every one of them is a
+# `-link`; `openapi+json-link` is the OpenAPI 3.0 JSON one, and APIM composes it
+# from a REST API's operations. A `soap` API exports WSDL -- the format enum
+# says so outright -- and `websocket`, `graphql`, `grpc` and `odata` each
+# describe themselves in a schema language that is not OpenAPI. SOAP-to-REST is
+# not an exception: APIM types that API `http`, which is why this is a test on
+# the type and not on how the API was imported.
+#
+# Written as a set of one so the claim is where it can be corrected: a release
+# that exported OData as OpenAPI would add a word here and nothing else moves.
+OPENAPI_EXPORTABLE_API_TYPES = frozenset({"http"})
+
+# Every value `projected_contracts` can return, for the same reason
+# `MCP_PATTERNS` is written down: a rule matching on a word outside this set
+# could never be selected, and `compile` checks the rules against it.
+PROJECTED_CONTRACTS = ("available", "partial", "unavailable")
+
+
+def projected_contracts(asset: dict[str, Any]) -> str | None:
+    """Whether the REST contracts behind a projected MCP server can be had.
+
+    Null for a server that projects nothing -- a passthrough proxies an MCP
+    upstream and has no contract to export -- so a rule narrowing on this says
+    nothing about one. For a projection it is the difference between a server
+    that has an AI Gateway target and one that has none: the target takes an
+    OpenAPI document as a tool-server source, and `unavailable` means APIM holds
+    no document to give for any of them.
+
+    A projection naming no source API at all answers `unavailable` rather than
+    null, because the answer to "can the contract be had" is no either way. It
+    happens when a tool's `operationId` names no API this collection can parse,
+    and reading it as null would leave that projection matching no rule which
+    pins this -- a server dropped from the plan in silence, which is the one
+    outcome worse than a server reported as unmigratable.
+    """
+    if asset.get("pattern") != "toolProjection":
+        return None
+    sources = asset.get("openApiSources") or []
+    if not sources:
+        return "unavailable"
+    exportable = [bool(source.get("exportable")) for source in sources]
+    if all(exportable):
+        return "available"
+    return "partial" if any(exportable) else "unavailable"
+
+
 def matches_any(value: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(value or "", pattern) for pattern in patterns)
