@@ -252,6 +252,39 @@ class TestPolicyMapping:
             "identity", "ipAddress", "identity+ipAddress", "pooled"
         }
 
+    def test_a_condition_the_planner_does_not_implement_is_refused(self):
+        """Not ignored, which is how the rule came to be inert in the first place.
+
+        `compile` is the gate for the bundled rules, but `plan --rules` can be
+        pointed at a file that never compiled, and silence there would put the
+        defect back one layer down: the element would keep the stronger verdict
+        and nothing would say why.
+        """
+        from migrate_apim.capability import CapabilityError
+
+        rule = {"verdict": "native", "partialWhen": {"inUnconditionalSection": True},
+                "partial": {"rationale": "Lossy."}}
+        with pytest.raises(CapabilityError) as caught:
+            plan_mod._apply_partial_when(rule, {"path": "inbound/ip-filter[1]", "attributes": {}})
+        assert "inUnconditionalSection" in str(caught.value)
+
+    def test_every_implemented_condition_can_demote_on_its_own(self):
+        """Any one of them, because requiring all would let an element that
+        trips a single condition read as cleanly mapped."""
+        trips = {
+            "attributeIsExpression": ("counter-key", {"attributes": {"counter-key": "@(1)"}}),
+            "hasExpression": (True, {"expressionIds": ["e1"]}),
+            "underConditional": (True, {"path": "inbound/choose[1]/when[1]/set-backend-service[1]"}),
+        }
+        # Driven by the declaration, so a condition added without a case here
+        # fails rather than going untested.
+        assert set(trips) == set(plan_mod.PARTIAL_WHEN_CONDITIONS)
+        for name, (value, element) in trips.items():
+            rule = {"verdict": "native", "partialWhen": {name: value},
+                    "partial": {"rationale": "Lossy."}}
+            assert plan_mod._apply_partial_when(rule, element)["verdict"] == "partial", name
+            assert plan_mod._apply_partial_when(rule, {"attributes": {}})["verdict"] == "native", name
+
     def test_policies_with_no_target_become_an_accepted_loss(self, plan):
         elements = {
             i["evidence"]["element"] for i in plan["items"]

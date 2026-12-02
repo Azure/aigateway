@@ -538,8 +538,80 @@ def check_policy_vocabulary(rules: dict[str, Any], out: Compilation) -> None:
         )
 
 
+def check_partial_when_conditions(rules: dict[str, Any], rules_schema: dict[str, Any],
+                                  out: Compilation) -> None:
+    """Every `partialWhen` condition has to be one the planner implements.
+
+    `partialWhen` was the one part of the rules vocabulary with two independent
+    declarations and no join between them. The schema's `$defs.partialWhen`
+    decides which condition names are *legal*; `plan._PARTIAL_WHEN` decides
+    which ones *do* anything. `capability._POLICY_FIELDS` names `partialWhen`
+    among the fields a site reads, which is enough for `rule-field-unread` --
+    the field is read, and the condition names inside it were examined by
+    nothing.
+
+    So a condition added to the schema and written on a rule, with the predicate
+    forgotten, passed every gate and never fired: the element kept the stronger
+    verdict while the rule existed to say the mapping was lossy. Nothing could
+    catch it in a test either, because an inert rule has no behaviour to pin --
+    renaming the one condition that existed failed two tests, adding one that
+    never existed failed none. It is decidable here instead, offline, from
+    committed data.
+
+    Both directions against the schema, because each is a different mistake.
+    A key the schema allows and nothing implements is the inert rule waiting to
+    be written, and catching it as the schema is edited is cheaper than catching
+    it as the rule is. A condition implemented and not allowed is the opposite
+    failure: the rule that would use it is rejected for naming something that
+    works.
+    """
+    implemented = set(_plan.PARTIAL_WHEN_CONDITIONS)
+    declared = set(
+        ((rules_schema.get("$defs") or {}).get("partialWhen") or {}).get("properties") or {}
+    )
+    written = sum(
+        len(rule.get("partialWhen") or {})
+        for section in _SELECTED_SECTIONS for rule in rules.get(section) or []
+    )
+    out.cover(
+        f"{len(implemented)} partialWhen conditions the planner implements: the same set "
+        f"rules.schema.json allows, and each of the {written} a rule demotes on"
+    )
+
+    for section in _SELECTED_SECTIONS:
+        for rule in rules.get(section) or []:
+            for name in sorted(set(rule.get("partialWhen") or {}) - implemented):
+                out.error(
+                    "partial-when-implemented",
+                    f"{section} {_rule_label(rule)}: demotes on {name!r}, which "
+                    f"`plan._apply_partial_when` does not implement, so the condition never "
+                    f"holds and the element keeps the stronger verdict this rule exists to "
+                    f"take away. Implemented: {sorted(implemented)}.",
+                )
+
+    for name in sorted(declared - implemented):
+        out.error(
+            "partial-when-implemented",
+            f"rules.schema.json allows partialWhen {name!r}, which "
+            f"`plan._apply_partial_when` does not implement. A rule naming it would validate "
+            f"and never fire. Give `plan._PARTIAL_WHEN` the predicate, or drop the key.",
+        )
+    for name in sorted(implemented - declared):
+        out.error(
+            "partial-when-declared",
+            f"`plan._apply_partial_when` implements partialWhen {name!r}, which "
+            f"rules.schema.json does not allow, so a rule naming a condition that works is "
+            f"rejected for its shape. Add it to $defs.partialWhen.properties.",
+        )
+
+
 def _inventory_schema() -> dict[str, Any]:
     path = Path(__file__).resolve().parent.parent / "schemas" / "inventory.schema.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _rules_schema() -> dict[str, Any]:
+    path = Path(__file__).resolve().parent.parent / "schemas" / "rules.schema.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -1009,6 +1081,7 @@ def compile_contract(
     check_rules(catalog, rules, out)
     check_where_operators(rules, out)
     check_policy_vocabulary(rules, out)
+    check_partial_when_conditions(rules, _rules_schema(), out)
     check_fragment_dispositions(rules, out)
     check_subjects_have_rules(rules, out)
     check_paths_are_fields(rules, _inventory_schema(), out)

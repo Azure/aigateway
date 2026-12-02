@@ -359,7 +359,15 @@ def _plan(args: argparse.Namespace) -> int:
             print(f"error: existing plan at {args.output} is not valid JSON: {exc}", file=sys.stderr)
             return 1
 
-    document = build_plan(inventory, capabilities, previous=previous, target=args.target)
+    try:
+        document = build_plan(inventory, capabilities, previous=previous, target=args.target)
+    except CapabilityError as exc:
+        # The planner refuses rules it cannot execute -- a `partialWhen`
+        # condition it does not implement is the one case today. Reported like
+        # every other capability-data failure in this command rather than as a
+        # traceback, because `--rules` is how a file that never compiled gets here.
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     if not (document.get("target") or {}).get("resourceId"):
         # Said here rather than discovered at preflight: every phase needs it,
         # and the id is not something to guess at the point of writing.
