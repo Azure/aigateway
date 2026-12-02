@@ -849,6 +849,46 @@ def render_phases(
     return lines
 
 
+def render_stopped(journal: dict[str, Any], steps: list[Any], phase: str) -> list[str]:
+    """What `--phase` can still reach after a phase stopped, and nothing more.
+
+    `Executor.next_phase` returns the first phase that has steps and is not
+    complete, and completeness is derived from the journal rather than stored.
+    A phase that stopped on a stuck step is never complete, so `--next-phase`
+    hands that same phase back on every run, for as long as the cause stands.
+    That is the right answer and has to stay one -- re-running the phase is how
+    a fix is confirmed, and passing over a stop would turn a stop into a shrug.
+    What was missing is that nothing said so, so the repeat read as the tool
+    being out of moves: the lab that found this worked the rest of its run out
+    by naming every later phase to `--phase` by hand.
+
+    So this names what is reachable and stops short of advising it. The phases
+    are an order, not a list: a later one may name an object this phase was to
+    create, and whether it can run before the stop is cleared depends on
+    whether that object is there -- a question about the gateway, which nothing
+    in the plan answers. Nothing is printed when no later phase has steps,
+    because then the repeat is the whole truth.
+    """
+    from .apply import PHASES
+
+    later = [name for name in phases_remaining(journal, steps)
+             if PHASES.index(name) > PHASES.index(phase)]
+    if not later:
+        return []
+    # Wrapped rather than written as fixed lines: which phases are named varies
+    # with the plan and with how far the run got, so where the breaks fall
+    # cannot be written down. `_wrap` is the one that leaves `--next-phase`
+    # whole -- the default breaks it at the hyphen into a flag nobody can type.
+    return _wrap(
+        f"--next-phase returns {phase} until it completes: a stopped phase is re-run to "
+        f"confirm a fix, not passed over. --phase can still name the phases after it that "
+        f"have steps: {', '.join(later)}. Each may name an object {phase} was to create, so "
+        "whether it can run before this is settled depends on whether that object is already "
+        "there.",
+        92,
+    )
+
+
 def render_journal(journal: dict[str, Any], steps: list[Any],
                    plan: dict[str, Any] | None = None) -> str:
     """Where the run is: phases done, steps verified, anything stuck."""

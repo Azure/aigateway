@@ -617,6 +617,12 @@ def _apply(args: argparse.Namespace) -> int:
             print(line, file=sys.stderr)
         print(f"\nStopped in {phase}. The source APIM is untouched; the gateway is partially built.",
               file=sys.stderr)
+        # Said where the stop is reported rather than where `--next-phase`
+        # resolves, because this block is what a re-run prints too: the operator
+        # is told on the first stop and again every time the phase comes back,
+        # which is exactly when they are deciding whether the run is over.
+        for line in summary_mod.render_stopped(journal, steps_for(plan), phase):
+            print(line, file=sys.stderr)
         return 1
     if not args.execute:
         # A rehearsal changed nothing, so saying "complete" would overstate it.
