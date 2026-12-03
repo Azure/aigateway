@@ -5,7 +5,8 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+# API-key clients: set AI_GATEWAY_API_KEY instead of AI_GATEWAY_TOKEN.
 #   ./call-tool.ps1 [-Server learn] [-Tool <tool-name>] [-Arguments '<json-object>']
 #
 # Examples:
@@ -19,11 +20,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if ($env:AI_GATEWAY_TOKEN -and $env:AI_GATEWAY_API_KEY) {
+  throw 'Set AI_GATEWAY_TOKEN for Entra ID or AI_GATEWAY_API_KEY for an API-key client, not both.'
+}
+$credential = if ($env:AI_GATEWAY_TOKEN) { $env:AI_GATEWAY_TOKEN } else { $env:AI_GATEWAY_API_KEY }
+if (-not $credential) { throw 'Set $env:AI_GATEWAY_TOKEN to a gateway-audience Entra token' }
 $toolArguments = $Arguments | ConvertFrom-Json -AsHashtable
 if ($toolArguments -isnot [System.Collections.IDictionary]) { throw '-Arguments must be a JSON object.' }
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/$Server/mcp"
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY"; Accept = 'application/json, text/event-stream' }
+$headers = @{ Authorization = "Bearer $credential"; Accept = 'application/json, text/event-stream' }
 
 function Get-Body($Response) {
   if ($Response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Response.Content) } else { [string]$Response.Content }

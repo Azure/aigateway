@@ -1,7 +1,8 @@
-# One runtime API key for each caller in api_key_names. Each key is a separate caller identity in metrics and logs,
-# and the gateway generates its primary and secondary values, so they never reach the Terraform state. Rotation and
-# suspension are operations, not configuration: terraform apply keeps each key's values and state. Removing a name
+# One runtime API key for each caller in api_key_names. Each key has an identifier in metrics and logs,
+# and the gateway generates its single value, so it never reaches the Terraform state. Regeneration and
+# suspension are operations, not configuration: terraform apply keeps each key's value and state. Removing a name
 # from the list deletes that key.
+# Prerequisite: a gateway Owner has enabled key-based access. This API version cannot declare that setting.
 resource "azapi_resource" "api_keys" {
   for_each = toset(var.api_key_names)
 

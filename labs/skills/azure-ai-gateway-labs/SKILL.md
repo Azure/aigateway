@@ -110,8 +110,8 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies (`az aigateway policy`, which
   keeps the other policies), telemetry exporters (`az aigateway telemetry-exporter`), API keys, and MCP servers
   (`mcp update --versions`, `--allow-list`, `--block-list`, and `--policies` for agent hooks).
-  `az aigateway create` takes no `--sku`, secrets come from `api-key list-secrets`, rotation uses
-  `api-key regenerate --key-type primary|secondary`, `api-key update --state suspended|active` pauses a key, and
+  `az aigateway create` takes no `--sku`, secrets come from `api-key list-secrets --query primaryKey`, regeneration uses
+  `api-key regenerate --key-type primary` (`regeneratePrimaryKey`), `api-key update --state suspended|active` pauses a key, and
   `model-alias set` creates an alias or updates the existing one. `--token-counter-key` takes one or more values,
   such as `Identity IPAddress`. `model-provider update --foundry` and `--custom` merge a partial JSON value into the
   provider's settings, and `mcp update --versions` and `--endpoints` change only what you pass, while `--policies`
@@ -150,11 +150,25 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   think by default, so read the `text` blocks in `content` and leave headroom in `max_tokens`.
 - MCP tools: `<runtime URL>/default/toolservers/<name>/mcp`. Federated tools are named `<namespace>_<tool>`, for
   example `learn_microsoft_docs_search`.
-- Runtime auth for models and MCP tools: a runtime API key as `Authorization: Bearer <key>` or `api-key: <key>`
-  (one of them; both answer `400`), or a Microsoft Entra token as a bearer token. With an OpenAI SDK, pass the key as
-  the client's API key; with an Anthropic SDK, pass it as the auth token, because `x-api-key` answers `401`.
+- Default runtime auth for models and MCP tools: Microsoft Entra ID with least-privilege Azure RBAC on the alias
+  or tool server. Use AI Gateway Models User for models and AI Gateway Tools User for MCP. Delegated users request
+  `https://ai.gateway.azure.com/Data.All`; managed identities request `https://ai.gateway.azure.com/.default`.
+  Send the token as `Authorization: Bearer <token>` and use a token provider to refresh it in applications.
   With `publicNetworkAccess: Disabled`, runtime calls from the internet answer `403`. The backend subnet stays
   editable after creation (`properties.backend.subnet`, `null` removes it).
+
+- **API-key clients:** for labs explicitly teaching key-based clients, send the named app key as
+  `Authorization: Bearer <key>` or `api-key: <key>` (one header, not both). Keys grant gateway-wide access, not
+  asset-scoped RBAC. With an OpenAI SDK, pass the key as the client's API key; with an Anthropic SDK, pass it as
+  the auth token, because `x-api-key` answers `401`.
+  A gateway Owner enables key-based access first and acknowledges the static-key risks. Phase 2's
+  `properties.disableLocalAuth` controls all key access, defaults to `true` for new gateways, and initializes to
+  `false` for existing gateways. Only an Owner can change it, subject to Azure Policy. The current gateway API
+  and CLI do not expose this control: never invent template properties or CLI flags. Each named key has one
+  value; use **Regenerate key**, not a secondary-key workflow. Disabled runtime key calls return a non-disclosing
+  `401` with OTel audit reason `KeyAuthenticationDisabled`; authorized create/update, `listSecrets`, and regeneration
+  return `409 LocalAuthDisabled`. Metadata reads and deletion remain available. Policy-denied enablement returns
+  `403 RequestDisallowedByPolicy`. Default-disabled end-to-end checks await Phase 2 availability.
 - Inbound private endpoints (group ID `Gateway`) need access for the subscription; until then, creating one fails
   with `SubscriptionNotRegisteredForFeature`. With access, the gateway approves them automatically
   ("Automatically approved by AI Gateway."). The private DNS zone is the one in
@@ -267,7 +281,7 @@ Each entry shows the level, time, tracks, and the labs it needs.
 - **⚡** [Your first model call in 5 minutes](https://azure.github.io/aigateway/labs/quickstart/index.md) `quickstart` (Beginner, 5 min · Portal, CLI, Bicep, Terraform): Learn the building blocks of Azure AI Gateway, create a gateway with a Microsoft Foundry model in the portal, the Azure CLI, Bicep with azd, or Terraform, and make your first model call, all in about five minutes.
 - **00** [How Azure AI Gateway works](https://azure.github.io/aigateway/labs/00-how-ai-gateway-works/index.md) `00-how-ai-gateway-works` (Beginner, 20 min · Portal): A 20-minute visual tour of Azure AI Gateway. Follow one request through the gateway, meet models, aliases, MCP servers, policies, and identities, and pick the learning path that fits your role.
 - **01** [Provision your AI Gateway](https://azure.github.io/aigateway/labs/01-provision-gateway/index.md) `01-provision-gateway` (Beginner, 15 min · Portal, CLI, Bicep, Terraform, Notebook): Create the shared Azure AI Gateway that your apps and agents will call, from the AI Gateway portal, the Azure CLI, Bicep and azd, or Terraform, then take a guided tour of the portal.
-- **02** [Publish a Foundry model and make your first call](https://azure.github.io/aigateway/labs/02-first-model-call/index.md) `02-first-model-call` (Beginner, 25 min · Portal, CLI, Bicep, Terraform, Code, Notebook · needs 01): Publish a Microsoft Foundry model deployment through your gateway with its managed identity, create a runtime API key, try the model in the Catalog playground, and call it from curl, PowerShell, Python, TypeScript, and C#.
+- **02** [Publish a Foundry model and make your first call](https://azure.github.io/aigateway/labs/02-first-model-call/index.md) `02-first-model-call` (Beginner, 25 min · Portal, CLI, Bicep, Terraform, Code, Notebook · needs 01): Publish a Foundry model and call it with Microsoft Entra ID and alias-scoped RBAC. Separate API-key client exercises cover named keys, SDK samples, and infrastructure as code.
 
 ### Models & routing
 
@@ -296,7 +310,7 @@ Each entry shows the level, time, tracks, and the labs it needs.
 
 ### Security & identity
 
-- **10** [Issue and rotate runtime API keys](https://azure.github.io/aigateway/labs/10-api-keys/index.md) `10-api-keys` (Beginner, 15 min · Portal, CLI, Bicep, Terraform · needs 01): Give every app its own runtime API key, keep the value out of your code, rotate it without downtime with the primary and secondary values, revoke a leaked key, and see usage and cost per key in Monitoring.
+- **10** [Issue and regenerate runtime API keys](https://azure.github.io/aigateway/labs/10-api-keys/index.md) `10-api-keys` (Beginner, 15 min · Portal, CLI, Bicep, Terraform · needs 01): After a gateway Owner enables key-based access, create one named key per app, keep its single value out of code, regenerate or revoke it, and see usage and cost per key in Monitoring.
 - **11** [Go keyless with Microsoft Entra ID and RBAC](https://azure.github.io/aigateway/labs/11-entra-rbac/index.md) `11-entra-rbac` (Intermediate, 45 min · Portal, CLI, Bicep, Code, Terraform, Notebook · needs 02): Replace shared gateway API keys with Microsoft Entra ID tokens. Grant users, groups, apps, and managed identities an AI Gateway runtime role on all assets, a model alias, or an MCP server, call models from the playground, curl, Python, TypeScript, and C# with no secret in code, and grant management access separately with the control-plane roles.
 - **12** [Call backends with managed identities](https://azure.github.io/aigateway/labs/12-backend-identity/index.md) `12-backend-identity` (Intermediate, 20 min · Portal, CLI, Bicep, Terraform · needs 02): Let the gateway reach Microsoft Foundry with a managed identity instead of stored keys. Check the system-assigned identity, then create a user-assigned identity you can share across gateways, grant it Foundry User, attach it, and point a model provider at it from the portal, the Azure CLI, Bicep, or Terraform.
 

@@ -1,7 +1,10 @@
 // Azure AI Gateway quick start, deployed with "azd up".
 // Creates the resource group rg-<environment name> and everything in resources.bicep, then hands the gateway URL,
-// the alias, and the gateway resource ID to azd as environment values. The runtime API key is never an output.
+// the alias, and the gateway resource ID to azd as environment values. Runtime callers use Entra ID.
 targetScope = 'subscription'
+
+@description('API-key clients only: create or retain app-first-call after an Owner enables key-based access. This does not enable it. Defaults to Entra ID.')
+param createApiKey bool = false
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
 @minLength(1)
@@ -37,6 +40,7 @@ module resources 'resources.bicep' = {
     foundryName: 'aigw${suffix}'
     modelName: modelName
     modelVersion: modelVersion
+    createApiKey: createApiKey
   }
 }
 

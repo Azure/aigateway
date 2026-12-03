@@ -47,7 +47,7 @@ export const provisioning = () => svgDoc('provisioning', {
 
 export const quickstart = () => svgDoc('quickstart', {
   title: 'Azure AI Gateway quick start',
-  desc: 'Step 1: in the AI Gateway portal, with the Azure CLI in Azure Cloud Shell, or with a Bicep template and azd up, you create an AI Gateway, a Foundry model deployment, a Foundry model provider that signs in with the gateway managed identity, an alias, and a runtime API key. Step 2: your app sends a request with the key to the gateway runtime URL. The gateway checks the key, routes the alias to the backend model, and calls Foundry with its managed identity. Without a key the gateway returns 401 and the request never reaches Foundry.',
+  desc: 'Create a gateway, a Foundry deployment, a provider using the gateway managed identity, and an alias. Grant the caller AI Gateway Models User on the alias. The caller sends an Entra token; the gateway validates it, authorizes the alias through Azure RBAC, routes the request, and calls Foundry with its own managed identity.',
   h: 468,
   body: () => {
     let o = zone(16, 20, 928, 192, '1 · Set up once · portal, Azure CLI, or azd', { ic: 'clock', tone: 'azure' });
@@ -55,18 +55,18 @@ export const quickstart = () => svgDoc('quickstart', {
     o += box(32, 104, 260, 44, { t: 'Azure CLI', s: 'paste into Azure Cloud Shell', icon: 'terminal', tone: 'azure' });
     o += box(32, 156, 260, 44, { t: 'Bicep + azd', s: 'one azd up, Cloud Shell or local', icon: 'code', tone: 'azure' });
     [74, 126, 178].forEach((y) => { o += arrow(`M294 ${y} C312 ${y} 310 114 326 114`, { tone: 'azure' }); });
-    [['sparkle', 'AI Gateway', 'Standard SKU'], ['models', 'Foundry model', 'gpt-5-mini'], ['plug', 'Provider', 'managed identity'], ['route', 'Alias', 'gpt-5-mini'], ['key', 'Runtime key', 'app-first-call']]
+    [['sparkle', 'AI Gateway', 'Standard SKU'], ['models', 'Foundry model', 'gpt-5-mini'], ['plug', 'Provider', 'managed identity'], ['route', 'Alias', 'gpt-5-mini'], ['user', 'Caller role', 'alias-scoped RBAC']]
       .forEach(([ic, l, sub], i) => { o += node(360 + i * 135, 86, ic, l, { sub, tone: i === 1 ? 'azure' : 'violet' }); });
     o += zone(16, 228, 928, 224, '2 · Call the model · seconds', { ic: 'bolt', tone: 'violet' });
     o += node(90, 312, 'app', 'Your app', { tone: 'azure', sub: 'curl or OpenAI SDK', accent: false });
     o += zone(176, 264, 560, 172, 'AI Gateway', { gw: true, ic: 'sparkle' });
-    o += node(276, 312, 'key', 'Check the key', { sub: 'Bearer key' });
+    o += node(276, 312, 'user', 'Authorize caller', { sub: 'Entra ID + RBAC' });
     o += node(456, 312, 'route', 'Route the alias', { sub: 'gpt-5-mini → model' });
     o += node(636, 312, 'lock', 'Managed identity', { sub: 'Foundry User role' });
     o += node(860, 312, 'models', 'Foundry', { tone: 'azure', sub: 'gpt-5-mini deployment', accent: false });
     o += arrow('M120 340 H244', { tone: 'azure' }) + arrow('M306 340 H424') + arrow('M486 340 H604') + arrow('M666 340 H828', { tone: 'azure' });
-    o += label(182, 332, 'POST + key') + label(747, 332, 'Entra token');
-    o += pill(276, 406, '401 without a key', { tone: 'red', anchor: 'middle' });
+    o += label(182, 332, 'Entra token') + label(747, 332, 'Entra token');
+    o += pill(276, 406, '403 without a role', { tone: 'red', anchor: 'middle' });
     o += pill(860, 406, '200 · the reply', { tone: 'green', anchor: 'middle' });
     return o;
   },
