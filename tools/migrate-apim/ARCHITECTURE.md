@@ -121,23 +121,28 @@ The catalog says what the tool intends to call; the snapshot says what exists. `
 
 ## Subscription keys and caller identity
 
-The planner never turns APIM's built-in master subscription into a gateway API key.
-It recognizes the source resource name or subscription ID, not the display name or
-service-wide scope. The same check rejects master targets in older plans during
-preflight and in the key command builder, so migration cannot recreate the global
-all-access key when API built-in keys are disabled. The explicit per-consumer-key
-option still creates fresh keys for ordinary subscriptions.
+Microsoft Entra ID is the default authentication for runtime callers. The planner
+proposes `entra-rbac` first, explains that it creates no API keys, and produces no
+key targets when the operator accepts it. This path works with API built-in keys
+disabled.
 
 `prereq:caller-rbac` is the manual identity cutover boundary. An operator must supply
 each caller's Entra object ID, principal type, and least-privilege model/alias or
 tool-server scopes, then assign runtime roles and verify the callers using tokens.
-APIM's shared master credential cannot identify its consumers. No catalog capability
+APIM's shared credentials cannot identify their consumers. No catalog capability
 is claimed for automatic identity discovery or caller role-assignment apply.
 
-Configuration phases and caller cutover remain separate. A master-only inventory
-produces no key targets, so the keys phase completes normally without a skip or
-journal override. It does not acknowledge the caller prerequisite or prove runtime
-access. Callers without an identity mapping remain on APIM until that work is done.
+Configuration phases and caller cutover remain separate. Run every phase in order,
+including the empty keys phase on the default path, without a skip or journal
+override. Configuration completion does not acknowledge the caller prerequisite or
+prove runtime access. Callers without an identity mapping remain on APIM until that
+work is done.
+
+`gateway-key-per-consumer` is an explicit opt-in for non-Entra clients only. It
+creates fresh gateway-wide keys for ordinary subscriptions, never APIM's built-in
+master subscription. The planner recognizes master by source resource name or
+subscription ID, not display name or service-wide scope. Preflight and the key
+command builder reject master targets in older plans as well.
 
 ## The Version Contract
 

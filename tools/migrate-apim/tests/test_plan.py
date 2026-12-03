@@ -1758,10 +1758,37 @@ class TestFactsADecisionHasToCarry:
 
 
 class TestKeysAreOnlyMadeWhenAsked:
-    def test_entra_rbac_creates_no_keys(self, plan):
-        item = next(i for i in plan["items"] if i.get("capabilityId") == "key.create")
+    @pytest.mark.parametrize("subscription_names", [
+        ["team-a"], ["master"], ["team-a", "master"],
+    ])
+    def test_the_default_and_accepted_proposal_create_no_key_steps(
+        self, inventory, capabilities, subscription_names
+    ):
+        source = copy.deepcopy(inventory)
+        source["apim"]["subscriptions"] = [
+            s for s in source["apim"]["subscriptions"] if s["name"] in subscription_names
+        ]
+        first = build_plan(source, capabilities)
+        [item] = items_of(first, "subscriptions")
         assert item["proposal"] == "entra-rbac"
+        assert item["options"][0]["value"] == "entra-rbac"
+        assert "no keys" in item["options"][0]["consequence"]
         assert not (item.get("target") or {}).get("objects")
+        assert not [s for s in apply_mod.steps_for(first) if s.capability_id == "key.create"]
+        item["status"] = "adapted"
+        item["decision"] = item["proposal"]
+        accepted = build_plan(source, capabilities, previous=first)
+        [item] = items_of(accepted, "subscriptions")
+        assert item["status"] == "adapted"
+        assert not (item.get("target") or {}).get("objects")
+        assert not [s for s in apply_mod.steps_for(accepted) if s.capability_id == "key.create"]
+
+    def test_key_choice_is_an_explicit_non_entra_exception(self, plan):
+        [item] = items_of(plan, "subscriptions")
+        option = next(o for o in item["options"] if o["value"] == "gateway-key-per-consumer")
+        assert "non-Entra" in option["consequence"]
+        assert "gateway-wide" in option["consequence"]
+        assert "master" in option["consequence"]
 
     def test_a_key_per_consumer_excludes_the_builtin_master(self, inventory, capabilities):
         import copy
@@ -1816,8 +1843,8 @@ class TestKeysAreOnlyMadeWhenAsked:
         assert "--scope <model-or-alias-resource-id>" in commands[0]["command"]
         assert "AI Gateway Tools User" in commands[1]["command"]
         assert "--scope <tool-server-resource-id>" in commands[1]["command"]
-        assert "master" in prereq["detail"]
         assert "cannot identify" in prereq["detail"]
+        assert prereq["detail"].startswith("Use Microsoft Entra ID for runtime callers.")
         assert "before acknowledging" in prereq["detail"]
         assert "configuration" in prereq["detail"].lower()
 

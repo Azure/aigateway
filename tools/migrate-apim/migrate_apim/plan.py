@@ -2302,15 +2302,15 @@ class PlanBuilder:
             ],
             "summary": "Supply caller identities and least-privilege model/tool scopes for Entra RBAC",
             "detail": (
-                "APIM's built-in master (all-access) subscription is never recreated as an API "
-                "key, including when API built-in keys are disabled on the target. Its shared "
-                "credential cannot identify its consumers, so automatic identity conversion is "
-                "not possible. Before caller cutover, supply each caller's Entra object ID, "
-                "principal type, and required model/alias or tool-server resource IDs. Assign "
+                "Use Microsoft Entra ID for runtime callers. The default migration creates no "
+                "API keys and works with API built-in keys disabled. Before caller cutover, "
+                "supply each caller's Entra object ID, principal type, and required model/alias "
+                "or tool-server resource IDs. APIM's shared credentials cannot identify their "
+                "consumers; the operator must supply this mapping. Assign "
                 "only those runtime roles and scopes, change the callers to Entra tokens, and "
                 "verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. "
                 "If identities cannot be supplied yet, keep those callers on APIM; do not "
-                "recreate master or enable built-in keys as a workaround. A management role "
+                "enable built-in keys as a workaround. A management role "
                 "such as Contributor does not imply runtime invocation access. Configuration "
                 "phases can complete before this prerequisite is acknowledged; their completion "
                 "does not establish caller cutover."
