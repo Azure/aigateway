@@ -216,10 +216,58 @@ class TestPhases:
         assert executor.phase_complete("keys")
         assert journal["phases"]["keys"]["status"] == "complete"
         assert not runner.calls
+        assert not [p for p in plan["prerequisites"] if p["id"] == "prereq:key-based-access"]
         assert "prereq:caller-rbac" not in journal["acknowledged"]
         closing = "\n".join(summary.render_verify(journal, plan))
         assert "prereq:caller-rbac" in closing
         assert "does not serve traffic" in closing
+
+    def test_key_opt_in_stops_before_any_phase_write_until_owner_confirmation(
+        self, inventory, settled
+    ):
+        key_item = next(i for i in settled["items"] if i["capabilityId"] == "key.create")
+        key_item["target"] = {
+            "capability": "key.create",
+            "objects": [{"name": "team-a", "displayName": "Team A"}],
+        }
+        settled["items"].insert(0, {
+            "id": "item:telemetry/test", "status": "adapted", "capabilityId": "telemetry.create",
+            "target": {"objects": [{"name": "telemetry", "kind": "ApplicationInsights",
+                                    "settings": {"connectionString": "InstrumentationKey=00000000"}}]},
+        })
+        journal = new_journal(settled)
+        runner = _Runner()
+        executor = Executor(settled, inventory, journal, runner=runner, execute=True,
+                            skip_rehearsal=True)
+        with pytest.raises(ApplyError, match="prereq:key-based-access"):
+            executor.run_phase("keys")
+        assert not runner.calls
+        assert not journal["steps"]
+        assert not executor.phase_complete("keys")
+        assert "keys" not in journal.get("phases", {})
+
+    def test_key_access_acknowledgement_unblocks_normal_execution_not_runtime_verification(
+        self, inventory, settled
+    ):
+        key_item = next(i for i in settled["items"] if i["capabilityId"] == "key.create")
+        key_item["target"] = {
+            "capability": "key.create",
+            "objects": [{"name": "team-a", "displayName": "Team A"}],
+        }
+        journal = new_journal(settled)
+        runner = _Runner(reads={"team-a": {"name": "team-a", "displayName": "Team A"}})
+        executor = Executor(settled, inventory, journal, runner=runner)
+        executor.run_phase("keys")
+        journal["acknowledged"] = ["prereq:key-based-access"]
+        executor = Executor(settled, inventory, journal, runner=runner, execute=True)
+        executor.run_phase("keys")
+        assert executor.phase_complete("keys")
+        assert journal["phases"]["keys"]["status"] == "complete"
+        note = next(f for f in preflight(settled, inventory, journal=journal)
+                    if f["code"] == "keyAccessUnverified")
+        assert "cannot detect" in note["message"]
+        assert not note["blocking"]
+        assert "prereq:caller-rbac" not in journal["acknowledged"]
 
     def test_steps_come_out_in_dependency_order(self, settled):
         phases = [step.phase for step in steps_for(settled)]

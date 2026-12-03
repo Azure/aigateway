@@ -117,7 +117,7 @@
     },
 
     "prerequisites": {
-      "description": "Steps the tool cannot perform, surfaced before anything is executed. The default runtime caller migration uses Entra RBAC and creates no API keys. prereq:caller-rbac requires operator-supplied caller Entra object IDs, principal types, and least-privilege model/alias or tool-server scopes; shared source credentials cannot identify their consumers. Configuration completion does not establish caller cutover; acknowledgement records the operator's claim, not an automatic conversion or runtime check.",
+      "description": "Steps the tool cannot perform, surfaced before anything is executed. The default runtime caller migration uses Entra RBAC and creates no API keys. prereq:caller-rbac requires operator-supplied caller Entra object IDs, principal types, and least-privilege model/alias or tool-server scopes; shared source credentials cannot identify their consumers. Configuration completion does not establish caller cutover. Plans producing key targets add prereq:key-based-access: the operator must record gateway Owner confirmation that gateway-wide key-based access is enabled with risk acknowledgment, subject to Azure Policy, before any keys-phase execution. The current API definition and pinned CLI do not expose disableLocalAuth, so this is an attestation, not automatic detection or a toggle. Acknowledgment records an operator claim, not a runtime check.",
       "type": "array",
       "items": {
         "type": "object",

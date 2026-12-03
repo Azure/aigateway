@@ -1782,6 +1782,7 @@ class TestKeysAreOnlyMadeWhenAsked:
         assert item["status"] == "adapted"
         assert not (item.get("target") or {}).get("objects")
         assert not [s for s in apply_mod.steps_for(accepted) if s.capability_id == "key.create"]
+        assert not [p for p in accepted["prerequisites"] if p["id"] == "prereq:key-based-access"]
 
     def test_key_choice_is_an_explicit_non_entra_exception(self, plan):
         [item] = items_of(plan, "subscriptions")
@@ -1807,10 +1808,27 @@ class TestKeysAreOnlyMadeWhenAsked:
         item = next(i for i in second["items"] if i["id"] == item_id)
         objects = (item["target"] or {})["objects"]
         assert [obj["name"] for obj in objects] == ["team-a"]
+        prereq = next(p for p in second["prerequisites"] if p["id"] == "prereq:key-based-access")
+        assert "Owner" in prereq["summary"]
+        assert "risk acknowledgment" in prereq["detail"]
+        assert "Azure Policy" in prereq["detail"]
+        assert "cannot detect" in prereq["detail"]
+        assert not prereq.get("commands")
         for obj in objects:
             # The value is the one thing that cannot come across.
             assert obj["replaces"]["valueCarriedOver"] is False
             assert "value" not in obj and "primaryKey" not in obj
+
+    def test_returning_to_entra_removes_the_key_access_prerequisite(self, inventory, capabilities):
+        first = build_plan(inventory, capabilities)
+        [item] = items_of(first, "subscriptions")
+        item["status"], item["decision"] = "adapted", "gateway-key-per-consumer"
+        keys = build_plan(inventory, capabilities, previous=first)
+        [item] = items_of(keys, "subscriptions")
+        item["decision"] = "entra-rbac"
+        identity = build_plan(inventory, capabilities, previous=keys)
+        assert not [p for p in identity["prerequisites"] if p["id"] == "prereq:key-based-access"]
+        assert not [s for s in apply_mod.steps_for(identity) if s.capability_id == "key.create"]
 
     @pytest.mark.parametrize("name", ["master", "MASTER", "renamed-master"])
     def test_master_is_identified_by_resource_name_or_id(self, inventory, name):

@@ -970,7 +970,11 @@ mechanically retrievable; the plan describes work it cannot itself produce; a st
 nothing in the plan registers; an object the planner marked as not fully configurable would become a
 step; or a `Microsoft.ApiManagement/service` shares the target's name, which matters because several
 CLI commands dispatch by name without `--ids`. Manual prerequisites are raised as notes and
-acknowledged with `--acknowledge <id>`.
+acknowledged with `--acknowledge <id>`. Key opt-in also raises `keyAccessUnverified`: the current
+API/CLI cannot establish gateway-wide key-based access state. Earlier configuration phases can
+run, but execution of the entire `keys` phase is gated on Owner confirmation recorded through
+`prereq:key-based-access`. This is not a live check, and key metadata is not evidence that access
+is enabled. See the [key opt-in requirements](#what-the-last-two-phases-apply) before acknowledging.
 
 **The prerequisite note is the list as it stands**, not the list as it was planned: outstanding
 ones first, acknowledged ones kept below them so what the migration depended on stays on the
@@ -1092,8 +1096,13 @@ they drift apart.
 
 **Use Microsoft Entra ID for runtime callers.** The default migration creates no API keys.
 Accept `entra-rbac`, grant each caller the runtime roles it needs on specific models, aliases, or
-MCP servers, and switch the caller to Entra tokens. This is the expected path with API built-in
-keys disabled.
+MCP servers, and switch the caller to Entra tokens. Key-based access is a gateway-wide setting,
+not a type of API key. Under the Phase 2 runtime access contract, new gateways default to
+`properties.disableLocalAuth: true` (key-based access off); pre-Phase 2 gateways initialize to
+`false` (on). Entra remains the migration default for both. The current API definition and pinned
+CLI do not expose this property; these are the Phase 2 contract defaults, not a state this tool
+has read or a claim that the rollout has completed. Migration does not change an existing
+gateway's key-based access setting.
 
 Supply each caller's Entra object ID (not application/client ID), principal type, and the full
 resource IDs of its required assets. `prereq:caller-rbac` gives the role commands; apply does not
@@ -1130,23 +1139,56 @@ An alias scope is `<gateway-resource-id>/workspaces/default/aliases/<alias-name>
 and a call outside the assigned scope using the caller's own identity. See
 [caller authentication](https://ai.gateway.azure.com/docs/security/authenticate-entra) for tokens
 and supported identities. If caller identities are not yet known, keep those callers on APIM.
-Do not turn built-in keys on or skip a phase as a workaround.
+Do not enable key-based access or skip a phase as a workaround for missing caller identities.
 
 **Configuration completion is not caller cutover.** Run each configuration phase normally,
-including the empty `keys` phase on the default path. No phase needs a skip or journal override.
+including `keys`, which creates no keys on the default path. No phase needs a skip or journal override.
 Configuration completion does not acknowledge `prereq:caller-rbac`. The closing report lists it until
 the operator records it; acknowledgement is an operator claim, not a runtime test by this tool.
 
 **Explicit opt-in: keys for non-Entra clients.** Choose `gateway-key-per-consumer` only for clients
 that cannot use Entra. This option creates fresh gateway-wide keys for ordinary APIM subscriptions,
-carrying their names, not their values.
+carrying their names, not their values. It adds `prereq:key-based-access` to the plan.
+
+**Stop before executing `keys` until a gateway Owner confirms that key-based access is enabled.**
+Only a gateway **Owner**, not Contributor or a key administrator, can enable or disable this
+gateway-wide setting under the Phase 2 contract. Enabling requires static-key risk acknowledgment
+and is subject to Azure Policy. Do not infer the setting from existing key metadata: while
+key-based access is off, metadata `GET` and `DELETE` remain available, but authorized create,
+update, regeneration, and `listSecrets` calls fail with `409 LocalAuthDisabled`; runtime key
+requests fail with `401`.
+
+The current AIGateway API definition and pinned CLI do not expose `disableLocalAuth`. This tool
+cannot detect or change the setting and supplies no property read, API version, or CLI flag for
+it. Obtain Owner confirmation through a supported product control. If the state cannot be
+established, key-based access is disabled, or Azure Policy forbids it, stop the key opt-in and
+choose `entra-rbac`, then re-plan. Do not bypass the phase.
+
+After the Owner confirms access is enabled and has acknowledged the risks, record that
+confirmation before executing the phase:
+
+```bash
+migrate-apim apply --plan plan.json --inventory inventory.json \
+  --acknowledge prereq:key-based-access
+```
+
+The entire `keys` phase refuses execution before any step without this acknowledgment, including
+for older plans that must first be regenerated to include the prerequisite. Rehearsal remains
+read-only and available. Earlier configuration phases can create the target before the Owner
+confirms its state. Acknowledgment records the confirmation, not a live check, and can become
+stale if the Owner or policy changes the setting. Do not acknowledge it while access is disabled.
+
 Distribute the replacement credentials and change those clients separately; only the operator
-runs `api-key list-secrets`.
+runs `api-key list-secrets`. Each named key has **one secret, no secondary key**. Migrated clients
+send it using `Authorization: Bearer <key>` or `api-key: <key>`, **never `x-api-key`**. This is the
+gateway-facing contract, not a change to backend provider credentials. Keep secrets out of
+artifacts, logs, screenshots, and shell history.
 
 APIM's built-in `master` subscription is never recreated. An ordinary subscription is not treated
 as master just because its display name says "All access" or its scope covers all APIs. Older
 plans that still target master fail preflight and must be regenerated, not edited to bypass the
-check. Do not recreate a global all-access key or enable built-in keys to work around that guard.
+check. Entra is the default, so migration never recreates a shared all-access credential.
+Do not recreate master or enable key-based access to work around that guard.
 
 **`--preflight` also asks for a list to be kept**, once, under the phases it just printed: one entry
 per phase, ticked from what a run prints. A migration runs one phase per invocation over as many

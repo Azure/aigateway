@@ -40,7 +40,7 @@ from .azcli import CLI_MISSING, az_argv
 # for "resolved on the way out" and every one of them must have a resolver;
 # `$fromExport` had none for several releases, and a marker and its resolver
 # spelled in two places is how that stayed invisible.
-from .plan import OPENAPI_MARKER, is_master_subscription
+from .plan import KEY_ACCESS_PREREQUISITE, OPENAPI_MARKER, is_master_subscription
 from .resolve import ResolveError, resolve_secret
 
 SCHEMA_VERSION = "1.0"
@@ -266,8 +266,22 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             "masterKey", True,
             "The plan would recreate APIM's built-in master subscription as a gateway API key.",
             "Re-run plan to remove master key targets. Supply caller object IDs and "
-            "least-privilege asset scopes through prereq:caller-rbac; do not enable API built-in "
-            "keys or skip a configuration phase to work around this.",
+            "least-privilege asset scopes through prereq:caller-rbac; do not enable key-based "
+            "access or skip a configuration phase to work around this.",
+        )
+
+    if any(step.capability_id == "key.create" for step in steps_for(plan)):
+        finding(
+            "keyAccessUnverified", False,
+            "This plan opts into runtime keys. The current API definition and pinned CLI do not "
+            "expose disableLocalAuth, so this tool cannot detect whether key-based access is "
+            "enabled. Key metadata read-back does not establish that state.",
+            "Stop before executing keys. Have a gateway Owner confirm key-based access is "
+            "enabled, including risk acknowledgment and Azure Policy compliance. Re-plan "
+            f"older artifacts to include {KEY_ACCESS_PREREQUISITE}, then acknowledge it only "
+            "after that confirmation. Without it, the entire keys phase refuses execution "
+            "before any step. Acknowledgement is not a live check; if state cannot be "
+            "established or access is disabled, choose entra-rbac and re-plan. Do not skip phases.",
         )
 
     # A secret that cannot be retrieved mechanically stops a step mid-phase.
@@ -458,8 +472,9 @@ def _prerequisite_note(
 
     remedy = (
         "Acknowledge each with --acknowledge <id> once it is done, on its own or alongside any "
-        "other apply flag. Acknowledgement is recorded and does not gate writing: a gateway "
-        "builds cleanly without any of them while failing to serve traffic."
+        "other apply flag. Acknowledgement normally does not gate writing: configuration can "
+        "complete without proving runtime access. The exception is prereq:key-based-access "
+        "on the explicit key opt-in: it gates execution of the entire keys phase."
     )
     if contradicted:
         remedy += (
@@ -811,6 +826,16 @@ class Executor:
                 "the commands, or pass --skip-rehearsal to go straight to writing."
             )
         steps = [step for step in steps_for(self.plan) if step.phase == phase]
+        if (self.execute and any(step.capability_id == "key.create" for step in steps)
+                and KEY_ACCESS_PREREQUISITE not in (self.journal.get("acknowledged") or [])):
+            raise ApplyError(
+                "Stop before executing keys: a gateway Owner must confirm key-based access is "
+                "enabled with the required risk acknowledgment and Azure Policy compliance. "
+                f"Re-plan if {KEY_ACCESS_PREREQUISITE} is absent, then acknowledge it only "
+                "after Owner confirmation. This tool cannot detect disableLocalAuth with the "
+                "current API definition and pinned CLI. If access is disabled or cannot be "
+                "established, choose entra-rbac and re-plan; do not skip the phase."
+            )
         for index, step in enumerate(steps, 1):
             # Every object is a serial round trip, and a phase of a dozen takes
             # minutes. Silence for that long is indistinguishable from a hang.

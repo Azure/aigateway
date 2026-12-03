@@ -681,7 +681,7 @@
         },
         {
           "value": "gateway-key-per-consumer",
-          "consequence": "Explicit opt-in for non-Entra clients only. Creates fresh gateway-wide keys for ordinary APIM subscriptions, never master; distribute the new credentials to those clients separately. No APIM key value is imported."
+          "consequence": "Explicit opt-in for non-Entra clients only. A gateway Owner must confirm key-based access is enabled with risk acknowledgment, subject to Azure Policy; complete prereq:key-based-access before executing keys. Creates fresh gateway-wide keys for ordinary APIM subscriptions, never master. Each named key has one secret, no secondary; clients send Authorization: Bearer or api-key, never x-api-key. Distribute new credentials separately; no APIM key value is imported."
         },
         {
           "value": "retain-in-apim",
@@ -689,7 +689,7 @@
         }
       ],
       "proposal": "entra-rbac",
-      "rationale": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with API built-in keys disabled. Supply caller object IDs and least-privilege model/tool scopes through prereq:caller-rbac, then switch callers to Entra tokens and verify runtime access."
+      "rationale": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with gateway-wide key-based access disabled. Supply caller object IDs and least-privilege model/tool scopes through prereq:caller-rbac, then switch callers to Entra tokens and verify runtime access."
     },
     {
       "id": "structural/certificates",

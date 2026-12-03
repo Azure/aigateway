@@ -2137,7 +2137,7 @@
       "value": "entra-rbac"
      },
      {
-      "consequence": "Explicit opt-in for non-Entra clients only. Creates fresh gateway-wide keys for ordinary APIM subscriptions, never master; distribute the new credentials to those clients separately. No APIM key value is imported.",
+      "consequence": "Explicit opt-in for non-Entra clients only. A gateway Owner must confirm key-based access is enabled with risk acknowledgment, subject to Azure Policy; complete prereq:key-based-access before executing keys. Creates fresh gateway-wide keys for ordinary APIM subscriptions, never master. Each named key has one secret, no secondary; clients send Authorization: Bearer or api-key, never x-api-key. Distribute new credentials separately; no APIM key value is imported.",
       "value": "gateway-key-per-consumer"
      },
      {
@@ -2146,7 +2146,7 @@
      }
     ],
     "proposal": "entra-rbac",
-    "rationale": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with API built-in keys disabled. Supply caller object IDs and least-privilege model/tool scopes through prereq:caller-rbac, then switch callers to Entra tokens and verify runtime access.",
+    "rationale": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with gateway-wide key-based access disabled. Supply caller object IDs and least-privilege model/tool scopes through prereq:caller-rbac, then switch callers to Entra tokens and verify runtime access.",
     "shapeDigest": "sha256:8f827c3aa469742d9e2aaba848f579dae5aa9daa81cb9de7c5f9d2fe6990b31d",
     "source": {
      "aspect": "subscriptions",
@@ -2332,7 +2332,7 @@
       "roleDefinitionId": "dce03f8d-857f-4e40-a90d-67770fa6ecd2"
      }
     ],
-    "detail": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with API built-in keys disabled. Before caller cutover, supply each caller's Entra object ID, principal type, and required model/alias or tool-server resource IDs. APIM's shared credentials cannot identify their consumers; the operator must supply this mapping. Assign only those runtime roles and scopes, change the callers to Entra tokens, and verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. If identities cannot be supplied yet, keep those callers on APIM; do not enable built-in keys as a workaround. A management role such as Contributor does not imply runtime invocation access. Configuration phases can complete before this prerequisite is acknowledged; their completion does not establish caller cutover.",
+    "detail": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with gateway-wide key-based access disabled. Before caller cutover, supply each caller's Entra object ID, principal type, and required model/alias or tool-server resource IDs. APIM's shared credentials cannot identify their consumers; the operator must supply this mapping. Assign only those runtime roles and scopes, change the callers to Entra tokens, and verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. If identities cannot be supplied yet, keep those callers on APIM; do not enable key-based access as a workaround. A management role such as Contributor does not imply runtime invocation access. Configuration phases can complete before this prerequisite is acknowledged; their completion does not establish caller cutover.",
     "id": "prereq:caller-rbac",
     "owner": "azure-administrator",
     "summary": "Supply caller identities and least-privilege model/tool scopes for Entra RBAC"

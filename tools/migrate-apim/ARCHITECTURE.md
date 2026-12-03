@@ -123,8 +123,15 @@ The catalog says what the tool intends to call; the snapshot says what exists. `
 
 Microsoft Entra ID is the default authentication for runtime callers. The planner
 proposes `entra-rbac` first, explains that it creates no API keys, and produces no
-key targets when the operator accepts it. This path works with API built-in keys
-disabled.
+key targets when the operator accepts it. This path works with gateway-wide
+key-based access disabled.
+
+The Phase 2 runtime access contract defines `properties.disableLocalAuth`: `true`
+(off) for new gateways and initialized to `false` (on) for pre-Phase 2 gateways.
+Only a gateway Owner can change the setting, with risk acknowledgment when enabling,
+subject to Azure Policy. These are contract semantics, not an assertion that the
+current API/CLI exposes the setting or that rollout is complete.
+Migration does not toggle the target's key-based access setting.
 
 `prereq:caller-rbac` is the manual identity cutover boundary. An operator must supply
 each caller's Entra object ID, principal type, and least-privilege model/alias or
@@ -133,7 +140,7 @@ APIM's shared credentials cannot identify their consumers. No catalog capability
 is claimed for automatic identity discovery or caller role-assignment apply.
 
 Configuration phases and caller cutover remain separate. Run every phase in order,
-including the empty keys phase on the default path, without a skip or journal
+including keys (no key creation on the default path), without a skip or journal
 override. Configuration completion does not acknowledge the caller prerequisite or
 prove runtime access. Callers without an identity mapping remain on APIM until that
 work is done.
@@ -143,6 +150,23 @@ creates fresh gateway-wide keys for ordinary subscriptions, never APIM's built-i
 master subscription. The planner recognizes master by source resource name or
 subscription ID, not display name or service-wide scope. Preflight and the key
 command builder reject master targets in older plans as well.
+
+Plans producing key targets add `prereq:key-based-access`. Execution of the entire
+keys phase stops before any step until the operator acknowledges that a gateway
+Owner confirmed access is enabled. Rehearsal stays read-only and available; earlier
+configuration phases can create the gateway before that confirmation. Returning to
+`entra-rbac` removes the key prerequisite. The current AIGateway API definition and
+pinned CLI do not expose `disableLocalAuth`, so this is a manual confirmation gate,
+not a live state check or automatic toggle. Unsupported state detection remains
+explicitly unknown after acknowledgment. If state cannot be established or access
+is disabled, stop the opt-in and re-plan for Entra.
+
+Key metadata read-back does not establish access: Phase 2 allows metadata GET and
+DELETE while disabled, but blocks authorized mutations and `listSecrets` with
+`409 LocalAuthDisabled`, and rejects runtime keys with `401`. Migrated key clients
+use `Authorization: Bearer` or `api-key`, never `x-api-key`, and each named key has
+one secret with no secondary key. Backend provider credentials are a separate
+contract.
 
 ## The Version Contract
 
