@@ -74,7 +74,7 @@
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "What makes this mapping lossy for one element. Any one condition that holds demotes the rule to partial and overlays `partial` on it; requiring all of them would let an element that trips a single condition read as cleanly mapped. Each condition is named by `plan._apply_partial_when`, and a key it does not know would never fire while reading as though it did, so the set is closed here. The booleans take `true` only, for the same reason: there is no condition that holds by an element lacking an expression.",
+      "description": "What makes this mapping lossy for one element. Any one condition that holds demotes the rule to partial and overlays `partial` on it; requiring all of them would let an element that trips a single condition read as cleanly mapped. These keys are not a list kept here: `plan._PARTIAL_WHEN` pairs each condition with the test it runs, and `compile.check_partial_when_conditions` fails unless this set and that one are the same, in both directions. Closing the set here alone was not enough -- a key added here and written on a rule, with the predicate forgotten, validated and never fired, so the element kept the stronger verdict the rule existed to take away. The booleans take `true` only, for the same reason: there is no condition that holds by an element lacking an expression.",
       "properties": {
         "attributeIsExpression": {
           "type": "string",
