@@ -471,7 +471,7 @@ Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) c
 > lists your deployment with the provider `Foundry`, the alias command returned your model's ID as `target` and
 > printed `🔖 Alias gpt-5-mini is ready`, and
 > `az aigateway api-key list -g "$RG" --gateway-name "$GATEWAY" --query "[].{name:name, state:properties.state}" -o table`
-> shows `app-first-call` as `active`, next to the built-in `master` key.
+> shows `app-first-call` as `active`. A built-in `master` key isn't required and may be absent or disabled.
 
 </details> <!-- gh -->
 <!-- track: iac | Bicep + azd -->

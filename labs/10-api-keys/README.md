@@ -187,7 +187,8 @@ That's why every app, agent, or user should get its own key.
 | Block temporarily | — | `update --state suspended`, then `--state active` | — |
 | Revoke | **Delete** | `delete` | — (removing the key from the template doesn't delete it) |
 
-The gateway also has a built-in key named `master`. Don't hand it out; create named keys instead.
+Built-in API keys can be disabled. These steps create named app keys and don't depend on a built-in `master`
+key being present or active. Don't enable or recreate it for this lab.
 
 ## Create a key for each app
 
@@ -275,8 +276,8 @@ az aigateway api-key list -g $RG --gateway-name $GATEWAY --query "[].{name:name,
 ```
 </details> <!-- gh -->
 
-The list also shows the built-in `master` key, and every key is `active`. `create`, `list`, and `show` never
-return key values.
+The list shows `app-dev`, `support-bot`, and `old-notebook` as `active`. Other keys may also appear; a built-in
+`master` key isn't required. `create`, `list`, and `show` never return key values.
 
 ### Load a value in your shell
 
@@ -537,8 +538,8 @@ az aigateway api-key list -g $RG --gateway-name $GATEWAY --query "[].{name:name,
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `azd up` ended with `SUCCESS`. The table lists the built-in `master` key, the quick start's `app-first-call`,
-> and `app-dev`, `support-bot`, and `old-notebook`, all `active`.
+> `azd up` ended with `SUCCESS`. The table lists `app-first-call`, `app-dev`, `support-bot`, and `old-notebook`,
+> all `active`. No built-in key is required.
 
 ### Change the keys
 
@@ -762,9 +763,8 @@ az aigateway api-key list -g $RG --gateway-name $GATEWAY --query "[].{name:name,
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 12 added, 0 changed, 0 destroyed.` The table lists the
-> built-in `master` key, the quick start's `app-first-call`, and `app-dev`, `support-bot`, and `old-notebook`, all
-> `active`.
+> `terraform apply` ended with `Apply complete! Resources: 12 added, 0 changed, 0 destroyed.` The table lists
+> `app-first-call`, `app-dev`, `support-bot`, and `old-notebook`, all `active`. No built-in key is required.
 
 ### Change the keys
 

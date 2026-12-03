@@ -75,8 +75,9 @@ enforce each decision on live traffic.
   Azure permissions of their own. Without Agent 365, you can still do the AI Gateway steps, and each blocking step
   shows how to get the same denial with the gateway's own controls.
 - Permission to edit the MCP server in the AI Gateway portal, for example **Contributor** on the gateway's resource
-  group, and a runtime API key from **Access** › **API keys**. To use the gateway's **Built-in all-access API key**,
-  open its **More actions** menu, select **View keys**, then **Copy API key**.
+  group, and a named runtime API key from **Access** › **API keys**, such as `app-first-call` from lab 02.
+  Open that key's **More actions** menu, select **View keys**, then **Copy API key**. If you need a new key,
+  [create one for this app](../10-api-keys/README.md#create-a-key-for-each-app). No built-in key is required.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/20-agent-365-governance`.
 
 > [!NOTE]

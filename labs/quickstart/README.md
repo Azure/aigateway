@@ -177,9 +177,12 @@ A key is the quickest way to start. Azure RBAC is the keyless alternative: grant
 **AI Gateway Models User** role in **Access** › **Entra ID**, and it sends a Microsoft Entra ID token instead of a
 key. [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) shows how.
 
+Create your own named key even when built-in API keys are disabled. This quick start doesn't need the
+**Built-in all-access API key**. Older screenshots show that key; you don't need to enable or recreate it.
+
 1. Select **Access**, then the **API keys** tab, then **Create API key**.
 
-   ![Access with the API keys tab, the Create API key button, and the new key app-first-call in the list](../assets/screens/quickstart-08-keys.webp "Access › API keys lists the Built-in all-access API key and your keys. After the next step, app-first-call appears here.")
+   ![Access with the API keys tab, the Create API key button, and the new key app-first-call in the list](../assets/screens/quickstart-08-keys.webp "Create app-first-call with Create API key. This older screenshot also shows a built-in key, which isn't required.")
 
 2. Enter `app-first-call` as the **Key name**, then select **Create**.
 
@@ -198,8 +201,8 @@ Call the model through the gateway in the playground, with your new key, the way
 
    ![The Catalog with the model card aigwb92bd1/gpt-5-mini](../assets/screens/quickstart-11-catalog.webp "The Catalog lists the models and MCP servers that apps can call through this gateway.")
 
-2. Under **Authentication**, check that **Method** is **API key**. Then change the **API key** from
-   **Built-in all-access API key** to `app-first-call`, so that the playground calls the gateway with your new key.
+2. Under **Authentication**, set **Method** to **API key** and select `app-first-call` in **API key**,
+   so that the playground calls the gateway with your new key.
    Send a prompt, for example `In one sentence, what does an AI gateway do?`.
 
    ![The model page with Method set to API key, the API key app-first-call, the prompt, and the model's reply](../assets/screens/quickstart-12-playground.webp "The playground calls the gateway's endpoint with the key that you choose, and shows the reply, the latency, the tokens, and the backend model.")

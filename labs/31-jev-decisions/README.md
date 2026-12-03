@@ -231,7 +231,7 @@ Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) c
 ```
 </details> <!-- gh -->
 
-![The API keys tab, with app-ticket-triage next to the built-in master key](../assets/screens/jev-15-keys.webp "The triage app's key next to the gateway's built-in key.")
+![The API keys tab with the app-ticket-triage key highlighted](../assets/screens/jev-15-keys.webp "Use app-ticket-triage. This older screenshot also shows a built-in key, which isn't required and may be disabled.")
 
 > **Checkpoint**
 > **Models** › **Aliases** lists `ticket-triage`, its **Decisions** endpoint ends with
@@ -1118,9 +1118,9 @@ wait a few seconds and try again.
 ### Run decisions in the playground
 
 1. Select **Catalog**, and open `ticket-triage`. The playground shows **Run decisions**. On the left, **Endpoints** ›
-   **API format** is **Decisions**. **Authentication** › **Method** is **API key** with the
-   **Built-in all-access API key**, or **Microsoft Entra ID** if you have a data role on the gateway, such as
-   **AI Gateway Models User**.
+   **API format** is **Decisions**. Set **Authentication** › **Method** to **API key** and select
+   `app-ticket-triage`, the key you created earlier. No built-in key is required. You can instead use
+   **Microsoft Entra ID** if you have a data role on the gateway, such as **AI Gateway Models User**.
 2. In **State**, paste the ticket:
 
    ```text

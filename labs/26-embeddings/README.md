@@ -941,7 +941,7 @@ and try again.
 1. On the alias's overview, select **Test in catalog**. The **Generate embeddings** playground opens in
    **Catalog**.
 2. Under **Authentication**, keep **API key** as the **Method**, and select your key from lab 02 in **API key**.
-   The default, **Built-in all-access API key**, works too, but testing with your app's key tests its access.
+   Use your app's named key, not a built-in key that may be disabled.
 3. In **Input text**, enter `How do I reset my password?`. Set **Dimensions** to `256`, and keep **Float** as the
    **Encoding format**.
 4. Select **Generate embeddings**.

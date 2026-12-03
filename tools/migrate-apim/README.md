@@ -916,6 +916,22 @@ nothing survives both readings there is no inference to split off, and the propo
 
 ## Applying the plan
 
+> [!WARNING]
+> **Built-in API keys disabled:** older migration plans may include an API-key target for APIM's built-in
+> all-access subscription, `master`. An existing key can pass metadata read-back without proving runtime access;
+> if absent, an older tool can try to create a same-named key.
+>
+> Prefer [Microsoft Entra ID for the callers](https://ai.gateway.azure.com/docs/security/authenticate-entra).
+> Gateway runtime roles support users, groups, service principals, and managed identities. A shared APIM
+> subscription doesn't identify its caller principals or least-privilege scopes; supply those explicitly through
+> the caller-RBAC prerequisite and verify caller cutover separately from configuration-phase completion.
+>
+> Inspect `migrate-apim summary plan.json --item access/subscriptions` before executing `keys`. If it targets
+> `master`, use a migration-tool version that explicitly excludes the built-in subscription from API-key targets
+> and re-plan before continuing. If that version isn't available, stop and contact the migration-tool owners.
+> Don't enable or recreate a built-in all-access key, remove the object by hand, or use skip/resume options to
+> bypass the phase. Every phase must complete; don't assume every gateway has a usable master key.
+
 ```bash
 migrate-apim apply --plan plan.json --inventory inventory.json --preflight
 migrate-apim apply --plan plan.json --inventory inventory.json --next-phase            # rehearsal

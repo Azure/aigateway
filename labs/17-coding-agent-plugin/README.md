@@ -780,6 +780,22 @@ lab picks keys and built-in metrics to stay self-contained:
 [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) and
 [Attribute tokens and cost with OpenTelemetry](../14-otel-chargeback/README.md) cover the other options.
 
+> [!WARNING]
+> **Built-in API keys disabled:** older migration plans may target an API key named `master` for APIM's built-in
+> all-access subscription. Before applying a plan, inspect
+> `migrate-apim summary plan.json --item access/subscriptions`. If it targets `master`, don't execute the keys
+> phase: an older tool can try to create it when absent. Use a migration-tool version that explicitly excludes
+> the built-in subscription from API-key targets and re-plan. If that version isn't available, stop and contact
+> the migration-tool owners.
+>
+> Prefer [Microsoft Entra ID for those callers](../11-entra-rbac/README.md). The gateway supports it, and the plan's
+> `prereq:caller-rbac` describes runtime role assignments, but the shared APIM subscription doesn't identify the
+> caller principals or their required scopes. Supply those explicitly and verify caller cutover separately from
+> configuration-phase completion.
+>
+> Don't enable or recreate the built-in key, drop the target object by hand, or skip/resume past a phase.
+> All phases must complete before calling the configuration migration complete.
+
 Tell your agent your decisions, and it records them. It sets only each item's `status` to `adapted` and its
 `decision` to the option you chose. This snippet records the same decisions for the sample:
 
@@ -1319,7 +1335,9 @@ if ($LASTEXITCODE -eq 0) { migrate-phase keys --execute }
 ```
 </details> <!-- gh -->
 
-An excerpt of the output:
+The following is historical output from a successful run with an active built-in `master` key. It is not the
+expected result when built-in API keys are disabled; resolve the mapping described above before executing
+`keys` in that case.
 
 ```text
 Phase policies -- EXECUTING
@@ -1335,12 +1353,15 @@ Phase keys -- EXECUTING
 Phase keys complete. No phases remain.
 ```
 
-The token limit is 5,000 tokens a minute for each identity, as decided. API Management's built-in all-access
-subscription maps to the `master` key that every gateway has, and the `ticket-app` subscription gets its own key.
+The token limit is 5,000 tokens a minute for each identity, as decided. The `ticket-app` subscription gets its
+own named key. The historical `master: already present` result only records a metadata read-back on that gateway;
+it doesn't establish that a built-in key exists or is usable on another gateway, or settle how APIM's all-access
+subscription should map when built-in keys are disabled.
 
 ### Check the migration status
 
-Every phase has run. Print where the migration stands, and read the values that **Verify** uses.
+After every phase has completed successfully, print where the migration stands, and read the values that
+**Verify** uses. Don't use status or resume options to bypass an unresolved keys mapping.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1396,9 +1417,9 @@ Open it and see what the run provisioned:
 🌐 Migrated gateway: https://aigw-conto-<hash>.swedencentral-01.ai.gateway.azure.com
 ```
 
-Every phase is complete, every step read back, and `acknowledged` lists the Foundry role. The other two
-prerequisites stay outstanding, and neither applies to the sample: its callers use a gateway key rather than an
-Entra role, and the name check runs in every preflight. It stops the run if an API Management instance in the
+In that recorded run, every phase is complete, every step read back, and `acknowledged` lists the Foundry role.
+The other two prerequisites stay outstanding, and neither applies to the sample: its callers use a gateway key
+rather than an Entra role, and the name check runs in every preflight. It stops the run if an API Management instance in the
 resource group has the gateway's name. **Verify** makes the call that no read-back can stand in for.
 
 </details> <!-- gh -->
@@ -1447,8 +1468,8 @@ declares `orders-mcp`, check where its contract comes from before you deploy it.
 // - the deployment gpt-5-mini as a model, with the llm-token-limit policy as a per-caller tokenLimit
 // - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
-// - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). Every gateway also has a
-//   built-in master key.
+// - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). No built-in key is
+//   required or created; APIM's built-in all-access subscription needs a separate migration decision.
 // What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
 // x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
 // (gateway-metrics-only).
