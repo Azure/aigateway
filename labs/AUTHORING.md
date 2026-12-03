@@ -544,7 +544,7 @@ Keep the video optional: every step it shows must also be written in the lab.
   models, aliases (`model-alias update --policies` for an alias's policies), model policies
   (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies (`az aigateway policy`, with
   `--gateway-name`), telemetry exporters, API keys (including `api-key update --state` and
-  `api-key regenerate --key-type secondary`), and MCP servers (including `mcp update --versions`, `--allow-list`,
+  `api-key regenerate --key-type primary`, the `regeneratePrimaryKey` operation), and MCP servers (including `mcp update --versions`, `--allow-list`,
   `--block-list`, and `--policies` for agent hooks). The `policy set-*` and `policy remove` commands keep the
   other Gateway scope policies. 1.0.0b34 removed the content safety options: at model scope, read the policies,
   merge, and write them back with `model update --policies`; at Gateway scope, use `az rest`. Don't pass

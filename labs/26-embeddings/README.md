@@ -1066,9 +1066,12 @@ if ($?) { Write-Host "📊 $($result.data.Count) vectors of $($result.data[0].em
 ### API-key clients: install the SDK
 
 The Python exercises below explicitly use named API keys, including the RAG and ingestion samples. Create a key
-for this app as in [lab 10](../10-api-keys/README.md#create-a-key-for-each-app) and set `AI_GATEWAY_API_KEY` without
+for this app only after a gateway **Owner** enables key-based access and acknowledges the risks, as in
+[lab 10](../10-api-keys/README.md#key-based-access-prerequisite). Set `AI_GATEWAY_API_KEY` without
 printing or saving its value. Use [lab 11's refreshing token provider](../11-entra-rbac/README.md) for an Entra app.
 The notebook follows this API-key-client exercise too.
+The key-creating Bicep and Terraform tracks do not enable key-based access. Their all-in-one deployment on new
+default-disabled gateways remains pending the Phase 2 API update.
 
 The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from
 the environment. Run the commands from the lab folder.

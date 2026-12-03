@@ -22,7 +22,7 @@ param capacity int = 10
 param providerName string = 'foundry-models'
 param apiKeyName string = 'app-first-call'
 
-@description('Create an API key for labs that explicitly teach key-based clients. The quick start sets this to false.')
+@description('Create a named key after an Owner enables key-based access. Does not enable key-based access. The quick start defaults this to false.')
 param createApiKey bool = true
 
 var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'

@@ -70,7 +70,7 @@ variable "api_key_name" {
 }
 
 variable "create_api_key" {
-  description = "Create an API key for labs that explicitly teach key-based clients. The quick start sets this to false."
+  description = "Create a named key after an Owner enables key-based access. Does not enable key-based access. The quick start defaults this to false."
   type        = bool
   default     = true
 }

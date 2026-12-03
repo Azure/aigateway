@@ -666,7 +666,8 @@ select **Allow all tools**, then select **Save**.
 ### API-key clients
 
 For a client that explicitly uses a named API key, set `AI_GATEWAY_API_KEY` instead of `AI_GATEWAY_TOKEN` before
-running either helper. Set only one credential. Keys grant gateway-wide runtime access rather than per-server
+running either helper. A gateway **Owner** enables key-based access and acknowledges the risks first.
+Set only one credential. Keys grant gateway-wide runtime access rather than per-server
 RBAC; [lab 10](../10-api-keys/README.md) covers their lifecycle.
 
 - [Protect tool calls with Agent 365 threat protection](../19-tool-threat-protection/README.md)

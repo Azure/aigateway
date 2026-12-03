@@ -3,7 +3,7 @@
 // the alias, and the gateway resource ID to azd as environment values. Runtime callers use Entra ID.
 targetScope = 'subscription'
 
-@description('API-key clients only: create or retain the named app-first-call key. Runtime callers use Entra ID by default.')
+@description('API-key clients only: create or retain app-first-call after an Owner enables key-based access. This does not enable it. Defaults to Entra ID.')
 param createApiKey bool = false
 
 @description('azd environment name. The resource group is rg-<environmentName>.')

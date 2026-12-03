@@ -587,7 +587,7 @@ param capacity int = 10
 param providerName string = 'foundry-models'
 param apiKeyName string = 'app-first-call'
 
-@description('Create an API key for labs that explicitly teach key-based clients. The quick start sets this to false.')
+@description('Create a named key after an Owner enables key-based access. Does not enable key-based access. The quick start defaults this to false.')
 param createApiKey bool = true
 
 var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
@@ -1266,15 +1266,25 @@ request `https://ai.gateway.azure.com/Data.All`.
 
 ### API-key clients
 
-[Issue and rotate runtime API keys](../10-api-keys/README.md) covers clients that explicitly use gateway keys.
+[Issue and regenerate runtime API keys](../10-api-keys/README.md) covers clients that explicitly use gateway keys.
+**A gateway Owner must enable key-based access first and acknowledge the static-key risks.** In Phase 2,
+`properties.disableLocalAuth` controls all key-based access: it defaults to `true` on new gateways and initializes
+to `false` on existing ones. Only an Owner can change it; Azure Policy can audit the setting or deny enablement.
+The current gateway API and CLI do not expose this control, so these templates do not set it or enable key access.
+Default-disabled gateway validation and the API/CLI enablement workflow remain pending Phase 2 availability.
+
 Create a named key for each such app. Keys grant gateway-wide runtime access; they don't enforce alias-level RBAC.
+Send the value as `Authorization: Bearer <key>` or `api-key`, never `x-api-key`, and never both authentication
+headers. Each named key has one value. **Regenerate key** replaces it through `regeneratePrimaryKey`; there is no
+secondary-key cutover.
 The shared modules retain key creation for existing API-key lab callers. The quickstart roots default to
 `createApiKey = false` and `create_api_key = false`.
 
-When updating an existing API-key quickstart deployment, explicitly opt in to retain `app-first-call` until its
+The key-creation option below does **not** enable key-based access. On an enabled gateway, explicitly opt in to retain `app-first-call` until its
 callers have moved. For Bicep + azd, add `"createApiKey": { "value": true }` to the `parameters` object in
 `infra/main.parameters.json`. For Terraform, set `TF_VAR_create_api_key=true` before planning. Review the
 deployment changes before applying: setting the Terraform option to `false` removes a previously managed app key.
+Do not use the all-in-one key-creation opt-in for a new Phase 2 gateway until the Owner-enablement API is available.
 
 - [How Azure AI Gateway works](../00-how-ai-gateway-works/README.md): a 3-minute video and a guided tour of every building block.
 - [Provision your AI Gateway](../01-provision-gateway/README.md) and [Publish a Foundry model and make your first call](../02-first-model-call/README.md): the same setup in depth, with Bicep, the Responses API, and more SDKs.

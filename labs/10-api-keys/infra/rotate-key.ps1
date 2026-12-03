@@ -1,45 +1,41 @@
 <#
 .SYNOPSIS
-  Regenerates one value (primary or secondary) of an AI Gateway runtime API key, reads the new value, and
+  Regenerates the single value of a named AI Gateway runtime API key, reads the new value, and
   optionally stores it in Azure Key Vault. Only the last four characters of the key are printed.
 
 .DESCRIPTION
-  Zero-downtime rotation for clients that use the primary value today:
-    1. ./rotate-key.ps1 -ResourceGroup $RG -Gateway $GATEWAY -KeyName support-bot -KeyType secondary
-    2. Move every client to the secondary value.
-    3. ./rotate-key.ps1 -ResourceGroup $RG -Gateway $GATEWAY -KeyName support-bot -KeyType primary
-  Next time, swap the roles: regenerate primary first, move clients, then regenerate secondary.
+  A gateway Owner must enable key-based access first. Regeneration invalidates the old value.
+  For an overlap during cutover, create a second named key, move clients, then delete the old key.
   Requires the Azure CLI 2.75 or later with the aigateway extension.
 
 .EXAMPLE
-  ./rotate-key.ps1 -ResourceGroup $RG -Gateway $GATEWAY -KeyName support-bot -KeyType secondary -KeyVault $KEY_VAULT
+  ./rotate-key.ps1 -ResourceGroup $RG -Gateway $GATEWAY -KeyName support-bot -KeyVault $KEY_VAULT
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)] [string]$ResourceGroup,
   [Parameter(Mandatory)] [string]$Gateway,
   [Parameter(Mandatory)] [string]$KeyName,
-  [Parameter(Mandatory)] [ValidateSet("primary", "secondary")] [string]$KeyType,
   [string]$KeyVault
 )
 $ErrorActionPreference = "Stop"
 
-az aigateway api-key regenerate -g $ResourceGroup --gateway-name $Gateway -n $KeyName --key-type $KeyType -o none
+az aigateway api-key regenerate -g $ResourceGroup --gateway-name $Gateway -n $KeyName --key-type primary -o none
 if ($LASTEXITCODE -ne 0) { throw "az aigateway api-key regenerate failed." }
 
 $value = az aigateway api-key list-secrets -g $ResourceGroup --gateway-name $Gateway -n $KeyName `
-  --query "${KeyType}Key" -o tsv
+  --query primaryKey -o tsv
 if ($LASTEXITCODE -ne 0 -or -not $value) {
-  throw "Couldn't read the new $KeyType value. You need the apiKeys/listSecrets/action permission."
+  throw "Couldn't read the new value. You need the apiKeys/listSecrets/action permission."
 }
-Write-Host "Regenerated the $KeyType value of '$KeyName' (ends in ...$($value.Substring([Math]::Max(0, $value.Length - 4))))."
+Write-Host "Regenerated key '$KeyName' (ends in ...$($value.Substring([Math]::Max(0, $value.Length - 4))))."
 
 if ($KeyVault) {
   $secret = "$KeyName-api-key"
   az keyvault secret set --vault-name $KeyVault --name $secret --value $value `
-    --tags "aigateway-key=$KeyName" "key-type=$KeyType" -o none
+    --tags "aigateway-key=$KeyName" -o none
   if ($LASTEXITCODE -ne 0) { throw "az keyvault secret set failed." }
   Write-Host "Stored it in Key Vault '$KeyVault' as secret '$secret'."
 } else {
-  Write-Host "Read it with: az aigateway api-key list-secrets -g $ResourceGroup --gateway-name $Gateway -n $KeyName --query ${KeyType}Key -o tsv"
+  Write-Host "Read it with: az aigateway api-key list-secrets -g $ResourceGroup --gateway-name $Gateway -n $KeyName --query primaryKey -o tsv"
 }

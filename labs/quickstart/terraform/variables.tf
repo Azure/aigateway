@@ -23,7 +23,7 @@ variable "model_version" {
 }
 
 variable "create_api_key" {
-  description = "API-key clients only: create or retain app-first-call. Runtime callers use Entra ID by default."
+  description = "API-key clients only: create or retain app-first-call after an Owner enables key-based access. This does not enable it. Defaults to Entra ID."
   type        = bool
   default     = false
 }

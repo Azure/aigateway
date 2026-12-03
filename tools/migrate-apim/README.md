@@ -930,8 +930,14 @@ the assigned scopes; completed configuration phases do not prove that clients ha
 > **Legacy API-key plans:** inspect `migrate-apim summary plan.json --item access/subscriptions` before execution.
 > Older plans can target APIM's built-in all-access subscription as a key named `master`. Use a tool version
 > that excludes that subscription from API-key targets and generate a new plan. If unavailable, stop and contact
-> the migration-tool owners. Never enable or recreate `master`, remove its target by hand, or skip/resume around
+> the migration-tool owners. Never recreate `master`, remove its target by hand, or skip/resume around
 > a phase. Every phase must complete.
+
+**API-key clients:** a gateway **Owner** must enable key-based access and acknowledge the static-key risks before
+any key-creating migration variant runs. Phase 2's gateway-level `properties.disableLocalAuth` disables all key
+authentication by default on new gateways; it is not a switch for one key. The current API and CLI cannot express
+the toggle, so this tool does not enable it. Prefer the Entra path above rather than attempting an unavailable
+property or flag. Phase 2 default-disabled validation is pending product availability.
 
 ```bash
 migrate-apim apply --plan plan.json --inventory inventory.json --preflight

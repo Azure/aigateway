@@ -435,7 +435,10 @@ assigned scopes. Configuration completion does not prove caller cutover.
 <summary>API-key clients: historical migration, Bicep, and Terraform exercises</summary>
 
 The following recorded walkthrough explicitly selects `gateway-key-per-consumer` for a named app key. It is not
-the default identity migration. Do not copy its historical built-in `master` target: use a current tool version
+the default identity migration. A gateway **Owner** enables key-based access and acknowledges the risks first.
+All key-based access is disabled by default on new Phase 2 gateways; the current API and CLI cannot configure
+that setting. The key-creating deployment variants below are not Phase 2-ready until the enablement API ships.
+Do not copy the historical APIM `master` target: use a current tool version
 that excludes it and generate a new plan. Never recreate `master`, remove a target by hand, or skip/resume around
 a phase. All phases must complete.
 
@@ -794,7 +797,7 @@ lab picks keys and built-in metrics to stay self-contained:
 [Attribute tokens and cost with OpenTelemetry](../14-otel-chargeback/README.md) cover the other options.
 
 > [!WARNING]
-> **Built-in API keys disabled:** older migration plans may target an API key named `master` for APIM's built-in
+> **Legacy subscription mapping:** older migration plans may target an API key named `master` for APIM's
 > all-access subscription. Before applying a plan, inspect
 > `migrate-apim summary plan.json --item access/subscriptions`. If it targets `master`, don't execute the keys
 > phase: an older tool can try to create it when absent. Use a migration-tool version that explicitly excludes
@@ -806,7 +809,7 @@ lab picks keys and built-in metrics to stay self-contained:
 > caller principals or their required scopes. Supply those explicitly and verify caller cutover separately from
 > configuration-phase completion.
 >
-> Don't enable or recreate the built-in key, drop the target object by hand, or skip/resume past a phase.
+> Don't recreate `master`, drop the target object by hand, or skip/resume past a phase.
 > All phases must complete before calling the configuration migration complete.
 
 Tell your agent your decisions, and it records them. It sets only each item's `status` to `adapted` and its
@@ -1348,9 +1351,8 @@ if ($LASTEXITCODE -eq 0) { migrate-phase keys --execute }
 ```
 </details> <!-- gh -->
 
-The following is historical output from a successful run with an active built-in `master` key. It is not the
-expected result when built-in API keys are disabled; resolve the mapping described above before executing
-`keys` in that case.
+The following is historical output from a key-enabled gateway and an older migration plan. Do not reuse its
+`master` target. Use an updated tool and generate a new plan as described above before executing `keys`.
 
 ```text
 Phase policies -- EXECUTING
@@ -1367,9 +1369,9 @@ Phase keys complete. No phases remain.
 ```
 
 The token limit is 5,000 tokens a minute for each identity, as decided. The `ticket-app` subscription gets its
-own named key. The historical `master: already present` result only records a metadata read-back on that gateway;
-it doesn't establish that a built-in key exists or is usable on another gateway, or settle how APIM's all-access
-subscription should map when built-in keys are disabled.
+own named key. The historical `master: already present` result records only a metadata read-back, not successful
+runtime authentication. APIM's all-access subscription maps to explicitly supplied Entra caller identities and
+asset scopes, not a recreated gateway key.
 
 ### Check the migration status
 
@@ -2305,7 +2307,7 @@ $env:AI_GATEWAY_TOKEN = $null
 </details> <!-- gh -->
 
 **API-key clients:** delete any app key you created for the optional exercise. If a key was shared or committed, regenerate it as
-shown in [Issue and rotate runtime API keys](../10-api-keys/README.md). Remove the `ai-gateway-learn` entry from
+shown in [Issue and regenerate runtime API keys](../10-api-keys/README.md). Remove the `ai-gateway-learn` entry from
 `.vscode/mcp.json` if you added it.
 
 If you did the migration, delete what it created. On the Terraform track, destroy its resource group first:

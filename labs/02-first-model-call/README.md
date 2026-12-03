@@ -186,6 +186,9 @@ The response comes back as is, and the gateway records token usage for monitorin
 
 The following exercises explicitly use a named app key. They teach gateway-wide key access, not asset-scoped RBAC.
 The notebook follows this API-key-client exercise too.
+A gateway **Owner** enables key-based access and acknowledges the risks first. In Phase 2 this is disabled on new
+gateways. These templates cannot enable it with the current API; their all-in-one key deployments require an
+enabled gateway and remain pending the Phase 2 API update. See [the key-access prerequisite](../10-api-keys/README.md#key-based-access-prerequisite).
 
 ## Publish the model and create a key
 
@@ -255,7 +258,7 @@ Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 1. Select **Access**, then the **API keys** tab, then **Create API key**.
 2. In **Key name**, enter a name for the app that will use it, for example `app-first-call`, and select
    **Create**.
-3. In **API key created**, select **Copy & done** to copy the key. You can view, rotate, or delete it later in
+3. In **API key created**, select **Copy & done** to copy the key. You can view, regenerate, or delete it later in
    **Access** › **API keys**.
 4. Paste it into your shell without echoing it or writing it to a file:
 
@@ -1962,7 +1965,7 @@ terraform -chdir=terraform destroy -auto-approve &&
 ## Next steps
 
 - [Publish models from any provider behind stable aliases](../03-multi-provider-aliases/README.md): add other providers and retarget aliases.
-- [Issue and rotate runtime API keys](../10-api-keys/README.md): give each app its own key and rotate it safely.
+- [Issue and regenerate runtime API keys](../10-api-keys/README.md): manage named keys for explicitly enabled API-key clients.
 - [Throttle tokens per caller with token limits](../06-token-limits/README.md): protect the deployment from noisy neighbors.
 - Docs: [Connect agents to AI Gateway](https://ai.gateway.azure.com/docs/agent-access),
   [Authenticate with an API key](https://ai.gateway.azure.com/docs/security/authenticate-keys), and

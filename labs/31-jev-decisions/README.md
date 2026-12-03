@@ -1242,6 +1242,8 @@ This TypeSafe SDK exercise explicitly uses a named gateway key. Create `app-tick
 [lab 10](../10-api-keys/README.md#create-a-key-for-each-app) and set `AI_GATEWAY_API_KEY` without printing or saving
 it. The Bicep and Terraform API-key-client tracks create that key. Never use your TypeSafe backend key here.
 The notebook follows this API-key-client exercise too.
+A gateway **Owner** enables key-based access and acknowledges the risks first. The templates do not enable it;
+their all-in-one key deployment on new default-disabled gateways remains pending the Phase 2 API update.
 
 The sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_API_KEY`, and `AI_GATEWAY_MODEL` from the environment. Run the
 commands from the lab folder.
