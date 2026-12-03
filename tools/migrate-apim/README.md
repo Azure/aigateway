@@ -1039,6 +1039,8 @@ It stops at what is reachable and recommends none of it. That `--phase` can name
 about this tool; that `models` would succeed while the provider it registers against does not exist
 is a claim about the gateway, which nothing in the plan answers. Nothing is printed when no later
 phase has steps, because then the repeat is the whole truth.
+If you explicitly run a later phase, `--next-phase` still returns the earliest unfinished phase,
+not necessarily the one that just stopped.
 
 ### What the last two phases apply
 

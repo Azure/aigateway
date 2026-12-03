@@ -1222,6 +1222,21 @@ class TestAStoppedPhaseSaysWhatIsStillReachable:
         for phase in later:
             assert phase in text, text
 
+    @pytest.mark.parametrize("earlier_status", [None, "failed"])
+    def test_an_explicit_later_stop_names_the_actual_next_phase(
+        self, settled, inventory, earlier_status
+    ):
+        statuses = {"providers": "failed"}
+        if earlier_status:
+            statuses["gateway"] = earlier_status
+        journal = self._journal(settled, statuses)
+        executor = Executor(settled, inventory, journal, execute=False)
+        assert executor.next_phase() == "gateway"
+        text = " ".join(summary.render_stopped(journal, steps_for(settled), "providers"))
+        assert "--next-phase returns gateway until it completes" in text, text
+        assert "--next-phase returns providers" not in text, text
+        assert "models" in text, text
+
     def test_a_phase_already_done_is_not_offered_again(self, settled):
         # `identity` is verified, so naming it to `--phase` would send somebody
         # at work the tool will not re-run. The list is the remaining ones.

@@ -855,7 +855,8 @@ def render_stopped(journal: dict[str, Any], steps: list[Any], phase: str) -> lis
     `Executor.next_phase` returns the first phase that has steps and is not
     complete, and completeness is derived from the journal rather than stored.
     A phase that stopped on a stuck step is never complete, so `--next-phase`
-    hands that same phase back on every run, for as long as the cause stands.
+    keeps returning the earliest unfinished phase for as long as its cause
+    stands, even if an explicit `--phase` run just stopped in a later phase.
     That is the right answer and has to stay one -- re-running the phase is how
     a fix is confirmed, and passing over a stop would turn a stop into a shrug.
     What was missing is that nothing said so, so the repeat read as the tool
@@ -871,7 +872,8 @@ def render_stopped(journal: dict[str, Any], steps: list[Any], phase: str) -> lis
     """
     from .apply import PHASES
 
-    later = [name for name in phases_remaining(journal, steps)
+    remaining = phases_remaining(journal, steps)
+    later = [name for name in remaining
              if PHASES.index(name) > PHASES.index(phase)]
     if not later:
         return []
@@ -880,8 +882,9 @@ def render_stopped(journal: dict[str, Any], steps: list[Any], phase: str) -> lis
     # cannot be written down. `_wrap` is the one that leaves `--next-phase`
     # whole -- the default breaks it at the hyphen into a flag nobody can type.
     return _wrap(
-        f"--next-phase returns {phase} until it completes: a stopped phase is re-run to "
-        f"confirm a fix, not passed over. --phase can still name the phases after it that "
+        f"--next-phase returns {remaining[0]} until it completes; unfinished phases are run "
+        f"in order, and a stopped phase is not passed over. --phase can still name phases "
+        f"after {phase} that "
         f"have steps: {', '.join(later)}. Each may name an object {phase} was to create, so "
         "whether it can run before this is settled depends on whether that object is already "
         "there.",
