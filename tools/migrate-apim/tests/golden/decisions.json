@@ -2146,7 +2146,7 @@
      }
     ],
     "proposal": "entra-rbac",
-    "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. AI Gateway keys are gateway-wide and no key value can be imported, so every caller is re-keyed.",
+    "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. Prefer Entra RBAC with caller object IDs and least-privilege model/tool scopes supplied through prereq:caller-rbac. APIM's built-in master (all-access) subscription is never recreated as an API key, so migration does not undo disabled API built-in keys. gateway-key-per-consumer creates fresh gateway-wide keys for ordinary subscriptions only; no key value is imported.",
     "shapeDigest": "sha256:8f827c3aa469742d9e2aaba848f579dae5aa9daa81cb9de7c5f9d2fe6990b31d",
     "source": {
      "aspect": "subscriptions",
@@ -2322,15 +2322,20 @@
    {
     "commands": [
      {
-      "command": "az role assignment create --role 'AI Gateway Models User' --assignee <caller-principal> --scope <gateway-resource-id>",
-      "note": "Use 'AI Gateway Tools User' for MCP callers, or 'AI Gateway User' for both.",
+      "command": "az role assignment create --role 'AI Gateway Models User' --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> --scope <model-or-alias-resource-id>",
+      "note": "Use the caller's Entra object ID, not its application/client ID. principal-type is User, Group, or ServicePrincipal (including managed identities). Repeat only for the models or aliases this caller needs.",
       "roleDefinitionId": "a6b68e3d-a1f0-4c60-8678-237c050cf4ea"
+     },
+     {
+      "command": "az role assignment create --role 'AI Gateway Tools User' --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> --scope <tool-server-resource-id>",
+      "note": "Repeat only for the MCP tool servers this caller needs.",
+      "roleDefinitionId": "dce03f8d-857f-4e40-a90d-67770fa6ecd2"
      }
     ],
-    "detail": "A management role such as Contributor does not imply runtime invocation access.",
+    "detail": "APIM's built-in master (all-access) subscription is never recreated as an API key, including when API built-in keys are disabled on the target. Its shared credential cannot identify its consumers, so automatic identity conversion is not possible. Before caller cutover, supply each caller's Entra object ID, principal type, and required model/alias or tool-server resource IDs. Assign only those runtime roles and scopes, change the callers to Entra tokens, and verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. If identities cannot be supplied yet, keep those callers on APIM; do not recreate master or enable built-in keys as a workaround. A management role such as Contributor does not imply runtime invocation access. Configuration phases can complete before this prerequisite is acknowledged; their completion does not establish caller cutover.",
     "id": "prereq:caller-rbac",
     "owner": "azure-administrator",
-    "summary": "Assign callers AI Gateway Models User / Tools User at the right scope"
+    "summary": "Supply caller identities and least-privilege model/tool scopes for Entra RBAC"
    },
    {
     "detail": "Several CLI commands dispatch by name without --ids, and in a migration the source APIM and the target gateway plausibly share a name.",

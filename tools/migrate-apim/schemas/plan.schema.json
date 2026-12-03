@@ -117,7 +117,7 @@
     },
 
     "prerequisites": {
-      "description": "Steps the tool cannot perform, surfaced before anything is executed.",
+      "description": "Steps the tool cannot perform, surfaced before anything is executed. prereq:caller-rbac requires operator-supplied caller Entra object IDs, principal types, and least-privilege model/alias or tool-server scopes, including for APIM master callers whose shared key cannot identify them. Configuration completion does not establish caller cutover; acknowledgement records the operator's claim, not an automatic conversion or runtime check.",
       "type": "array",
       "items": {
         "type": "object",

@@ -119,6 +119,26 @@ What one released wheel actually offers: every `az aigateway` command and the op
 
 The catalog says what the tool intends to call; the snapshot says what exists. `compile` compares them.
 
+## Subscription keys and caller identity
+
+The planner never turns APIM's built-in master subscription into a gateway API key.
+It recognizes the source resource name or subscription ID, not the display name or
+service-wide scope. The same check rejects master targets in older plans during
+preflight and in the key command builder, so migration cannot recreate the global
+all-access key when API built-in keys are disabled. The explicit per-consumer-key
+option still creates fresh keys for ordinary subscriptions.
+
+`prereq:caller-rbac` is the manual identity cutover boundary. An operator must supply
+each caller's Entra object ID, principal type, and least-privilege model/alias or
+tool-server scopes, then assign runtime roles and verify the callers using tokens.
+APIM's shared master credential cannot identify its consumers. No catalog capability
+is claimed for automatic identity discovery or caller role-assignment apply.
+
+Configuration phases and caller cutover remain separate. A master-only inventory
+produces no key targets, so the keys phase completes normally without a skip or
+journal override. It does not acknowledge the caller prerequisite or prove runtime
+access. Callers without an identity mapping remain on APIM until that work is done.
+
 ## The Version Contract
 
 When the Azure CLI extension gains a new capability:

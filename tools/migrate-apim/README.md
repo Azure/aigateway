@@ -1090,10 +1090,53 @@ one, and nothing else: it stopped doubling as the destination's carrier, because
 a logger and no such policy had nothing to settle at all, and two carriers for one fact is how
 they drift apart.
 
-**`keys` creates nothing unless asked.** `entra-rbac` — the proposal — creates no key at all, and
-only `gateway-key-per-consumer` shapes one gateway key per APIM subscription, carrying the name and
-not the value. No APIM key crosses: the service will not hand it over and the gateway will not take
-one, so every caller is re-keyed from `api-key list-secrets`, which only the operator runs.
+**`keys` never recreates APIM's built-in `master` subscription.** The intent is to handle API
+built-in keys being disabled without creating a replacement global all-access key. `entra-rbac`,
+the proposal, creates no keys. `gateway-key-per-consumer` creates fresh gateway-wide keys for
+ordinary APIM subscriptions only, carrying their names, not their values. An ordinary subscription
+is not treated as master just because its display name says "All access" or its scope covers all
+APIs. Callers using those replacement keys must be re-keyed separately; only the operator runs
+`api-key list-secrets`. Older plans that still target master fail preflight and must be regenerated,
+not edited to bypass the check.
+
+**Master's callers move to identities, not another shared key.** The shared source credential
+cannot identify its consumers. For each caller that will use Entra, including every master caller
+leaving APIM, supply its Entra object ID (not application/client ID), principal type, and the full
+resource IDs of the models, aliases, or MCP servers it needs. `prereq:caller-rbac` gives the role
+commands; apply does not discover these identities or create their role assignments. Use `User`,
+`Group`, or `ServicePrincipal` as the principal type, including `ServicePrincipal` for managed
+identities. Grant only the required assets, not gateway-wide access by default:
+
+```bash
+# Inspect the access decision, settle it on entra-rbac, then regenerate the plan.
+migrate-apim summary plan.json --item access/subscriptions
+migrate-apim plan --inventory inventory.json -o plan.json
+migrate-apim apply --plan plan.json --inventory inventory.json --preflight
+
+# After the target assets exist, repeat only the applicable grants for each caller.
+az role assignment create --role 'AI Gateway Models User' \
+  --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> \
+  --scope <model-or-alias-resource-id>
+az role assignment create --role 'AI Gateway Tools User' \
+  --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> \
+  --scope <tool-server-resource-id>
+
+# Record this only after changing the callers to Entra tokens and verifying runtime access.
+migrate-apim apply --plan plan.json --inventory inventory.json \
+  --acknowledge prereq:caller-rbac
+```
+
+An alias scope is `<gateway-resource-id>/workspaces/default/aliases/<alias-name>`; an MCP scope is
+`<gateway-resource-id>/workspaces/default/toolServers/<server-name>`. Check both an allowed call
+and a call outside the assigned scope using the caller's own identity. See
+[caller authentication](https://ai.gateway.azure.com/docs/security/authenticate-entra) for tokens
+and supported identities. If caller identities are not yet known, keep those callers on APIM.
+Do not recreate master, turn built-in keys on, or skip a phase as a workaround.
+
+**Configuration completion is not caller cutover.** Run each configuration phase normally,
+including an empty `keys` phase. Master exclusion does not leave a phase blocked and does not
+acknowledge `prereq:caller-rbac`. The closing report continues to list that prerequisite until
+the operator records it; acknowledgement is an operator claim, not a runtime test by this tool.
 
 **`--preflight` also asks for a list to be kept**, once, under the phases it just printed: one entry
 per phase, ticked from what a run prints. A migration runs one phase per invocation over as many

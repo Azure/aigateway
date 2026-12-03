@@ -1895,7 +1895,7 @@ class PlanBuilder:
                 # staying in APIM, this item is a decision with nothing to build,
                 # and objects shaped for it would be keys nobody asked for.
                 target=(
-                    {"capability": "key.create", "objects": _key_objects(subscriptions)}
+                    _objects_or_none("key.create", _key_objects(subscriptions))
                     if self._settled_value(ids.item("access", "subscriptions"))
                     == "gateway-key-per-consumer" else {}
                 ),
@@ -2278,14 +2278,43 @@ class PlanBuilder:
                 {
                     "command": (
                         "az role assignment create --role 'AI Gateway Models User' "
-                        "--assignee <caller-principal> --scope <gateway-resource-id>"
+                        "--assignee-object-id <caller-object-id> "
+                        "--assignee-principal-type <principal-type> "
+                        "--scope <model-or-alias-resource-id>"
                     ),
                     "roleDefinitionId": "a6b68e3d-a1f0-4c60-8678-237c050cf4ea",
-                    "note": "Use 'AI Gateway Tools User' for MCP callers, or 'AI Gateway User' for both.",
+                    "note": (
+                        "Use the caller's Entra object ID, not its application/client ID. "
+                        "principal-type is User, Group, or ServicePrincipal (including managed "
+                        "identities). Repeat only for the models or aliases this caller needs."
+                    ),
+                },
+                {
+                    "command": (
+                        "az role assignment create --role 'AI Gateway Tools User' "
+                        "--assignee-object-id <caller-object-id> "
+                        "--assignee-principal-type <principal-type> "
+                        "--scope <tool-server-resource-id>"
+                    ),
+                    "roleDefinitionId": "dce03f8d-857f-4e40-a90d-67770fa6ecd2",
+                    "note": "Repeat only for the MCP tool servers this caller needs.",
                 },
             ],
-            "summary": "Assign callers AI Gateway Models User / Tools User at the right scope",
-            "detail": "A management role such as Contributor does not imply runtime invocation access.",
+            "summary": "Supply caller identities and least-privilege model/tool scopes for Entra RBAC",
+            "detail": (
+                "APIM's built-in master (all-access) subscription is never recreated as an API "
+                "key, including when API built-in keys are disabled on the target. Its shared "
+                "credential cannot identify its consumers, so automatic identity conversion is "
+                "not possible. Before caller cutover, supply each caller's Entra object ID, "
+                "principal type, and required model/alias or tool-server resource IDs. Assign "
+                "only those runtime roles and scopes, change the callers to Entra tokens, and "
+                "verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. "
+                "If identities cannot be supplied yet, keep those callers on APIM; do not "
+                "recreate master or enable built-in keys as a workaround. A management role "
+                "such as Contributor does not imply runtime invocation access. Configuration "
+                "phases can complete before this prerequisite is acknowledged; their completion "
+                "does not establish caller cutover."
+            ),
         })
         if assets.get("mcpServers"):
             if any(
@@ -3385,8 +3414,18 @@ def _cidr_cover(start: Any, end: Any) -> list[str]:
         return []
 
 
+def is_master_subscription(entry: dict[str, Any]) -> bool:
+    """Identify APIM's built-in subscription, not a user-selected display name."""
+    identifier = (entry.get("id") or "").rstrip("/").casefold()
+    return (
+        (entry.get("name") or "").casefold() == "master"
+        or identifier == "subscription:master"
+        or identifier.endswith("/subscriptions/master")
+    )
+
+
 def _key_objects(subscriptions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One gateway key per APIM subscription that was carrying callers.
+    """One gateway key per ordinary APIM subscription that was carrying callers.
 
     The key *value* never crosses: APIM will not hand it over and the gateway
     will not take one. So these are new keys with the old names, and every
@@ -3394,6 +3433,8 @@ def _key_objects(subscriptions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     objects = []
     for entry in subscriptions:
+        if is_master_subscription(entry):
+            continue
         name = _slug(entry.get("name") or "")
         if not name:
             continue

@@ -1763,7 +1763,7 @@ class TestKeysAreOnlyMadeWhenAsked:
         assert item["proposal"] == "entra-rbac"
         assert not (item.get("target") or {}).get("objects")
 
-    def test_a_key_per_consumer_shapes_one_key_per_subscription(self, inventory, capabilities):
+    def test_a_key_per_consumer_excludes_the_builtin_master(self, inventory, capabilities):
         import copy
 
         first = build_plan(copy.deepcopy(inventory), capabilities)
@@ -1772,15 +1772,54 @@ class TestKeysAreOnlyMadeWhenAsked:
             if item["id"] == item_id:
                 item["status"] = "adapted"
                 item["decision"] = "gateway-key-per-consumer"
+                item["target"] = {
+                    "capability": "key.create",
+                    "objects": [{"name": "team-a"}, {"name": "master"}],
+                }
         second = build_plan(copy.deepcopy(inventory), capabilities, previous=first)
         item = next(i for i in second["items"] if i["id"] == item_id)
         objects = (item["target"] or {})["objects"]
-        subscriptions = inventory["apim"]["subscriptions"]
-        assert len(objects) == len(subscriptions)
+        assert [obj["name"] for obj in objects] == ["team-a"]
         for obj in objects:
             # The value is the one thing that cannot come across.
             assert obj["replaces"]["valueCarriedOver"] is False
             assert "value" not in obj and "primaryKey" not in obj
+
+    @pytest.mark.parametrize("name", ["master", "MASTER", "renamed-master"])
+    def test_master_is_identified_by_resource_name_or_id(self, inventory, name):
+        source = copy.deepcopy(inventory)
+        master = next(s for s in source["apim"]["subscriptions"] if s["name"] == "master")
+        master["name"] = name
+        master["id"] = master["id"].upper()
+        assert [obj["name"] for obj in plan_mod._key_objects(
+            source["apim"]["subscriptions"]
+        )] == ["team-a"]
+
+    def test_an_ordinary_all_api_subscription_is_not_master(self):
+        subscription = {
+            "id": f"{SERVICE}/subscriptions/app",
+            "name": "app",
+            "displayName": "All access",
+            "scope": {"level": "service"},
+        }
+        assert [obj["name"] for obj in plan_mod._key_objects([subscription])] == ["app"]
+
+    def test_caller_rbac_requires_explicit_identities_and_asset_scopes(self, plan):
+        prereq = next(p for p in plan["prerequisites"] if p["id"] == "prereq:caller-rbac")
+        commands = prereq["commands"]
+        assert len(commands) == 2
+        for command in commands:
+            assert "--assignee-object-id <caller-object-id>" in command["command"]
+            assert "--assignee-principal-type <principal-type>" in command["command"]
+            assert "<gateway-resource-id>" not in command["command"]
+        assert "AI Gateway Models User" in commands[0]["command"]
+        assert "--scope <model-or-alias-resource-id>" in commands[0]["command"]
+        assert "AI Gateway Tools User" in commands[1]["command"]
+        assert "--scope <tool-server-resource-id>" in commands[1]["command"]
+        assert "master" in prereq["detail"]
+        assert "cannot identify" in prereq["detail"]
+        assert "before acknowledging" in prereq["detail"]
+        assert "configuration" in prereq["detail"].lower()
 
 
 class TestAttributesWithNoTargetField:

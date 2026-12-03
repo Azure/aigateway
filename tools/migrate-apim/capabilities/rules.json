@@ -676,7 +676,7 @@
       "answer": "choose",
       "options": ["gateway-key-per-consumer", "entra-rbac", "retain-in-apim"],
       "proposal": "entra-rbac",
-      "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. AI Gateway keys are gateway-wide and no key value can be imported, so every caller is re-keyed."
+      "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. Prefer Entra RBAC with caller object IDs and least-privilege model/tool scopes supplied through prereq:caller-rbac. APIM's built-in master (all-access) subscription is never recreated as an API key, so migration does not undo disabled API built-in keys. gateway-key-per-consumer creates fresh gateway-wide keys for ordinary subscriptions only; no key value is imported."
     },
     {
       "id": "structural/certificates",

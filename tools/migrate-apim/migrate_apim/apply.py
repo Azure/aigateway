@@ -40,7 +40,7 @@ from .azcli import CLI_MISSING, az_argv
 # for "resolved on the way out" and every one of them must have a resolver;
 # `$fromExport` had none for several releases, and a marker and its resolver
 # spelled in two places is how that stayed invisible.
-from .plan import OPENAPI_MARKER
+from .plan import OPENAPI_MARKER, is_master_subscription
 from .resolve import ResolveError, resolve_secret
 
 SCHEMA_VERSION = "1.0"
@@ -257,6 +257,17 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             "orphanedDecisions", True,
             f"{len(orphans)} settled decision(s) no longer attach to an item.",
             "Re-apply them to the items that replaced them, or confirm they are not needed.",
+        )
+
+    if any(_is_master_key(obj)
+           for step in steps_for(plan) if step.capability_id == "key.create"
+           for obj in step.objects):
+        finding(
+            "masterKey", True,
+            "The plan would recreate APIM's built-in master subscription as a gateway API key.",
+            "Re-run plan to remove master key targets. Supply caller object IDs and "
+            "least-privilege asset scopes through prereq:caller-rbac; do not enable API built-in "
+            "keys or skip a configuration phase to work around this.",
         )
 
     # A secret that cannot be retrieved mechanically stops a step mid-phase.
@@ -1487,6 +1498,12 @@ def _policy_set(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[li
     raise ApplyError(f"no gateway-wide mapping for a {kind!r} policy")
 
 
+def _is_master_key(obj: dict[str, Any]) -> bool:
+    return is_master_subscription(obj) or is_master_subscription({
+        "id": (obj.get("replaces") or {}).get("subscriptionId"),
+    })
+
+
 def _api_key_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[list[str], list[str]]:
     """A gateway data-plane key.
 
@@ -1496,6 +1513,11 @@ def _api_key_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tupl
     """
     if not obj.get("name"):
         raise ApplyError("the plan supplies no name for this key")
+    if _is_master_key(obj):
+        raise ApplyError(
+            "APIM's built-in master subscription must not become a gateway API key. "
+            "Re-run plan and complete prereq:caller-rbac for its callers."
+        )
     argv = [
         "az", "aigateway", "api-key", "create", *executor.target.selectors,
         "--gateway-name", executor.target.name, "-n", obj["name"],
