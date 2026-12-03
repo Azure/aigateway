@@ -165,6 +165,20 @@ class TestPreflight:
         notes = [f for f in preflight(settled, inventory) if not f["blocking"]]
         assert any(f["code"] == "prerequisites" for f in notes)
 
+    @pytest.mark.parametrize("obj", [
+        {"name": "master"},
+        {"name": "MASTER"},
+        {"name": "renamed", "replaces": {"subscriptionId": "subscription:master"}},
+        {"name": "renamed", "replaces": {"subscriptionId": f"{SERVICE}/subscriptions/master"}},
+    ])
+    def test_old_plans_cannot_recreate_master(self, inventory, settled, obj):
+        item = next(i for i in settled["items"] if i["capabilityId"] == "key.create")
+        item["target"] = {"capability": "key.create", "objects": [obj]}
+        findings = [f for f in preflight(settled, inventory) if f["blocking"]]
+        assert any(f["code"] == "masterKey" for f in findings)
+        assert "prereq:caller-rbac" in next(f["remedy"] for f in findings
+                                          if f["code"] == "masterKey")
+
     def test_a_same_named_legacy_service_blocks(self, inventory, settled):
         def runner(argv, _payload=None):
             return CommandResult(0, json.dumps({"id": "/x", "type": "Microsoft.ApiManagement/service"}))
@@ -181,6 +195,80 @@ class TestPreflight:
 
 
 class TestPhases:
+    @pytest.mark.parametrize("decision", ["entra-rbac", "gateway-key-per-consumer"])
+    def test_master_only_keys_phase_completes_without_claiming_caller_cutover(
+        self, inventory, settled, decision
+    ):
+        source = copy.deepcopy(inventory)
+        source["apim"]["subscriptions"] = [
+            s for s in source["apim"]["subscriptions"] if s["name"] == "master"
+        ]
+        item = next(i for i in settled["items"] if i["capabilityId"] == "key.create")
+        item["decision"] = decision
+        plan = build_plan(source, CapabilityMap.load(), previous=settled)
+        next(i for i in plan["items"] if i["capabilityId"] == "key.create")["status"] = "adapted"
+        runner = _Runner()
+        journal = new_journal(plan)
+        executor = Executor(plan, source, journal, runner=runner)
+        assert executor.run_phase("keys") == []
+        executor = Executor(plan, source, journal, runner=runner, execute=True)
+        assert executor.run_phase("keys") == []
+        assert executor.phase_complete("keys")
+        assert journal["phases"]["keys"]["status"] == "complete"
+        assert not runner.calls
+        assert not [p for p in plan["prerequisites"] if p["id"] == "prereq:key-based-access"]
+        assert "prereq:caller-rbac" not in journal["acknowledged"]
+        closing = "\n".join(summary.render_verify(journal, plan))
+        assert "prereq:caller-rbac" in closing
+        assert "does not serve traffic" in closing
+
+    def test_key_opt_in_stops_before_any_phase_write_until_owner_confirmation(
+        self, inventory, settled
+    ):
+        key_item = next(i for i in settled["items"] if i["capabilityId"] == "key.create")
+        key_item["target"] = {
+            "capability": "key.create",
+            "objects": [{"name": "team-a", "displayName": "Team A"}],
+        }
+        settled["items"].insert(0, {
+            "id": "item:telemetry/test", "status": "adapted", "capabilityId": "telemetry.create",
+            "target": {"objects": [{"name": "telemetry", "kind": "ApplicationInsights",
+                                    "settings": {"connectionString": "InstrumentationKey=00000000"}}]},
+        })
+        journal = new_journal(settled)
+        runner = _Runner()
+        executor = Executor(settled, inventory, journal, runner=runner, execute=True,
+                            skip_rehearsal=True)
+        with pytest.raises(ApplyError, match="prereq:key-based-access"):
+            executor.run_phase("keys")
+        assert not runner.calls
+        assert not journal["steps"]
+        assert not executor.phase_complete("keys")
+        assert "keys" not in journal.get("phases", {})
+
+    def test_key_access_acknowledgement_unblocks_normal_execution_not_runtime_verification(
+        self, inventory, settled
+    ):
+        key_item = next(i for i in settled["items"] if i["capabilityId"] == "key.create")
+        key_item["target"] = {
+            "capability": "key.create",
+            "objects": [{"name": "team-a", "displayName": "Team A"}],
+        }
+        journal = new_journal(settled)
+        runner = _Runner(reads={"team-a": {"name": "team-a", "displayName": "Team A"}})
+        executor = Executor(settled, inventory, journal, runner=runner)
+        executor.run_phase("keys")
+        journal["acknowledged"] = ["prereq:key-based-access"]
+        executor = Executor(settled, inventory, journal, runner=runner, execute=True)
+        executor.run_phase("keys")
+        assert executor.phase_complete("keys")
+        assert journal["phases"]["keys"]["status"] == "complete"
+        note = next(f for f in preflight(settled, inventory, journal=journal)
+                    if f["code"] == "keyAccessUnverified")
+        assert "cannot detect" in note["message"]
+        assert not note["blocking"]
+        assert "prereq:caller-rbac" not in journal["acknowledged"]
+
     def test_steps_come_out_in_dependency_order(self, settled):
         phases = [step.phase for step in steps_for(settled)]
         assert phases == sorted(phases, key=PHASES.index)
@@ -1493,6 +1581,15 @@ class TestPolicyAndKeyBuilders:
         # APIM's key cannot move. Anything that looked like one being carried
         # across would be a value this tool invented.
         assert not any(flag in argv for flag in ("--value", "--primary-key", "--secondary-key"))
+
+    @pytest.mark.parametrize("obj", [
+        {"name": "master"},
+        {"name": "MASTER"},
+        {"name": "renamed", "replaces": {"subscriptionId": "subscription:master"}},
+    ])
+    def test_master_is_refused_even_without_preflight(self, settled, inventory, obj):
+        with pytest.raises(ApplyError, match="prereq:caller-rbac"):
+            self._build(settled, inventory, "key.create", obj)
 
     def test_a_telemetry_exporter_sends_its_destination_through_a_file(self, settled, inventory):
         argv = self._build(settled, inventory, "telemetry.create",
