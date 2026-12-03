@@ -1184,6 +1184,119 @@ class TestThePhaseChecklist:
             assert phase in err, err
 
 
+class TestAStoppedPhaseSaysWhatIsStillReachable:
+    """A stop comes back for as long as it stands, and names what else there is.
+
+    `--next-phase` returns the first phase that is not complete, and a phase
+    stopped on a stuck step never is, so it is handed back on every run. That
+    is the answer the tool should give -- re-running the phase is how a fix is
+    confirmed -- but nothing said so, and the repeat read as the tool being out
+    of moves. The lab that found it worked the rest of its migration out by
+    naming every later phase to `--phase` by hand.
+    """
+
+    def _journal(self, plan, statuses):
+        journal = new_journal(plan)
+        for step in steps_for(plan):
+            if status := statuses.get(step.phase):
+                journal["steps"].append({"itemId": step.item_id, "status": status, "detail": ""})
+        return journal
+
+    def test_the_stopped_phase_is_still_what_next_phase_returns(self, settled, inventory):
+        journal = self._journal(settled, {"gateway": "failed"})
+        executor = Executor(settled, inventory, journal, execute=False)
+        # Passing over it would turn a stop into a shrug, which is the failure
+        # mode this tool exists to avoid. What was missing is a sentence, not a
+        # different answer.
+        assert executor.next_phase() == "gateway"
+
+    def test_it_names_the_later_phases_that_still_have_steps(self, settled):
+        journal = self._journal(settled, {"gateway": "failed"})
+        steps = steps_for(settled)
+        later = [p for p in summary.phases_remaining(journal, steps) if p != "gateway"]
+        assert later, "the fixture should plan work after the gateway phase"
+
+        text = " ".join(summary.render_stopped(journal, steps, "gateway"))
+        assert "--next-phase returns gateway until it completes" in text, text
+        assert "--phase" in text, text
+        for phase in later:
+            assert phase in text, text
+
+    @pytest.mark.parametrize("earlier_status", [None, "failed"])
+    def test_an_explicit_later_stop_names_the_actual_next_phase(
+        self, settled, inventory, earlier_status
+    ):
+        statuses = {"providers": "failed"}
+        if earlier_status:
+            statuses["gateway"] = earlier_status
+        journal = self._journal(settled, statuses)
+        executor = Executor(settled, inventory, journal, execute=False)
+        assert executor.next_phase() == "gateway"
+        text = " ".join(summary.render_stopped(journal, steps_for(settled), "providers"))
+        assert "--next-phase returns gateway until it completes" in text, text
+        assert "--next-phase returns providers" not in text, text
+        assert "models" in text, text
+
+    def test_a_phase_already_done_is_not_offered_again(self, settled):
+        # `identity` is verified, so naming it to `--phase` would send somebody
+        # at work the tool will not re-run. The list is the remaining ones.
+        journal = self._journal(settled, {"gateway": "failed", "identity": "verified"})
+        text = " ".join(summary.render_stopped(journal, steps_for(settled), "gateway"))
+        assert "identity" not in text, text
+        assert "providers" in text, text
+
+    def test_it_does_not_vouch_for_the_later_phases(self, settled):
+        # `models` names the provider this phase was to create. That `--phase`
+        # can reach it is a fact about this tool; that it would succeed would be
+        # a claim about the gateway, which nothing here read.
+        journal = self._journal(settled, {"providers": "failed"})
+        text = " ".join(summary.render_stopped(journal, steps_for(settled), "providers"))
+        assert "models" in text, text
+        assert "may name an object providers was to create" in text, text
+        assert "depends on whether that object is already there" in text, text
+
+    def test_a_stop_in_the_last_phase_with_steps_says_nothing(self, settled):
+        plan = copy.deepcopy(settled)
+        plan["items"] = [i for i in plan["items"] if i.get("capabilityId") == "gateway.create"]
+        journal = self._journal(plan, {"gateway": "failed"})
+        # There is nowhere else to go, so the repeat is the whole truth. A
+        # pointer at phases this plan does not hold is noise on the lines
+        # somebody reads when a run has just stopped.
+        assert summary.render_stopped(journal, steps_for(plan), "gateway") == []
+
+    def test_a_real_run_says_it_under_the_stop_and_again_on_the_repeat(
+        self, settled, inventory, tmp_path, monkeypatch, capsys
+    ):
+        from migrate_apim import apply as apply_mod, cli
+
+        # Every read finds nothing and every write is refused: the gateway step
+        # fails, its phase stops, and identity through keys still hold steps.
+        monkeypatch.setattr(apply_mod, "_run",
+                            lambda argv, payload=None: CommandResult(1, "", "boom"))
+        plan_path, inventory_path = tmp_path / "plan.json", tmp_path / "inventory.json"
+        plan_path.write_text(json.dumps(settled))
+        inventory_path.write_text(json.dumps(inventory))
+        argv = ["apply", "--plan", str(plan_path), "--inventory", str(inventory_path),
+                "--journal", str(tmp_path / "journal.json")]
+
+        cli.main(argv + ["--next-phase"])
+        capsys.readouterr()
+        assert cli.main(argv + ["--next-phase", "--execute"]) == 1
+        stopped = capsys.readouterr().err
+        assert "Stopped in gateway." in stopped, stopped
+        under = stopped.split("Stopped in gateway.")[1]
+        assert "--next-phase returns gateway until it completes" in under, stopped
+        assert "models" in under, stopped
+
+        # And again on the next run. The phase is handed back, so the sentence
+        # that explains why has to be handed back with it -- told once, it is
+        # the turn before the one where somebody concludes the run is over.
+        assert cli.main(argv + ["--next-phase", "--execute"]) == 1
+        again = capsys.readouterr().err
+        assert "Phase gateway" in again, again
+        assert "--next-phase returns gateway until it completes" in again, again
+
+
 class TestTheClosingPortalCheck:
     """A finished run ends by sending someone to look at the gateway.
 

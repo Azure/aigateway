@@ -1020,6 +1020,28 @@ Phase policies -- EXECUTING
 A phase with nothing planned is not part of this migration and stays off the list, so no line ever
 reads `(0 steps)`.
 
+**A stop is handed back until it is settled, and names what else there is.** `--next-phase` returns
+the first phase that is not complete, and a phase stopped on a stuck step never is — so it comes
+back on every run. That is the answer it should give: re-running the phase is how a fix is
+confirmed, and passing over a stop would turn it into a shrug. But nothing said so, and the repeat
+read as the tool being out of moves — a lab worked the rest of its migration out by naming every
+later phase to `--phase` by hand. The stop now says where else `--phase` can go:
+
+```
+Stopped in providers. The source APIM is untouched; the gateway is partially built.
+--next-phase returns providers until it completes: a stopped phase is re-run to confirm a
+fix, not passed over. --phase can still name the phases after it that have steps: models,
+aliases, toolServers, policies. Each may name an object providers was to create, so whether
+it can run before this is settled depends on whether that object is already there.
+```
+
+It stops at what is reachable and recommends none of it. That `--phase` can name `models` is a fact
+about this tool; that `models` would succeed while the provider it registers against does not exist
+is a claim about the gateway, which nothing in the plan answers. Nothing is printed when no later
+phase has steps, because then the repeat is the whole truth.
+If you explicitly run a later phase, `--next-phase` still returns the earliest unfinished phase,
+not necessarily the one that just stopped.
+
 ### What the last two phases apply
 
 **`policies` writes two different things**, because the gateway holds policy in two places. A token
