@@ -68,3 +68,9 @@ variable "api_key_name" {
   type        = string
   default     = "app-first-call"
 }
+
+variable "create_api_key" {
+  description = "Create an API key for labs that explicitly teach key-based clients. The quick start sets this to false."
+  type        = bool
+  default     = true
+}

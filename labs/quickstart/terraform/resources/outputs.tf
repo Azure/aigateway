@@ -61,5 +61,5 @@ output "deployment_id" {
 }
 
 output "api_key_name" {
-  value = azapi_resource.api_key.name
+  value = var.create_api_key ? azapi_resource.api_key[0].name : ""
 }

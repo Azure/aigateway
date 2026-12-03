@@ -6,7 +6,8 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+# API-key clients: set AI_GATEWAY_API_KEY instead of AI_GATEWAY_TOKEN.
 #   ./call-tool.sh [server-name] [tool-name] [arguments-json]
 #
 # Examples:
@@ -22,12 +23,17 @@ TOOL="${2:-}"
 ARGS="${3:-}"
 if [ -z "$ARGS" ]; then ARGS="{}"; fi
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+if [ -n "${AI_GATEWAY_TOKEN:-}" ] && [ -n "${AI_GATEWAY_API_KEY:-}" ]; then
+  echo "Set AI_GATEWAY_TOKEN for Entra ID or AI_GATEWAY_API_KEY for an API-key client, not both." >&2
+  exit 1
+fi
+CREDENTIAL="${AI_GATEWAY_TOKEN:-${AI_GATEWAY_API_KEY:-}}"
+: "${CREDENTIAL:?Set AI_GATEWAY_TOKEN to a gateway-audience Entra token}"
 command -v jq >/dev/null || { echo "This script needs jq." >&2; exit 1; }
 printf '%s' "$ARGS" | jq -e 'type == "object"' >/dev/null || { echo "arguments-json must be a JSON object." >&2; exit 1; }
 ENDPOINT="${AI_GATEWAY_URL%/}/default/toolservers/${SERVER}/mcp"
 
-HEADERS=(-H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json"
+HEADERS=(-H "Authorization: Bearer $CREDENTIAL" -H "Content-Type: application/json"
   -H "Accept: application/json, text/event-stream")
 STATUS="" BODY="" SESSION_ID="" CORRELATION_ID=""
 

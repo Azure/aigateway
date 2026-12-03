@@ -21,3 +21,9 @@ variable "model_version" {
   type        = string
   default     = "2025-08-07"
 }
+
+variable "create_api_key" {
+  description = "API-key clients only: create or retain app-first-call. Runtime callers use Entra ID by default."
+  type        = bool
+  default     = false
+}

@@ -1,6 +1,5 @@
 # Azure AI Gateway quick start, deployed with Terraform.
-# Creates the resource group rg-<environment_name> and everything in the resources module. The runtime API key is
-# never an output.
+# Creates the resource group rg-<environment_name> and everything in the resources module. Runtime callers use Entra ID.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -26,4 +25,5 @@ module "resources" {
   foundry_name        = "aigw${local.suffix}"
   model_name          = var.model_name
   model_version       = var.model_version
+  create_api_key      = var.create_api_key
 }

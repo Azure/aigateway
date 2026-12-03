@@ -187,8 +187,8 @@ That's why every app, agent, or user should get its own key.
 | Block temporarily | — | `update --state suspended`, then `--state active` | — |
 | Revoke | **Delete** | `delete` | — (removing the key from the template doesn't delete it) |
 
-Built-in API keys can be disabled. These steps create named app keys and don't depend on a built-in `master`
-key being present or active. Don't enable or recreate it for this lab.
+Use **Microsoft Entra ID with least-privilege RBAC** for runtime callers. This lab explicitly teaches API-key
+clients: create a named key for each such app. Don't enable or recreate a built-in all-access key.
 
 ## Create a key for each app
 
@@ -276,8 +276,8 @@ az aigateway api-key list -g $RG --gateway-name $GATEWAY --query "[].{name:name,
 ```
 </details> <!-- gh -->
 
-The list shows `app-dev`, `support-bot`, and `old-notebook` as `active`. Other keys may also appear; a built-in
-`master` key isn't required. `create`, `list`, and `show` never return key values.
+The list shows `app-dev`, `support-bot`, and `old-notebook` as `active`. Check these named app keys, not a built-in
+key. `create`, `list`, and `show` never return key values.
 
 ### Load a value in your shell
 
@@ -539,7 +539,7 @@ az aigateway api-key list -g $RG --gateway-name $GATEWAY --query "[].{name:name,
 
 > **Checkpoint**
 > `azd up` ended with `SUCCESS`. The table lists `app-first-call`, `app-dev`, `support-bot`, and `old-notebook`,
-> all `active`. No built-in key is required.
+> all `active`.
 
 ### Change the keys
 
@@ -764,7 +764,7 @@ az aigateway api-key list -g $RG --gateway-name $GATEWAY --query "[].{name:name,
 
 > **Checkpoint**
 > `terraform apply` ended with `Apply complete! Resources: 12 added, 0 changed, 0 destroyed.` The table lists
-> `app-first-call`, `app-dev`, `support-bot`, and `old-notebook`, all `active`. No built-in key is required.
+> `app-first-call`, `app-dev`, `support-bot`, and `old-notebook`, all `active`.
 
 ### Change the keys
 

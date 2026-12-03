@@ -916,21 +916,22 @@ nothing survives both readings there is no inference to split off, and the propo
 
 ## Applying the plan
 
+Use [Microsoft Entra ID for runtime callers](https://ai.gateway.azure.com/docs/security/authenticate-entra),
+with `access/subscriptions` settled on `entra-rbac`. Supply the caller object IDs, principal types, and
+least-privilege alias/tool-server scopes through `prereq:caller-rbac`. A shared APIM subscription doesn't identify
+those principals. Grant **AI Gateway Models User** on each required alias and **AI Gateway Tools User** on each
+required server. Apps request `https://ai.gateway.azure.com/.default` through a refreshing token provider;
+delegated CLI callers request `https://ai.gateway.azure.com/Data.All`.
+
+Complete every configuration phase. Verify caller cutover separately with authorized requests and denial outside
+the assigned scopes; completed configuration phases do not prove that clients have switched authentication.
+
 > [!WARNING]
-> **Built-in API keys disabled:** older migration plans may include an API-key target for APIM's built-in
-> all-access subscription, `master`. An existing key can pass metadata read-back without proving runtime access;
-> if absent, an older tool can try to create a same-named key.
->
-> Prefer [Microsoft Entra ID for the callers](https://ai.gateway.azure.com/docs/security/authenticate-entra).
-> Gateway runtime roles support users, groups, service principals, and managed identities. A shared APIM
-> subscription doesn't identify its caller principals or least-privilege scopes; supply those explicitly through
-> the caller-RBAC prerequisite and verify caller cutover separately from configuration-phase completion.
->
-> Inspect `migrate-apim summary plan.json --item access/subscriptions` before executing `keys`. If it targets
-> `master`, use a migration-tool version that explicitly excludes the built-in subscription from API-key targets
-> and re-plan before continuing. If that version isn't available, stop and contact the migration-tool owners.
-> Don't enable or recreate a built-in all-access key, remove the object by hand, or use skip/resume options to
-> bypass the phase. Every phase must complete; don't assume every gateway has a usable master key.
+> **Legacy API-key plans:** inspect `migrate-apim summary plan.json --item access/subscriptions` before execution.
+> Older plans can target APIM's built-in all-access subscription as a key named `master`. Use a tool version
+> that excludes that subscription from API-key targets and generate a new plan. If unavailable, stop and contact
+> the migration-tool owners. Never enable or recreate `master`, remove its target by hand, or skip/resume around
+> a phase. Every phase must complete.
 
 ```bash
 migrate-apim apply --plan plan.json --inventory inventory.json --preflight

@@ -71,8 +71,10 @@ and manage gateways, and to migrate the model APIs and MCP servers that they run
   documents its plugin support: [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/plugins-finding-installing),
   [Claude Code](https://code.claude.com/docs/en/plugins), [Cursor](https://cursor.com/docs/plugins), and
   [Gemini CLI](https://geminicli.com/docs/extensions/).
-- Read access to the gateway: the plugin uses your Azure sign-in to read it. Read access doesn't let you call the
-  gateway's models or tools, so the app uses the key that you create below.
+- Read access to the gateway: the plugin uses your Azure sign-in to read it. For runtime access, grant the app's
+  identity **AI Gateway Models User** on its alias and **AI Gateway Tools User** on each MCP server it uses.
+  Creating these assignments requires **Role Based Access Control Administrator**, **User Access Administrator**,
+  or **Owner** at the relevant scope.
 - Python 3.10 or later to run the generated app.
 - For [Migrate from API Management](#migrate-from-api-management): the **Contributor** and **User Access
   Administrator** roles, or **Owner**, on a subscription where you can create API Management, Foundry, and AI
@@ -80,8 +82,8 @@ and manage gateways, and to migrate the model APIs and MCP servers that they run
   needs [Terraform](https://developer.hashicorp.com/terraform/install) 1.9 or later, as in
   [Deploy a lab with Terraform](../SETUP.md#deploy-a-lab-with-terraform).
 
-Set these variables in the shell that you'll start your coding agent from. Create a key for this app so you can
-revoke it on its own later.
+Set these variables in the shell that you'll start your coding agent from. Use your signed-in identity for the
+local exercise; grant a deployed app's own managed identity the same asset-scoped runtime role.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -97,14 +99,12 @@ export GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)
 export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --query properties.frontend.defaultHostname -o tsv)"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Create an API key for this app, so that you can revoke it on its own later
-az aigateway api-key create -g "$RG" --gateway-name "$GATEWAY" -n app-coding-agent -o none &&
-  echo "🔑 API key app-coding-agent is ready"
-
-# Read the key into an environment variable, so that it never shows on screen
-AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n app-coding-agent \
-  --query primaryKey -o tsv)" && export AI_GATEWAY_API_KEY
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+az role assignment create --assignee-object-id "$(az ad signed-in-user show --query id -o tsv)" \
+  --assignee-principal-type User --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea \
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" -o none || exit 1
+AI_GATEWAY_TOKEN="$(az account get-access-token \
+  --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || exit 1
+export AI_GATEWAY_TOKEN
 ```
 </details> <!-- gh -->
 
@@ -122,14 +122,13 @@ $GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Create an API key for this app, so that you can revoke it on its own later
-az aigateway api-key create -g $RG --gateway-name $GATEWAY -n app-coding-agent -o none
-if ($?) { Write-Host "🔑 API key app-coding-agent is ready" }
-
-# Read the key into an environment variable, so that it never shows on screen
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets -g $RG --gateway-name $GATEWAY -n app-coding-agent `
-  --query primaryKey -o tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+az role assignment create --assignee-object-id (az ad signed-in-user show --query id -o tsv) `
+  --assignee-principal-type User --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea `
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL" -o none
+if (-not $?) { throw "Runtime role assignment failed" }
+$env:AI_GATEWAY_TOKEN = az account get-access-token `
+  --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Token acquisition failed" }
 ```
 </details> <!-- gh -->
 
@@ -184,7 +183,7 @@ What the generated code relies on:
 | Model operation | One that the alias publishes: Chat Completions, Responses, Anthropic Messages, or embeddings |
 | MCP endpoint | `<gateway URL>/default/toolservers/<server-name>/mcp` |
 | Auth header | `Authorization: Bearer <credential>`, a runtime key or a Microsoft Entra token, for both models and MCP tools |
-| Credential | A Microsoft Entra token or a key that you already have. A key comes from the `AI_GATEWAY_API_KEY` environment variable |
+| Credential | A Microsoft Entra token acquired for the gateway audience; an app uses a refreshing token provider |
 | Model name | The alias as the gateway publishes it, for example `gpt-5-mini` |
 | Project | Your existing project, in its language and with its dependencies. A standalone agent only if you ask for one |
 
@@ -286,7 +285,7 @@ Paste the gateway ID that you printed in [Before you begin](#before-you-begin). 
 tools only with a credential that you already have, so tell it to use the key you created for this app:
 
 ```text
-/aigateway:discover /subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ApiManagement/aigateways/<gateway> For the MCP handshake, use the key in the AI_GATEWAY_API_KEY environment variable.
+/aigateway:discover /subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ApiManagement/aigateways/<gateway> Use Microsoft Entra ID. For an approved MCP handshake, acquire a delegated token for https://ai.gateway.azure.com/Data.All. Check that my identity has AI Gateway Tools User on the selected server.
 ```
 
 When your agent asks to run `az`, `curl`, or `python3` commands, approve the ones that read: `az aigateway` and
@@ -322,12 +321,10 @@ credential, it still lists the aliases and tool servers, but not the tools. Stop
 
 ### Describe what to build
 
-Run `build` with the same resource ID and a short description. `build` uses a credential that you already have, so
-name the environment variable that holds the key you created for this app. Otherwise it asks which credential to
-use:
+Run `build` with the same resource ID and ask for Entra authentication with a refreshing token provider:
 
 ```text
-/aigateway:build /subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ApiManagement/aigateways/<gateway> a Python command-line script that summarizes a support ticket from a text file. Use the <model-name> model and read the key from the AI_GATEWAY_API_KEY environment variable.
+/aigateway:build /subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/Microsoft.ApiManagement/aigateways/<gateway> a Python command-line script that summarizes a support ticket from a text file. Use the <model-name> alias and Microsoft Entra ID with DefaultAzureCredential and a refreshing bearer-token provider for https://ai.gateway.azure.com/.default. Use my Azure CLI identity locally and a managed identity when deployed. Require AI Gateway Models User on this alias.
 ```
 
 Other descriptions to try:
@@ -349,9 +346,8 @@ dependencies:
   names in the MCP client that your project uses. It asks before it calls a tool.
 - **Build a standalone agent**: only when you ask for one, as in the last example above.
 
-`build` sends the credential as an `Authorization: Bearer` header and keeps it where it is, such as in
-`AI_GATEWAY_API_KEY`. It never reads, creates, or rotates keys, so it writes no key to a file: an `.env.example`
-holds only an empty placeholder. Then it verifies the code with one request. If that request costs tokens and
+The app's token provider sends an `Authorization: Bearer` header and refreshes the token before expiry. Don't
+write tokens to source files or `.env`. The plugin verifies the code with one request. If that request costs tokens and
 your description didn't approve it, `build` asks you first. If you decline, it tells you that the request wasn't
 verified.
 
@@ -363,8 +359,8 @@ Read the code before you run it again or commit it. Check that:
   for tools. Without `/default/`, calls return `404`.
 - The `model` value is the alias that discover listed, so you can retarget models later without a code change,
   as explained in [Publish models from any provider behind stable aliases](../03-multi-provider-aliases/README.md).
-- The key comes from `AI_GATEWAY_API_KEY` and goes in the `Authorization: Bearer` header. No key value appears in code,
-  `README.md`, or config files, and `.env.example` holds only an empty placeholder.
+- The app acquires Entra tokens through a refreshing provider for `https://ai.gateway.azure.com/.default`.
+  No token appears in code, `README.md`, or config files.
 - If the project has a `.env` file, `.gitignore` lists it.
 - The app calls only the gateway's runtime URL, never `management.azure.com`.
 - For MCP tools: the configuration lists the selected tools by name instead of `"*"`, and tool calls wait for your
@@ -372,8 +368,8 @@ Read the code before you run it again or commit it. Check that:
 
 ### Run the app
 
-`build` reported how it checked the code and the command that runs it. Run the app yourself from the shell where
-you set `AI_GATEWAY_API_KEY`, using that command or the generated `README.md`. If the project has a
+`build` reported how it checked the code and the command that runs it. Run the app yourself from your Azure
+CLI-signed-in shell, using that command or the generated `README.md`. If the project has a
 `requirements.txt`, install its packages in a virtual environment first:
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -425,6 +421,23 @@ folder that you work in, so you can review it, stop, and pick up where you left 
 
 The migration is additive: it builds a new gateway and changes nothing in API Management. Callers keep using API
 Management until you move them, and retiring anything there stays your decision.
+
+Use **Entra ID with least-privilege RBAC** for the target callers. Settle `access/subscriptions` on `entra-rbac`.
+Supply each caller's object ID, principal type, and exact alias/tool-server scopes through `prereq:caller-rbac`;
+APIM's shared subscriptions do not identify their callers. Assign **AI Gateway Models User** on each required
+alias and **AI Gateway Tools User** on each required server. See [runtime RBAC](../11-entra-rbac/README.md).
+
+Complete every configuration phase, including `keys`, which creates no keys for `entra-rbac`. Then cut over callers
+separately: use a refreshing Entra token provider, verify authorized requests, and verify denial outside the
+assigned scopes. Configuration completion does not prove caller cutover.
+
+<details>
+<summary>API-key clients: historical migration, Bicep, and Terraform exercises</summary>
+
+The following recorded walkthrough explicitly selects `gateway-key-per-consumer` for a named app key. It is not
+the default identity migration. Do not copy its historical built-in `master` target: use a current tool version
+that excludes it and generate a new plan. Never recreate `master`, remove a target by hand, or skip/resume around
+a phase. All phases must complete.
 
 <!-- steps -->
 
@@ -1468,8 +1481,8 @@ declares `orders-mcp`, check where its contract comes from before you deploy it.
 // - the deployment gpt-5-mini as a model, with the llm-token-limit policy as a per-caller tokenLimit
 // - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
-// - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). No built-in key is
-//   required or created; APIM's built-in all-access subscription needs a separate migration decision.
+// - API-key client variant: one named runtime key for ticket-app (decision gateway-key-per-consumer).
+//   The default migration uses Entra RBAC with caller object IDs and asset scopes supplied separately.
 // What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
 // x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
 // (gateway-metrics-only).
@@ -2014,21 +2027,24 @@ Before you move callers from API Management to the gateway, tell their owners wh
 - **What stays behind.** Image generation stays on API Management. The token limit counts for each identity
   instead of each subscription, the `x-remaining-tokens` header is gone, and so is `x-caller-app`.
 
+</details>
+
 ## Verify
 
 <!-- steps -->
 
-### Confirm the key and model outside the generated code
+### Confirm the identity and model outside the generated code
 
 If the app fails, this call tells you whether the problem is in the gateway setup or in the code.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Call the model through the gateway with your key and alias, and print only the HTTP status code
+# Acquire a fresh delegated token and call the alias
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "🤖 HTTP status of a model call through the gateway:"
 curl -sS -o /dev/null -w "HTTP %{http_code}\n" "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}"
 ```
 </details> <!-- gh -->
@@ -2036,11 +2052,12 @@ curl -sS -o /dev/null -w "HTTP %{http_code}\n" "${AI_GATEWAY_URL%/}/default/mode
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Call the model through the gateway with your key and alias, and print only the HTTP status code
+# Acquire a fresh delegated token and call the alias
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "🤖 HTTP status of a model call through the gateway:"
 $body = @{ model = $env:AI_GATEWAY_MODEL; messages = @(@{ role = "user"; content = "ping" }) } | ConvertTo-Json -Depth 5
 (Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck).StatusCode
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck).StatusCode
 ```
 </details> <!-- gh -->
 
@@ -2048,7 +2065,7 @@ Expect `HTTP 200` (`200` in PowerShell).
 
 ### Check that no secret can be committed
 
-Run this in the project folder. It checks that Git ignores `.env`, if the project has one, and that your key
+Run this in the project folder. It checks that Git ignores `.env`, if the project has one, and that your token
 appears in no other file.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -2060,7 +2077,7 @@ elif git check-ignore -q .env; then echo "✅ .env is ignored"
 else echo "🚨 .env is not ignored"; fi
 
 # Search every other file for your key, skipping .git, .venv, and node_modules, and list any file that holds it
-if grep -rIlF --exclude=.env --exclude-dir=.git --exclude-dir=.venv --exclude-dir=node_modules -- "$AI_GATEWAY_API_KEY" .; then
+if grep -rIlF --exclude=.env --exclude-dir=.git --exclude-dir=.venv --exclude-dir=node_modules -- "$AI_GATEWAY_TOKEN" .; then
   echo "🚨 The key appears in the files above"
 else
   echo "✅ No key in project files"
@@ -2078,14 +2095,17 @@ if (-not (Test-Path .env)) { Write-Host "✅ No .env file" } else {
 # Search every other file for your key, skipping .git, .venv, and node_modules, and list any file that holds it
 $hits = Get-ChildItem -Recurse -File -Force |
   Where-Object { $_.Name -ne ".env" -and $_.FullName -notmatch '[\\/](\.git|\.venv|node_modules)[\\/]' } |
-  Select-String -SimpleMatch -Pattern $env:AI_GATEWAY_API_KEY -List
+  Select-String -SimpleMatch -Pattern $env:AI_GATEWAY_TOKEN -List
 if ($hits) { Write-Host "🚨 The key appears in:"; $hits.Path } else { Write-Host "✅ No key in project files" }
 ```
 </details> <!-- gh -->
 
 Expect `✅ No .env file` when the code reads the key only from your environment, or `✅ .env is ignored`, and
 `✅ No key in project files`. If `.env` holds a different key, run the check again with that key in
-`AI_GATEWAY_API_KEY`.
+an Entra token.
+
+<details>
+<summary>API-key clients: verify the historical migration exercise</summary>
 
 ### Call the migrated model
 
@@ -2193,9 +2213,11 @@ derived the same base names from the contract rather than from the operation ids
 > gateway answers `200` and lists the three Microsoft Learn tools, plus the two order tools on the
 > **Migrate directly** track.
 
+</details>
+
 ## Go further
 
-### Use the gateway's tools in VS Code agent mode
+### API-key clients: use the gateway's tools in VS Code agent mode
 
 VS Code reads MCP servers from `.vscode/mcp.json`. To give agent mode the tools that you federated in
 [Federate MCP tools behind one endpoint](../04-federate-mcp-tools/README.md), save this file as
@@ -2236,11 +2258,11 @@ On GitHub, open [infra/mcp.json](infra/mcp.json).
 Start the server from the `mcp.json` editor and paste your runtime key when VS Code prompts for it. The `inputs`
 entry keeps the key out of the file.
 
-### Go keyless
+### Deploy an Entra application
 
-For production apps, ask `build` to use Microsoft Entra ID instead of a key. Your identity then needs the
-**AI Gateway Models User** role to call models, or **AI Gateway Tools User** to call tools: read access to the
-gateway grants neither. Signed in to the Azure CLI, you get tokens for the scope
+Give a deployed app its own managed identity and grant **AI Gateway Models User** on its aliases and
+**AI Gateway Tools User** on its tool servers. Read access to the gateway grants neither. Signed in to the Azure CLI,
+you get delegated tokens for the scope
 `https://ai.gateway.azure.com/Data.All`. Managed identities and service principals use
 `https://ai.gateway.azure.com/.default`. [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md)
 shows both, and how to grant the roles.
@@ -2265,28 +2287,24 @@ creates is a role assignment that the gateway needs to work, and only after you 
 
 Keep the gateway, model, and alias. Other labs use them.
 
-Delete the key you created for this lab. Then delete the `ticket-summarizer` folder when you're done. If you added
-a `.env` file, it holds a live key.
+Delete the `ticket-summarizer` folder when you're done. Clear the shell's token. Keep the alias-scoped role if you
+will reuse this caller in the following labs.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Delete the API key that you created for this lab, so that it stops working everywhere
-az aigateway api-key delete -g "$RG" --gateway-name "$GATEWAY" -n app-coding-agent --yes &&
-  echo "🚮 API key app-coding-agent is deleted"
+unset AI_GATEWAY_TOKEN
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Delete the API key that you created for this lab, so that it stops working everywhere
-az aigateway api-key delete -g $RG --gateway-name $GATEWAY -n app-coding-agent --yes
-if ($?) { Write-Host "🚮 API key app-coding-agent is deleted" }
+$env:AI_GATEWAY_TOKEN = $null
 ```
 </details> <!-- gh -->
 
-If a `.env` file with another gateway key was shared or committed, regenerate that key as
+**API-key clients:** delete any app key you created for the optional exercise. If a key was shared or committed, regenerate it as
 shown in [Issue and rotate runtime API keys](../10-api-keys/README.md). Remove the `ai-gateway-learn` entry from
 `.vscode/mcp.json` if you added it.
 

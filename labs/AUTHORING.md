@@ -56,8 +56,11 @@ site shows a ⚡ instead of a number and "Quick start" instead of "Lab NN". The 
 band link to it. Keep it to five minutes, with no notebook: a portal track, an Azure CLI track that runs in
 Cloud Shell, and a Bicep + azd track. Like every lab, its **Before you begin** starts with the **One-time setup**
 card, and the later labs reuse that setup. The Bicep + azd track moves into `quickstart/` in the clone and deploys
-its `azure.yaml` and `infra/` (see [azd templates](#azd-templates)). It uses lab 02's names (`foundry-models`, `gpt-5-mini`, `app-first-call`), so
-labs 03 onward work on its gateway. Each track ends with the first call and then its own **Clean up** step, so the lab
+its `azure.yaml` and `infra/` (see [azd templates](#azd-templates)). It uses `foundry-models` and `gpt-5-mini`, and
+authorizes the runtime caller with Entra ID and alias-scoped RBAC. Its root templates create no app key. The shared
+resource modules retain an explicit key-creation option, enabled by default for existing API-key lab callers;
+the quickstart roots disable it. API-key client exercises create their own named keys. Each track ends with the
+first call and then its own **Clean up** step, so the lab
 has no separate call, verify, or clean up section. Teach the details in labs 00 to 02 instead.
 
 ### The home page's architecture map

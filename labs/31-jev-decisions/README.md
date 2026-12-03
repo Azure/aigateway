@@ -28,7 +28,7 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 25 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform · Code · Notebook | [01 · Provision a gateway](../01-provision-gateway/README.md) |
+| 25 min | Intermediate | Portal · Azure CLI · Bicep + azd (API-key clients) · Terraform · Code · Notebook | [01 · Provision a gateway](../01-provision-gateway/README.md) |
 
 **You'll learn to**
 
@@ -47,10 +47,11 @@ it, and how upset is the customer? Today a chat model reads every ticket and wri
 which takes seconds per ticket, costs chat tokens, and sometimes returns text that the app can't parse. TypeSafe's
 **Jev** is a decision model: you send the ticket and typed questions, and it returns typed answers with probabilities
 in about half a second. In this lab you publish Jev through AI Gateway with a Custom provider, so that the triage app
-calls it with a gateway key instead of the TypeSafe key, triage tickets with curl, PowerShell, the TypeSafe SDK, and
+calls it with an Entra token instead of the TypeSafe key, triage tickets with curl, PowerShell, the TypeSafe SDK, and
 the portal, and cap the decision requests of each caller.
 
-![The triage app and the TypeSafe SDK call the gateway with a gateway key and the alias ticket-triage. The gateway authenticates the caller, applies the alias's request rate limit, and forwards the request through the Custom provider typesafe, which adds the TypeSafe key, to the Jev model. Jev returns one typed answer per question](../assets/diagrams/jev-decisions.svg "Apps send the ticket and typed questions to one alias. The gateway holds the TypeSafe key and applies the rate limit.")
+Use Entra ID and alias-scoped RBAC for callers. The SDK and infrastructure exercises explicitly labeled
+**API-key clients** teach the named-key option.
 
 ## Before you begin
 
@@ -64,18 +65,20 @@ the portal, and cap the decision requests of each caller.
 <!-- gh:end -->
 
 > [!TIP]
-> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the
+> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the
 > TypeSafe provider, the Jev model, the alias with its rate limit, and a key, so you can skip this section. Run that
 > track in [Publish Jev behind an alias](#publish-jev-behind-an-alias) first: it sets the variables that the next
 > sections and **Verify** use. You need only the one-time setup above, a TypeSafe API key, and Python 3.10 or later.
 
 - A gateway from [Provision your AI Gateway](../01-provision-gateway/README.md). This lab doesn't need a Foundry
   account. [Publish a Foundry model and make your first call](../02-first-model-call/README.md) explains aliases and
-  runtime keys, if they're new to you.
+  runtime caller authorization, if it's new to you.
 - A **TypeSafe API key**. Sign in to the [TypeSafe console](https://console.typesafe.ai/keys) and create one. TypeSafe
   bills the Jev calls that you make in this lab to your TypeSafe account, at the prices on its
   [Models](https://docs.typesafe.ai/models) page.
-- Permission to change the gateway, for example **Contributor** on its resource group.
+- Permission to change the gateway, for example **Contributor** on its resource group. Runtime role assignments
+  also require **Owner**, **User Access Administrator**, or **Role Based Access Control Administrator** at the
+  alias scope or above.
 - Python 3.10 or later for the code track and **Verify**, PowerShell 7.4 or later for the PowerShell steps, and `jq`
   for the Bash steps.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/31-jev-decisions`.
@@ -144,7 +147,7 @@ The gateway publishes Jev like any other provider's model, with three resources:
 |---|---|
 | Decisions URL | `POST $AI_GATEWAY_URL/default/models/typesafe/v1/systemone` |
 | TypeSafe SDK `base_url` | `$AI_GATEWAY_URL/default/models/typesafe`, with `compression=False`. The SDK adds `/v1/systemone` |
-| Credentials | A gateway API key, in `Authorization: Bearer` or in `api-key`, or a Microsoft Entra token. Never the TypeSafe key |
+| Credentials | A gateway-audience Microsoft Entra token in `Authorization: Bearer`, with **AI Gateway Models User** on the alias. Never the TypeSafe key |
 | Body | Uncompressed JSON with the alias in `model`, the `state`, and the `questions`. A compressed body gets `415` with `SystemOneEncodingUnsupported` |
 | `usage` | `input_tokens` and `output_tokens`, which token limits count |
 
@@ -200,42 +203,15 @@ SDK and the full **Endpoint URL**.
 
 ![The alias overview, with Auto model selection off and the Decisions endpoint's Base URL and Endpoint URL](../assets/screens/jev-07-alias.webp "The alias's Decisions endpoint: the Base URL for the SDK and the Endpoint URL for HTTP calls.")
 
-### Create a runtime key
+### Authorize the caller
 
-1. Select **Access** › **API keys** › **Create API key**.
-2. Set **Key name** to `app-ticket-triage`, and select **Create**.
-
-   ![The Create API key dialog with the key name app-ticket-triage](../assets/screens/jev-13-create-key.webp "One key for the triage app, so that its requests have their own rate-limit counter.")
-
-3. **API key created** shows the key once. Select **Copy & done**.
-
-   ![The API key created dialog with a masked key, the name app-ticket-triage, and the Close and Copy & done buttons](../assets/screens/jev-14-key-created.webp "Copy the key now. You can read it again on the API keys tab.")
-
-4. Paste the key into your shell without showing it:
-
-<details open><summary>Bash</summary> <!-- gh -->
-
-```bash title="Bash"
-# Paste the app-ticket-triage key without showing it, and don't commit it or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
-```
-</details> <!-- gh -->
-
-<details><summary>PowerShell</summary> <!-- gh -->
-
-```powershell title="PowerShell"
-# Paste the app-ticket-triage key without showing it, and don't commit it or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
-```
-</details> <!-- gh -->
-
-![The API keys tab with the app-ticket-triage key highlighted](../assets/screens/jev-15-keys.webp "Use app-ticket-triage. This older screenshot also shows a built-in key, which isn't required and may be disabled.")
+Grant your identity **AI Gateway Models User** on the `ticket-triage` alias, as shown in
+[Send a decision request](#send-a-decision-request). The TypeSafe key authenticates the gateway to its backend;
+it never authenticates your caller.
 
 > **Checkpoint**
 > **Models** › **Aliases** lists `ticket-triage`, its **Decisions** endpoint ends with
-> `/default/models/typesafe/v1/systemone`, and the shell says that the key has 32 characters.
+> `/default/models/typesafe/v1/systemone`.
 
 </details> <!-- gh -->
 <!-- track: cli | Azure CLI -->
@@ -375,46 +351,16 @@ az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $env:AI_GATEWAY_M
 ```
 </details> <!-- gh -->
 
-### Create a runtime key
+### Authorize the caller
 
-Give the triage app its own key, so that its requests have their own rate-limit counter, then read the key from the
-gateway so that it never shows on screen.
-
-<details open><summary>Bash</summary> <!-- gh -->
-
-```bash title="Bash"
-# Create a runtime key for the triage app
-az aigateway api-key create -g "$RG" --gateway-name "$GATEWAY" -n app-ticket-triage -o none &&
-  echo "🔑 Runtime key app-ticket-triage is created"
-
-# Read the key from the gateway, so that it never shows on screen or lands in a file
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-ticket-triage" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
-```
-</details> <!-- gh -->
-
-<details><summary>PowerShell</summary> <!-- gh -->
-
-```powershell title="PowerShell"
-# Create a runtime key for the triage app
-az aigateway api-key create -g $RG --gateway-name $GATEWAY -n app-ticket-triage -o none
-if ($?) { Write-Host "🔑 Runtime key app-ticket-triage is created" }
-
-# Read the key from the gateway, so that it never shows on screen or lands in a file
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-ticket-triage" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
-```
-</details> <!-- gh -->
+Continue with the alias-scoped role assignment in [Send a decision request](#send-a-decision-request).
 
 > **Checkpoint**
-> The output ends with `🔖 Alias ticket-triage routes to jev-latest`, `🔑 Runtime key app-ticket-triage is created`,
-> and a key of 32 characters.
+> The output ends with `🔖 Alias ticket-triage routes to jev-latest`.
 
 </details> <!-- gh -->
-<!-- track: iac | Bicep + azd -->
-<details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
+<!-- track: iac | Bicep + azd (API-key clients) -->
+<details><summary><b>🏗️ Bicep + azd (API-key clients)</b></summary> <!-- gh -->
 
 **What you need:** only the one-time setup from **Before you begin** and your TypeSafe key. This track doesn't use
 your gateway from lab 01: `azd up` creates a new one, so it works on its own.
@@ -784,8 +730,8 @@ Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) c
 > 32 characters.
 
 </details> <!-- gh -->
-<!-- track: terraform | Terraform -->
-<details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
+<!-- track: terraform | Terraform (API-key clients) -->
+<details><summary><b>🌍 Terraform (API-key clients)</b></summary> <!-- gh -->
 
 **What you need:** only the one-time setup from **Before you begin** and your TypeSafe key, plus Terraform 1.11 or
 later, as in [Deploy a lab with Terraform](../SETUP.md#deploy-a-lab-with-terraform). The configuration keeps the
@@ -1106,9 +1052,37 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 
 ## Send a decision request
 
+Use Microsoft Entra ID. Grant the signed-in user **AI Gateway Models User** on this alias, then acquire a
+gateway-audience token. Management access alone does not grant runtime access.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+az role assignment create --assignee-object-id "$(az ad signed-in-user show --query id -o tsv)" \
+  --assignee-principal-type User --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea \
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" -o none || exit 1
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || exit 1
+export AI_GATEWAY_TOKEN
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+az role assignment create --assignee-object-id (az ad signed-in-user show --query id -o tsv) `
+  --assignee-principal-type User --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea `
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL" -o none
+if (-not $?) { throw "Runtime role assignment failed" }
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Token acquisition failed" }
+```
+</details> <!-- gh -->
+
+For applications, use a refreshing token provider for `https://ai.gateway.azure.com/.default`.
+
 Send the first ticket from [infra/ticket.json](infra/ticket.json) with three questions: is it urgent (`noul`), which
 team owns it (`choice`), and how frustrated the customer is (`score`). Two things differ from a direct call to
-TypeSafe: the URL is the gateway's, and the credential is your gateway key. `model` is the alias. New resources
+TypeSafe: the URL is the gateway's, and the credential is your Entra token. `model` is the alias. New resources
 reach the runtime within a minute. If the first call returns `404` with `Resource not found` or `model_not_found`,
 wait a few seconds and try again.
 
@@ -1118,9 +1092,7 @@ wait a few seconds and try again.
 ### Run decisions in the playground
 
 1. Select **Catalog**, and open `ticket-triage`. The playground shows **Run decisions**. On the left, **Endpoints** ›
-   **API format** is **Decisions**. Set **Authentication** › **Method** to **API key** and select
-   `app-ticket-triage`, the key you created earlier. No built-in key is required. You can instead use
-   **Microsoft Entra ID** if you have a data role on the gateway, such as **AI Gateway Models User**.
+   **API format** is **Decisions**. Set **Authentication** › **Method** to **Microsoft Entra ID**.
 2. In **State**, paste the ticket:
 
    ```text
@@ -1160,9 +1132,9 @@ request with the contents of [infra/ticket.json](infra/ticket.json), and select 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Send the ticket and its three questions to the alias, with the gateway runtime key as a bearer token
+# Send the ticket and its three questions with your Entra token
 RESULT="$(jq -c --arg model "$AI_GATEWAY_MODEL" '. + {model: $model}' infra/ticket.json |
-  curl -sS "$JEV_URL" -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" --data @-)"
+  curl -sS "$JEV_URL" -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" --data @-)"
 jq . <<< "$RESULT"
 ```
 </details> <!-- gh -->
@@ -1174,8 +1146,8 @@ jq . <<< "$RESULT"
 $request = Get-Content infra/ticket.json -Raw | ConvertFrom-Json
 $request | Add-Member -NotePropertyName model -NotePropertyValue $env:AI_GATEWAY_MODEL
 
-# Send it to the alias, with the gateway runtime key as a bearer token
-$result = Invoke-RestMethod -Method Post -Uri $JEV_URL -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } `
+# Send it to the alias with your Entra token
+$result = Invoke-RestMethod -Method Post -Uri $JEV_URL -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } `
   -ContentType "application/json" -Body ($request | ConvertTo-Json -Depth 10)
 $result | ConvertTo-Json -Depth 10
 ```
@@ -1264,7 +1236,12 @@ Write-Host "📊 Tokens: $($result.usage.input_tokens) in, $($result.usage.outpu
 <!-- track: code | Code -->
 <details><summary><b>🧑‍💻 Code</b></summary> <!-- gh -->
 
-### Install the SDK
+### API-key clients: install the SDK
+
+This TypeSafe SDK exercise explicitly uses a named gateway key. Create `app-ticket-triage` as in
+[lab 10](../10-api-keys/README.md#create-a-key-for-each-app) and set `AI_GATEWAY_API_KEY` without printing or saving
+it. The Bicep and Terraform API-key-client tracks create that key. Never use your TypeSafe backend key here.
+The notebook follows this API-key-client exercise too.
 
 The sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_API_KEY`, and `AI_GATEWAY_MODEL` from the environment. Run the
 commands from the lab folder.
@@ -1445,6 +1422,8 @@ Add a second admin                     0.08  account   (1.00)  0.0 Calm, just st
 
 ## Limit decision requests per caller
 
+**API-key client exercise:** this section uses the named key and SDK setup above to demonstrate a counter per key.
+
 Every decision costs money at TypeSafe, and a triage job stuck in a loop can send thousands. Give the alias a
 **request rate limit**: 5 decision requests per minute for each caller identity, low enough to watch it work. Each
 API key or Entra identity gets its own counter. In production, size it from your ticket volume.
@@ -1620,13 +1599,13 @@ The alias serves only the System One endpoint, and apps must send the alias, not
 ```bash title="Bash"
 # Send a Chat Completions request to the decision alias, which serves only the System One endpoint
 curl -sS "$AI_GATEWAY_URL/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Is this ticket urgent?\"}]}" |
   jq -r '"🚦 \(.error.code // .statusCode): \(.error.message // .message)"'
 
 # Send the decision request with the backend model's name instead of the alias
 jq -c '. + {model: "jev-latest"}' infra/ticket.json |
-  curl -sS "$JEV_URL" -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" --data @- |
+  curl -sS "$JEV_URL" -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" --data @- |
   jq -r '"🚦 \(.error.code // .statusCode): \(.error.message // .message)"'
 ```
 </details> <!-- gh -->
@@ -1637,14 +1616,14 @@ jq -c '. + {model: "jev-latest"}' infra/ticket.json |
 # Send a Chat Completions request to the decision alias, which serves only the System One endpoint
 $body = @{ model = $env:AI_GATEWAY_MODEL; messages = @(@{ role = "user"; content = "Is this ticket urgent?" }) } | ConvertTo-Json -Depth 5
 $reply = Invoke-WebRequest -Method Post -Uri "$env:AI_GATEWAY_URL/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
 $error1 = ($reply.Content | ConvertFrom-Json).error
 Write-Host "🚦 $($error1.code): $($error1.message)"
 
 # Send the decision request with the backend model's name instead of the alias
 $request = Get-Content infra/ticket.json -Raw | ConvertFrom-Json
 $request | Add-Member -NotePropertyName model -NotePropertyValue "jev-latest"
-$reply = Invoke-WebRequest -Method Post -Uri $JEV_URL -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } `
+$reply = Invoke-WebRequest -Method Post -Uri $JEV_URL -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } `
   -ContentType "application/json" -Body ($request | ConvertTo-Json -Depth 10) -SkipHttpErrorCheck
 $error2 = ($reply.Content | ConvertFrom-Json).error
 Write-Host "🚦 $($error2.code): $($error2.message)"
@@ -1659,6 +1638,8 @@ Expected output:
 ```
 
 ### Send a burst of decisions
+
+**API-key client exercise:** use the named-key setup from the SDK section to observe its rate-limit counter.
 
 Wait a minute, so that your earlier calls don't count, then send eight small decisions in a row with the same key.
 The Bash loop reads the `Retry-After` header with curl 7.84 or later.
@@ -1741,8 +1722,8 @@ Insights, as in [Monitor usage, cost, and traces](../13-monitoring/README.md).
 - **Limit tokens instead of calls.** A `tokenLimit` on the alias counts Jev's input and output tokens, as for chat.
   With 1,000 tokens per minute, two full triage requests of about 570 tokens passed, and the third got `429` with
   `Token limit is exceeded.` See [Throttle tokens per caller with token limits](../06-token-limits/README.md).
-- **Go keyless.** Apps can call the alias with a Microsoft Entra token for the scope
-  `https://ai.gateway.azure.com/Data.All` instead of a key, with the **AI Gateway Models User** role. See
+- **Deploy an Entra app.** Give the app's managed identity **AI Gateway Models User** on the alias and use a
+  refreshing token provider for `https://ai.gateway.azure.com/.default`. See
   [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md).
 - **Pin and switch Jev versions.** Publish a pinned Jev version as a second backend model, and route the alias across
   both by priority and weight, or move the alias when you're ready. Apps keep sending `ticket-triage`. See
@@ -1754,25 +1735,24 @@ Insights, as in [Monitor usage, cost, and traces](../13-monitoring/README.md).
 
 ## Clean up
 
-Delete the alias, the backend model, the provider, and the runtime key. The provider takes your TypeSafe key with it.
+Delete the alias, backend model, and provider. The provider takes your TypeSafe key with it.
+**API-key clients:** also delete `app-ticket-triage` if you created it for the optional exercise.
 
 <!-- track: portal | Portal -->
 <details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
 
-### Delete the alias, the model, the provider, and the key
+### Delete the alias, the model, and the provider
 
 1. Select **Models** › **Aliases**. In the `ticket-triage` row, select **More actions** › **Delete**, and confirm
    with **Delete alias**.
 2. Select **Backend models** › `jev-latest`, then **More actions** › **Delete**, and confirm with **Delete**.
 3. Select **Model providers** › **TypeSafe**, then **More actions** › **Delete**, and confirm.
-4. Select **Access** › **API keys**, select `app-ticket-triage`, then **Delete selected items**, and confirm with
-   **Delete**.
 
 </details> <!-- gh -->
 <!-- track: cli | Azure CLI -->
 <details><summary><b>⌨️ Azure CLI</b></summary> <!-- gh -->
 
-### Delete the alias, the model, the provider, and the key
+### Delete the alias, the model, and the provider
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1785,9 +1765,6 @@ az aigateway model delete -g "$RG" --gateway-name "$GATEWAY" --provider-name typ
 az aigateway model-provider delete -g "$RG" --gateway-name "$GATEWAY" -n typesafe --yes &&
   echo "🚮 Model provider typesafe is deleted"
 
-# Delete the triage app's runtime key
-az aigateway api-key delete -g "$RG" --gateway-name "$GATEWAY" -n app-ticket-triage --yes &&
-  echo "🚮 Runtime key app-ticket-triage is deleted"
 ```
 </details> <!-- gh -->
 
@@ -1802,9 +1779,6 @@ if ($?) { Write-Host "🚮 Backend model jev-latest is deleted" }
 az aigateway model-provider delete -g $RG --gateway-name $GATEWAY -n typesafe --yes
 if ($?) { Write-Host "🚮 Model provider typesafe is deleted" }
 
-# Delete the triage app's runtime key
-az aigateway api-key delete -g $RG --gateway-name $GATEWAY -n app-ticket-triage --yes
-if ($?) { Write-Host "🚮 Runtime key app-ticket-triage is deleted" }
 ```
 </details> <!-- gh -->
 

@@ -260,16 +260,19 @@ that when you report it, and name the variants in `collapsedFrom` that did not w
 creates nothing** unless the access item was settled on `gateway-key-per-consumer`, and even then
 no APIM key value crosses: every caller is re-keyed, which is a cutover task, not a migration step.
 
-**When built-in API keys are disabled, don't assume an APIM all-access subscription maps to a usable gateway
-`master` key.** Older plans may target a key named `master`, which an older tool can try to create when absent.
-Prefer Entra ID for those callers: the gateway supports runtime role assignments
-for users, groups, service principals, and managed identities, and the plan includes `prereq:caller-rbac`.
-The shared subscription doesn't identify its caller principals or scopes; require those explicitly and verify
-caller cutover separately from configuration-phase completion. Inspect the access item's target before executing
-`keys`. If it includes `master`, use a migration-tool version that explicitly excludes the built-in subscription
-from API-key targets and re-plan. If that version isn't available, stop and contact the migration-tool owners.
-Don't enable or recreate that key, remove its target object by hand, or advise skipping/resuming past a phase.
-All phases must complete before reporting the configuration migration complete.
+**Use Entra ID with least-privilege RBAC for runtime callers.** Settle `access/subscriptions` on `entra-rbac`.
+Require caller object IDs, principal types, and alias/tool-server scopes through `prereq:caller-rbac`; APIM's shared
+subscription does not identify those principals. Assign **AI Gateway Models User** on required aliases and
+**AI Gateway Tools User** on required servers. Apps use a refreshing token provider for
+`https://ai.gateway.azure.com/.default`; delegated CLI callers request `https://ai.gateway.azure.com/Data.All`.
+Complete every configuration phase and verify caller cutover separately, including denied requests outside the
+assigned scopes.
+
+**Legacy API-key plans:** inspect the access item's target before execution. Older plans can target APIM's built-in
+subscription as `master`. Use a tool version that explicitly excludes it from API-key targets and generate a new
+plan. If unavailable, stop and contact the migration-tool owners. Never enable or recreate `master`, remove its
+target by hand, or advise skipping/resuming around a phase. Every phase must complete before reporting the
+configuration migration complete.
 
 If a step comes back `mutationUnknown`, the write was accepted but its outcome could not be
 established. Do not retry it. Re-running the phase reconciles it by reading the target.
