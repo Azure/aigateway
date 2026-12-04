@@ -3,7 +3,6 @@
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 import requests
@@ -77,21 +76,22 @@ class RuntimeAccessTests(unittest.TestCase):
         lab.signed_in_identity.assert_not_called()
         lab.deploy.assert_not_called()
 
-    def test_runtime_token_refreshes_without_retrieving_keys(self):
+    def test_runtime_token_uses_cli_scope_and_refreshes_without_keys(self):
+        utils._runtime_tokens.clear()
         lab = self.lab()
-        lab._tokens = {}
         lab.credential = Mock()
-        lab.credential.get_token.side_effect = (
-            SimpleNamespace(token="first-token", expires_on=1000),
-            SimpleNamespace(token="refreshed-token", expires_on=2000),
-        )
-        with patch("utils.time.time", return_value=100):
-            self.assertEqual(lab.runtime_token(), "first-token")
-            self.assertEqual(lab.runtime_token(), "first-token")
-        with patch("utils.time.time", return_value=750):
-            self.assertEqual(lab.runtime_token(), "refreshed-token")
-        self.assertEqual(lab.credential.get_token.call_count, 2)
-        lab.credential.get_token.assert_called_with(utils.AIGW_DELEGATED_SCOPE)
+        az = Mock(side_effect=({"accessToken": "first-token", "expires_on": 1000},
+                               {"accessToken": "refreshed-token", "expires_on": 2000}))
+        with patch("utils.az", az):
+            provider = utils.runtime_token_provider()
+            with patch("utils.time.time", return_value=100):
+                self.assertEqual(provider(), "first-token")
+                self.assertEqual(lab.runtime_token(), "first-token")
+            with patch("utils.time.time", return_value=750):
+                self.assertEqual(utils.runtime_token(), "refreshed-token")
+        self.assertEqual(az.call_args_list, [call("account", "get-access-token", "--scope", utils.AIGW_DELEGATED_SCOPE)] * 2)
+        self.assertNotIn("--resource", str(az.call_args_list))
+        lab.credential.get_token.assert_not_called()
         lab.arm.assert_not_called()
 
 

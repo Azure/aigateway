@@ -85,6 +85,30 @@ def az(*args: str, check: bool = True):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
+_runtime_tokens: dict[str, tuple[str, float]] = {}
+
+
+def runtime_token(scope: str = AIGW_DELEGATED_SCOPE) -> str:
+    """Return a cached delegated gateway token for your `az login` identity, refreshed 5 minutes before expiry.
+
+    Uses `az account get-access-token --scope`. AzureCliCredential turns Data.All into `--resource`, which asks
+    for the wrong token, so delegated callers use this instead. Needs no gateway or ARM access. Never print it.
+    """
+    cached = _runtime_tokens.get(scope)
+    if cached is None or cached[1] - time.time() < 300:
+        result = az("account", "get-access-token", "--scope", scope)
+        expires = result.get("expires_on")
+        if expires is None:
+            expires = time.mktime(time.strptime(result["expiresOn"][:19], "%Y-%m-%d %H:%M:%S"))
+        cached = _runtime_tokens[scope] = (result["accessToken"], float(expires))
+    return cached[0]
+
+
+def runtime_token_provider(scope: str = AIGW_DELEGATED_SCOPE) -> Callable[[], str]:
+    """Return a callable for SDKs that accept a token provider, such as OpenAI's `api_key` or `azure_ad_token_provider`."""
+    return lambda: runtime_token(scope)
+
+
 def _lab_title() -> str | None:
     """The title of the lab, from the frontmatter of the README.md next to the notebook."""
     readme = Path("README.md")
@@ -335,7 +359,7 @@ class Lab:
 
     def runtime_token(self) -> str:
         """Return a refreshing delegated gateway token for the notebook's Azure CLI identity."""
-        return self.token(AIGW_DELEGATED_SCOPE)
+        return runtime_token()
 
     def authorize(self, *, alias: str | None = None, server: str | None = None) -> tuple[str, bool]:
         """Grant the notebook identity invocation on one asset. Return (assignment ID, created)."""
