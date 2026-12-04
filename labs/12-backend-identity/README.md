@@ -3,11 +3,11 @@ title: Call backends with managed identities
 summary: Let the gateway reach Microsoft Foundry with a managed identity instead of stored keys. Check the system-assigned identity, then create a user-assigned identity you can share across gateways, grant it Foundry User, attach it, and point a model provider at it from the portal, the Azure CLI, Bicep, or Terraform.
 category: security
 level: Intermediate
-duration: 20
+duration: 25
 tracks: [portal, cli, iac, terraform]
 order: 12
 illustration: diagrams/identity-boundaries.svg
-tags: [managed identity, user-assigned identity, Foundry User, RBAC, keyless, model provider, Terraform, "403"]
+tags: [managed identity, user-assigned identity, Foundry User, Entra ID, RBAC, keyless, model provider, Terraform, "403"]
 objectives:
   - Explain how the gateway authenticates to backends, separately from how callers authenticate to the gateway
   - Check the gateway's system-assigned identity and the assets that use it
@@ -28,7 +28,7 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 20 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform | [02 · First model call](../02-first-model-call/README.md) |
+| 25 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform | [02 · First model call](../02-first-model-call/README.md) |
 
 **You'll learn to**
 
@@ -50,7 +50,7 @@ once, and attaches to every gateway, with no backend key stored anywhere. In thi
 system-assigned identity, create a user-assigned identity, give it access to Foundry, and switch a model
 provider to it without changing a single client.
 
-![Callers authenticate inbound to the gateway, and the gateway authenticates outbound to each backend](../assets/diagrams/identity-boundaries.svg "Callers authenticate to the gateway with an API key or a Microsoft Entra token. The gateway then calls each backend with its own managed identity, which this lab configures.")
+![Callers authenticate inbound to the gateway, and the gateway authenticates outbound to each backend](../assets/diagrams/identity-boundaries.svg "Callers authenticate to the gateway with a Microsoft Entra token and alias-scoped RBAC. The gateway then calls each backend with its own managed identity, which this lab configures.")
 
 ## Before you begin
 
@@ -64,14 +64,13 @@ provider to it without changing a single client.
 <!-- gh:end -->
 
 > [!TIP]
-> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, model, and
-> key, so you can skip this section. You need only the one-time setup above, and permission to create role
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway and model, so you can skip this section. You need only the one-time setup above, and permission to create role
 > assignments, for example **Owner** on the subscription. To check the system-assigned identity first, run the track
 > in [Create a user-assigned identity and give it access](#create-a-user-assigned-identity-and-give-it-access) up to
-> **Read the outputs and the key**, which sets the variables, then come back.
+> **Read the outputs and authorize the caller**, which sets the variables, then come back.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need a
-  gateway with a Foundry model provider that uses a managed identity, a model alias, and a runtime API key.
+  gateway with a Foundry model provider that uses a managed identity, a model alias, and Microsoft Entra access to that alias.
 - Every track uses the Azure CLI at least once: the portal can't change the identity of a model provider that already
   exists.
 - Permissions:
@@ -83,6 +82,12 @@ provider to it without changing a single client.
     **Role Based Access Control Administrator**.
 
 Managed identities are free. Nothing in this lab adds charges beyond the model calls you make.
+
+The caller needs **AI Gateway Models User** on the alias. Creating that assignment requires **Owner**,
+**Role Based Access Control Administrator**, or **User Access Administrator** at that scope or a parent.
+These caller permissions are separate from the gateway identity's backend permissions.
+Allow role assignments time to propagate. A valid token without the alias role returns `403`; a missing, invalid,
+or expired token returns `401`. Refresh `AI_GATEWAY_TOKEN` with the same token command if your session runs long.
 
 Set these variables once. Every track and the **Verify** section reuse them.
 
@@ -107,9 +112,15 @@ echo "🆔 Foundry account: $FOUNDRY_ID"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 
-# Paste the runtime key from lab 02 without showing it, and don't commit it or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Authorize your signed-in Microsoft Entra identity on this alias only
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIAS_ID="$(az aigateway model-alias list -g "$RG" --gateway-name "$GATEWAY" -o json |
+  jq -er --arg alias "$AI_GATEWAY_MODEL" 'map(select(.properties.aliasName == $alias or .name == $alias)) | if length == 1 then .[0].id else error("Expected one matching alias") end')"
+az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" \
+  --scope "${ALIAS_ID:?Resolve the alias resource ID first}" --output none
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
@@ -134,9 +145,19 @@ Write-Host "🆔 Foundry account: $FOUNDRY_ID"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 
-# Paste the runtime key from lab 02 without showing it, and don't commit it or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Authorize your signed-in Microsoft Entra identity on this alias only
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+$aliases = az aigateway model-alias list -g $RG --gateway-name $GATEWAY -o json
+if (-not $?) { throw "Alias lookup failed" }
+$matching = @($aliases | ConvertFrom-Json | Where-Object { $_.properties.aliasName -eq $env:AI_GATEWAY_MODEL -or $_.name -eq $env:AI_GATEWAY_MODEL })
+if ($matching.Count -ne 1) { throw "Expected one matching alias" }
+$ALIAS_ID = $matching[0].id
+az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" `
+  --scope $ALIAS_ID --output none
+if (-not $?) { throw "Runtime role assignment failed" }
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 ```
 </details> <!-- gh -->
 
@@ -145,8 +166,8 @@ Don't remember the provider name? List the Foundry providers:
 
 ## How it works
 
-Every call crosses two boundaries. **Inbound**, the caller proves who it is to the gateway with a runtime API key
-([lab 10](../10-api-keys/README.md)) or a Microsoft Entra token ([lab 11](../11-entra-rbac/README.md)).
+Every call crosses two boundaries. **Inbound**, the caller uses its Microsoft Entra token and the
+**AI Gateway Models User** role on the called alias ([lab 11](../11-entra-rbac/README.md)).
 **Outbound**, the gateway proves who *it* is to the backend. The caller never sends a backend credential: you
 configure it once on the asset, such as a model provider or an MCP server backend.
 
@@ -456,21 +477,20 @@ which gives the role assignment time to take effect.
 ### Review the templates
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
-[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key. That provider calls Foundry with the gateway's system-assigned identity. Then `main.bicep` calls
+[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, its default alias, and Microsoft Entra caller authentication. That provider calls Foundry with the gateway's system-assigned identity. Then `main.bicep` calls
 the lab's templates for your identity:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 89 lines</summary>
+<details><summary>Show all 90 lines</summary>
 
 ```bicep
 // Lab 12 with azd: "azd up" creates the resource group rg-<environment name> and the quick start's gateway, Foundry
-// model, default alias, and runtime API key. Then it creates a user-assigned identity, grants it Foundry User on
-// the Foundry account, and attaches it to the gateway. Set USE_USER_ASSIGNED_IDENTITY to true and run
-// "azd provision" to point the Foundry provider at the identity. The runtime API key is never an output.
+// model and default alias. Callers use Microsoft Entra ID. Then it creates a user-assigned identity, grants it
+// Foundry User on the Foundry account, and attaches it to the gateway. Set USE_USER_ASSIGNED_IDENTITY to true and run
+// "azd provision" to point the Foundry provider at the identity. Caller access is granted on the model alias.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -497,8 +517,8 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key. Its
-// provider uses the gateway's system-assigned identity.
+// The quick start's template: a gateway and a Foundry model behind the default alias. Its provider uses the
+// gateway's system-assigned identity; callers use Microsoft Entra ID.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -507,6 +527,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -720,7 +741,7 @@ cd ~/aigateway/labs/12-backend-identity &&
 azd env new aigw-lab12 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab12 deploys to eastus2"
 
-# Provision the gateway, the Foundry model, the alias, the key, and your identity with its role
+# Provision the gateway, the Foundry model, the alias, and your identity with its backend role
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -737,7 +758,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab12 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab12 deploys to eastus2" }
 
-# Provision the gateway, the Foundry model, the alias, the key, and your identity with its role
+# Provision the gateway, the Foundry model, the alias, and your identity with its backend role
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -746,10 +767,10 @@ if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)
 For another region, pick one where AI Gateway and the `gpt-5-mini` model are available, as in [Find the available
 regions](../SETUP.md#find-the-available-regions).
 
-### Read the outputs and the key
+### Read the outputs and authorize the caller
 
-Set the variables that the next sections, **Verify**, and **Clean up** use from azd's environment values, and read
-the key from the gateway, so that it never shows on screen. The last command lists the user-assigned identities
+Set the variables that the next sections, **Verify**, and **Clean up** use from azd's environment values, and authorize
+your Microsoft Entra identity on the model alias. The last command lists the user-assigned identities
 attached to the gateway.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -767,14 +788,19 @@ export IDENTITY_ID="$(azd env get-value IDENTITY_ID)"
 export IDENTITY_CLIENT_ID="$(azd env get-value IDENTITY_CLIENT_ID)"
 export IDENTITY_PRINCIPAL_ID="$(azd env get-value IDENTITY_PRINCIPAL_ID)"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
+# Authorize your signed-in Microsoft Entra identity on this alias only
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIAS_ID="$(az aigateway model-alias list -g "$RG" --gateway-name "$GATEWAY" -o json |
+  jq -er --arg alias "$AI_GATEWAY_MODEL" 'map(select(.properties.aliasName == $alias or .name == $alias)) | if length == 1 then .[0].id else error("Expected one matching alias") end')"
+az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" \
+  --scope "${ALIAS_ID:?Resolve the alias resource ID first}" --output none
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "📝 Gateway $GATEWAY in $RG, with provider $PROVIDER and identity $IDENTITY"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 echo "👤 Client ID: $IDENTITY_CLIENT_ID"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 
 # List the user-assigned identities attached to the gateway
 echo "👤 User-assigned identities of $GATEWAY:"
@@ -797,14 +823,23 @@ $IDENTITY_ID            = azd env get-value IDENTITY_ID
 $IDENTITY_CLIENT_ID     = azd env get-value IDENTITY_CLIENT_ID
 $IDENTITY_PRINCIPAL_ID  = azd env get-value IDENTITY_PRINCIPAL_ID
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
+# Authorize your signed-in Microsoft Entra identity on this alias only
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+$aliases = az aigateway model-alias list -g $RG --gateway-name $GATEWAY -o json
+if (-not $?) { throw "Alias lookup failed" }
+$matching = @($aliases | ConvertFrom-Json | Where-Object { $_.properties.aliasName -eq $env:AI_GATEWAY_MODEL -or $_.name -eq $env:AI_GATEWAY_MODEL })
+if ($matching.Count -ne 1) { throw "Expected one matching alias" }
+$ALIAS_ID = $matching[0].id
+az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" `
+  --scope $ALIAS_ID --output none
+if (-not $?) { throw "Runtime role assignment failed" }
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "📝 Gateway $GATEWAY in $RG, with provider $PROVIDER and identity $IDENTITY"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 Write-Host "👤 Client ID: $IDENTITY_CLIENT_ID"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 
 # List the user-assigned identities attached to the gateway
 Write-Host "👤 User-assigned identities of ${GATEWAY}:"
@@ -835,7 +870,7 @@ the system-assigned identity and yours. Terraform owns the gateway here: if you 
 
 For that reason, this lab doesn't call the quick start's [resources module](../quickstart/terraform/resources),
 whose gateway lists only the system-assigned identity. `terraform/main.tf` declares the same resources itself: the
-gateway, the Foundry model, its default alias, and the `app-first-call` key. The Foundry provider keeps the
+gateway, the Foundry model, its default alias, and Microsoft Entra caller authentication. The Foundry provider keeps the
 system-assigned identity for now. You point it at your identity in the next section, which gives the role
 assignment time to take effect.
 
@@ -848,13 +883,13 @@ Foundry account with its model:
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
-<details><summary>Show all 149 lines</summary>
+<details><summary>Show all 134 lines</summary>
 
 ```tf
 # Lab 12 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then your user-assigned identity with Foundry User on the Foundry account
+# default alias, then your user-assigned identity with Foundry User on the Foundry account.
 # (backend-identity.tf). Set use_user_assigned_identity to true to point the Foundry provider at the identity
-# (model-provider.tf). The runtime API key is never an output.
+# (model-provider.tf). Callers use Microsoft Entra ID with access granted on the model alias.
 #
 # The quick start's module declares the gateway with only its system-assigned identity, and the gateway keeps only
 # the identities that its identity block lists. So this lab declares the module's resources itself, with a gateway
@@ -985,21 +1020,6 @@ resource "azapi_resource" "alias" {
 
   schema_validation_enabled = false
 }
-
-# The app-first-call key. Read its value with az aigateway api-key list-secrets.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = azapi_resource.gateway.id
-
-  body = {
-    properties = {
-      displayName = "app-first-call"
-    }
-  }
-
-  schema_validation_enabled = false
-}
 ```
 
 </details>
@@ -1050,7 +1070,7 @@ cd ~/aigateway/labs/12-backend-identity/terraform &&
 export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
-# Download the providers, then plan and apply the gateway, the Foundry model, the alias, the key, and your identity
+# Download the providers, then plan and apply the gateway, the Foundry model, the alias, and your identity
 # with its role
 terraform init &&
   terraform plan -out tfplan &&
@@ -1070,7 +1090,7 @@ if ($?) { Write-Host "📂 Terraform folder: $(Get-Location)" }
 $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
-# Download the providers, then plan and apply the gateway, the Foundry model, the alias, the key, and your identity
+# Download the providers, then plan and apply the gateway, the Foundry model, the alias, and your identity
 # with its role
 terraform init
 if ($?) { terraform plan -out tfplan }
@@ -1083,10 +1103,10 @@ The configuration deploys to `eastus2`. For another region where AI Gateway and 
 available, as in [Find the available regions](../SETUP.md#find-the-available-regions), run
 `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs and authorize the caller
 
-Set the variables that the next sections, **Verify**, and **Clean up** use from the Terraform outputs, and read the
-key from the gateway, so that it never shows on screen. The last command lists the user-assigned identities attached
+Set the variables that the next sections, **Verify**, and **Clean up** use from the Terraform outputs, and authorize your Microsoft Entra
+identity on the model alias. The last command lists the user-assigned identities attached
 to the gateway.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -1104,14 +1124,19 @@ export IDENTITY_ID="$(terraform output -raw identity_id)"
 export IDENTITY_CLIENT_ID="$(terraform output -raw identity_client_id)"
 export IDENTITY_PRINCIPAL_ID="$(terraform output -raw identity_principal_id)"
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state's outputs
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(terraform output -raw ai_gateway_id)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
+# Authorize your signed-in Microsoft Entra identity on this alias only
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIAS_ID="$(az aigateway model-alias list -g "$RG" --gateway-name "$GATEWAY" -o json |
+  jq -er --arg alias "$AI_GATEWAY_MODEL" 'map(select(.properties.aliasName == $alias or .name == $alias)) | if length == 1 then .[0].id else error("Expected one matching alias") end')"
+az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" \
+  --scope "${ALIAS_ID:?Resolve the alias resource ID first}" --output none
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "📝 Gateway $GATEWAY in $RG, with provider $PROVIDER and identity $IDENTITY"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 echo "👤 Client ID: $IDENTITY_CLIENT_ID"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 
 # List the user-assigned identities attached to the gateway
 echo "👤 User-assigned identities of $GATEWAY:"
@@ -1134,14 +1159,23 @@ $IDENTITY_ID            = terraform output -raw identity_id
 $IDENTITY_CLIENT_ID     = terraform output -raw identity_client_id
 $IDENTITY_PRINCIPAL_ID  = terraform output -raw identity_principal_id
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state's outputs
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$(terraform output -raw ai_gateway_id)/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
+# Authorize your signed-in Microsoft Entra identity on this alias only
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+$aliases = az aigateway model-alias list -g $RG --gateway-name $GATEWAY -o json
+if (-not $?) { throw "Alias lookup failed" }
+$matching = @($aliases | ConvertFrom-Json | Where-Object { $_.properties.aliasName -eq $env:AI_GATEWAY_MODEL -or $_.name -eq $env:AI_GATEWAY_MODEL })
+if ($matching.Count -ne 1) { throw "Expected one matching alias" }
+$ALIAS_ID = $matching[0].id
+az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" `
+  --scope $ALIAS_ID --output none
+if (-not $?) { throw "Runtime role assignment failed" }
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "📝 Gateway $GATEWAY in $RG, with provider $PROVIDER and identity $IDENTITY"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 Write-Host "👤 Client ID: $IDENTITY_CLIENT_ID"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 
 # List the user-assigned identities attached to the gateway
 Write-Host "👤 User-assigned identities of ${GATEWAY}:"
@@ -1150,7 +1184,7 @@ az aigateway identity show -g $RG -n $GATEWAY --query userAssignedIdentities -o 
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 11 added, 0 changed, 0 destroyed.`, and the list shows
+> `terraform apply` ended with `Apply complete!`, and the list shows
 > your identity, keyed by its resource ID, with its `clientId` and `principalId`.
 > `az role assignment list --assignee "$IDENTITY_PRINCIPAL_ID" --scope "$FOUNDRY_ID" --query "[].roleDefinitionName" -o tsv`
 > prints `Foundry User`.
@@ -1165,7 +1199,7 @@ az aigateway identity show -g $RG -n $GATEWAY --query userAssignedIdentities -o 
 ## Point the model provider at the identity
 
 The provider still uses the system-assigned identity. Setting `clientId` in its managed identity settings
-switches it to your identity. Clients don't change: they keep calling the same alias with the same key or token.
+switches it to your identity. Clients don't change: they keep calling the same alias with their Microsoft Entra identity.
 
 <!-- track: portal | Portal -->
 <details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
@@ -1538,10 +1572,10 @@ not the live role assignment on the Foundry account, so a missing role still sho
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Call the alias through the gateway with your runtime key, and print only the HTTP status code
+# Call the alias through the gateway with your Microsoft Entra token, and print only the HTTP status code
 echo "🤖 HTTP status of a call to $AI_GATEWAY_MODEL through the gateway:"
 curl -sS -o /dev/null -w "HTTP %{http_code}\n" "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}"
 ```
 </details> <!-- gh -->
@@ -1552,17 +1586,17 @@ curl -sS -o /dev/null -w "HTTP %{http_code}\n" "${AI_GATEWAY_URL%/}/default/mode
 # Build a one-message request for the alias
 $body = @{ model = $env:AI_GATEWAY_MODEL; messages = @(@{ role = "user"; content = "ping" }) } | ConvertTo-Json -Depth 5
 
-# Call the alias through the gateway with your runtime key, and print only the HTTP status code
+# Call the alias through the gateway with your Microsoft Entra token, and print only the HTTP status code
 Write-Host "🤖 HTTP status of a call to $env:AI_GATEWAY_MODEL through the gateway:"
 (Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck).StatusCode
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck).StatusCode
 ```
 </details> <!-- gh -->
 
 Expect `HTTP 200`. A `403` that mentions permissions on the Foundry account means the role assignment hasn't
 propagated yet: wait a few minutes and retry.
 
-You called the same alias with the same key as in lab 02. Only the gateway's outbound credential changed, and no
+You called the same alias with your Microsoft Entra identity as in lab 02. Only the gateway's outbound credential changed, and no
 backend key was stored or sent.
 
 <!-- /steps -->
@@ -1586,7 +1620,7 @@ credential in the gateway, never in the calling app.
 
 - Prefer managed identity whenever the backend supports it.
 - The gateway stores backend keys and tokens with the asset or connection and never returns them to clients.
-- Rotate backend credentials on their own schedule. They're independent of the runtime keys callers use.
+- Rotate backend credentials on their own schedule. They're independent of the Microsoft Entra tokens callers use.
 
 At API version `2026-11-01`, a provider stores its key as one header in `authentication.headers`, in place of
 `managedIdentity`, for example `"authentication": { "headers": [ { "name": "api-key", "value": "<foundry-key>" } ] }`
@@ -1614,6 +1648,11 @@ series use it. A call that still returns `200` a few minutes after you remove it
 uses the user-assigned identity.
 
 ## Clean up
+
+If you granted caller access only for this lab, remove that assignment from **Access** › **Entra ID** when you no
+longer need it. Keep any alias grant reused from lab 02. Clear `AI_GATEWAY_TOKEN` from your shell after testing:
+`unset AI_GATEWAY_TOKEN` (Bash) or `Remove-Item Env:AI_GATEWAY_TOKEN` (PowerShell).
+The gateway's backend identity and its Foundry role are separate; the steps below clean up those resources.
 
 Pick the track you followed.
 
@@ -1756,7 +1795,7 @@ Bicep + azd and Terraform tracks created their own gateway.
 
 ## Next steps
 
-- [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md): remove keys on the inbound side too.
+- [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md): review caller identities and asset-scoped runtime permissions.
 - [Federate MCP tools behind one endpoint](../04-federate-mcp-tools/README.md): set backend authentication for tool servers.
 - [Lock down backend traffic with private networking](../18-private-networking/README.md): keep backend traffic off the public internet.
 - Docs: [Security and identity](https://ai.gateway.azure.com/docs/security-identity) and

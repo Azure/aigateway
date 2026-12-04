@@ -1,5 +1,5 @@
 # Lab 03 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then an Anthropic provider with two Claude models behind three aliases
+# default alias, then an Anthropic provider with two Claude models behind three aliases
 # (anthropic-aliases.tf). The Anthropic key comes from TF_VAR_anthropic_api_key and is never an output.
 data "azapi_client_config" "current" {}
 
@@ -14,7 +14,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway and a Foundry model behind the default alias.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -25,4 +25,5 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
 }

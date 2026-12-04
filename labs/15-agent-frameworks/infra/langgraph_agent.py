@@ -1,8 +1,8 @@
 """A LangChain agent (built on LangGraph) whose model and MCP tool calls both go through AI Gateway.
 
 ChatOpenAI points at the gateway's OpenAI-compatible endpoint, and langchain-mcp-adapters loads tools from the
-gateway's MCP endpoint over streamable HTTP. The model takes the runtime key as its API key, and the MCP client
-sends it as a bearer token. LangGraph keeps orchestration and state; the gateway applies policies and records
+gateway's MCP endpoint over streamable HTTP. Both use refreshing Microsoft Entra credentials.
+LangGraph keeps orchestration and state; the gateway applies policies and records
 telemetry for every call that leaves the agent.
 
 Usage:
@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
+from gateway_auth import GatewayAuth, token_provider
 
 INSTRUCTIONS = (
     "You answer questions about Microsoft technologies. Use the Microsoft Learn tools to find current "
@@ -26,24 +27,24 @@ INSTRUCTIONS = (
 QUESTION = "What is Azure AI Gateway? Answer in three bullet points."
 
 
-def settings() -> tuple[str, str, str, str]:
+def settings() -> tuple[str, str, str]:
     load_dotenv()
-    missing = [name for name in ("AI_GATEWAY_URL", "AI_GATEWAY_MODEL", "AI_GATEWAY_API_KEY") if not os.environ.get(name)]
+    missing = [name for name in ("AI_GATEWAY_URL", "AI_GATEWAY_MODEL") if not os.environ.get(name)]
     if missing:
         sys.exit(f"Set {', '.join(missing)} in .env or your shell. See .env.example.")
     gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
     server = os.environ.get("AI_GATEWAY_MCP_SERVER", "learn")
-    return gateway_url, os.environ["AI_GATEWAY_MODEL"], os.environ["AI_GATEWAY_API_KEY"], server
+    return gateway_url, os.environ["AI_GATEWAY_MODEL"], server
 
 
 async def main() -> None:
-    gateway_url, model_name, api_key, server = settings()
+    gateway_url, model_name, server = settings()
     question = " ".join(sys.argv[1:]) or QUESTION
 
     model = ChatOpenAI(
         model=model_name,
         base_url=f"{gateway_url}/default/models/openai/v1",
-        api_key=api_key,
+        api_key=token_provider,
         use_responses_api=True,
     )
 
@@ -52,7 +53,7 @@ async def main() -> None:
             "gateway-tools": {
                 "transport": "streamable_http",
                 "url": f"{gateway_url}/default/toolservers/{server}/mcp",
-                "headers": {"Authorization": f"Bearer {api_key}"},
+                "auth": GatewayAuth(),
             }
         }
     )

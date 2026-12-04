@@ -6,7 +6,6 @@
 // A required backend has mode failClosed: tool discovery fails if it fails. An optional one has mode failOpen: the
 // gateway skips it. displayName must be unique among the MCP servers of the gateway.
 // Set supportedVersions to pin the MCP protocol versions that clients can negotiate.
-// Set apiKeyName to also create a runtime API key for your clients. Its value is never an output.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
 param gatewayName string
@@ -34,9 +33,6 @@ param secondMcpUrl string = 'https://learn.microsoft.com/api/mcp'
 
 @description('Comma-separated MCP protocol versions the server supports, for example 2025-06-18 or 2026-07-28,2025-06-18. Every MCP backend must support every version you list. Leave empty to keep the server\'s current list, or the legacy defaults on a new server: 2025-06-18, 2025-03-26, and 2024-11-05.')
 param supportedVersions string = ''
-
-@description('Optional runtime API key to create for the MCP clients, for example app-first-call. Leave empty to create none.')
-param apiKeyName string = ''
 
 var versions = empty(supportedVersions) ? {} : { versions: split(replace(supportedVersions, ' ', ''), ',') }
 
@@ -85,15 +81,6 @@ resource toolServer 'Microsoft.ApiManagement/aigateways/workspaces/toolServers@2
     toolServerType: 'mcp'
     endpoints: empty(secondNamespace) ? [ primaryEndpoint ] : [ primaryEndpoint, secondEndpoint ]
   }, versions)
-}
-
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = if (!empty(apiKeyName)) {
-  parent: gateway
-  name: apiKeyName
-  properties: {
-    displayName: apiKeyName
-  }
 }
 
 output toolServerId string = toolServer.id
