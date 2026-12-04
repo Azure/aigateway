@@ -1,6 +1,6 @@
 // Lab 28 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then deploys gpt-5.5 in the same Foundry account and publishes the auto
-// alias, which lets Model Router pick gpt-5-mini or gpt-5.5 for each prompt. The runtime API key is never an output.
+// model, default alias, and alias-scoped caller access, then deploys gpt-6-sol in the same Foundry account and publishes the auto
+// alias, which lets Model Router pick gpt-5-mini or gpt-6-sol for each prompt. No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -13,10 +13,10 @@ param environmentName string
 param location string
 
 @description('Higher-quality model to deploy in Foundry. It must be a model that Model Router supports. azd reads it from LARGE_MODEL.')
-param largeModelName string = 'gpt-5.5'
+param largeModelName string = 'gpt-6-sol'
 
 @description('Version of the higher-quality model. azd reads it from LARGE_MODEL_VERSION.')
-param largeModelVersion string = '2026-04-24'
+param largeModelVersion string = '2026-09-22'
 
 @description('What Model Router favors: Balanced, Cost, or Quality. azd reads it from AUTO_OBJECTIVE.')
 @allowed([
@@ -29,6 +29,13 @@ param objective string = 'Balanced'
 @description('What callers may override per request: objective, model, both, or none. azd reads it from AUTO_ALLOWED_OVERRIDES, for example ["model","objective"].')
 param allowedRequestOverrides ('model' | 'objective' | 'filterModelsForToolCompatibility' | 'filterModelsForParameterCompatibility')[] = []
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -38,7 +45,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -47,6 +54,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -77,6 +85,20 @@ module auto 'auto-alias.bicep' = {
     aliasName: 'auto'
     objective: objective
     allowedRequestOverrides: allowedRequestOverrides
+  }
+}
+
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: auto.outputs.aliasName
   }
 }
 

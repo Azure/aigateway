@@ -1,1 +1,2 @@
-typesafe-sdk>=0.7.5
+typesafe-sdk>=0.7.6
+httpx2>=2.0.0,<3

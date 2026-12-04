@@ -1,7 +1,7 @@
 # Lab 18 with Terraform: creates the resource group rg-<environment_name> with a dedicated Foundry account and
 # gpt-5-mini (foundry.tf), a virtual network (network.tf), a new gateway with private routing through the network's
 # integration subnet, a private endpoint and private DNS for Foundry (foundry-private-endpoint.tf), and lab 02's
-# provider, model, private-chat alias, and runtime key (publish-model.tf).
+# provider, model, private-chat alias, and alias-scoped caller access (publish-model.tf).
 # Pass -var foundry_public_network_access=Disabled to turn off Foundry's public access, and
 # -var gateway_private_endpoint=true to add an inbound private endpoint to the gateway (gateway-private-endpoint.tf).
 # The key value is never an output.

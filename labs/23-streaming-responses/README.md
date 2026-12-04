@@ -39,7 +39,7 @@ prereqs:
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/23-streaming-responses/) with your own values filled in · 📓 [Jupyter notebook](23-streaming-responses.ipynb) · 📁 [Lab files](infra/)
 
-**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Stream a response](#stream-a-response) · [Put a token limit on a streaming alias](#put-a-token-limit-on-a-streaming-alias) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
+**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Authorize the runtime caller](#authorize-the-runtime-caller) · [Stream a response](#stream-a-response) · [Put a token limit on a streaming alias](#put-a-token-limit-on-a-streaming-alias) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
 <!-- gh:end -->
 
 Chat apps and agents stream their replies: the model sends text a few tokens at a time, so people start reading
@@ -67,13 +67,13 @@ then prove that a token limit still counts every streamed token.
 <!-- gh:end -->
 
 > [!TIP]
-> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, model, key,
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, model, caller role,
 > and the token-limited streaming alias, so you can skip this section. Run that track in [Put a token limit on a
 > streaming alias](#put-a-token-limit-on-a-streaming-alias) first: it sets the variables that [Stream a
 > response](#stream-a-response) and **Verify** use. You need only the one-time setup above.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need a gateway, an imported
-  model, a callable alias, and a runtime API key from **Access** › **API keys**.
+  model, a callable alias, and asset-scoped runtime authorization through Microsoft Entra ID.
 - For the PowerShell steps: PowerShell 7.4 or later.
 - For the Code track: Python 3.10 or later, or Node.js 22.18 or later.
 - Permission to change the gateway, for example **Contributor** on the resource group, for the token limit steps.
@@ -104,9 +104,8 @@ export AI_GATEWAY_MODEL="$(az aigateway model show -g "$RG" --gateway-name "$GAT
   --query properties.deployment.modelName -o tsv)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 
-# Paste the runtime key that you created in Access › API keys, without showing it: don't commit it or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
@@ -132,15 +131,14 @@ $env:AI_GATEWAY_MODEL = az aigateway model show -g $RG --gateway-name $GATEWAY -
   --query properties.deployment.modelName -o tsv
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 
-# Paste the runtime key that you created in Access › API keys, without showing it: don't commit it or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 ```
 </details> <!-- gh -->
 
 > [!TIP]
-> The Code track only needs `AI_GATEWAY_URL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY`. If you skip the token
-> limit steps, you can set those three by hand and skip the Azure CLI.
+> The Code track needs `AI_GATEWAY_URL`, `AI_GATEWAY_MODEL`, and an Azure CLI sign-in. If you skip the token
+> limit steps, set those two values by hand. The SDK samples acquire and refresh tokens without ARM access.
 
 ## How it works
 
@@ -182,6 +180,51 @@ it with `previous_response_id`. The gateway sends that follow-up to the backend 
 when the alias has several backend models. See
 [Session affinity](https://ai.gateway.azure.com/docs/models/session-affinity).
 
+## Authorize the runtime caller
+
+Use Microsoft Entra ID. Grant **AI Gateway Models User on each alias this lab calls**, never a gateway-wide or workspace-wide runtime role.
+Run these commands after publishing the assets. The deployment tracks already grant these roles to their configured
+caller. Creating role assignments requires Owner, User Access Administrator, or Role Based Access Control Administrator.
+
+These commands authorize your interactive Azure CLI user. For an application or managed identity, use its object ID
+with principal type `ServicePrincipal` and request `https://ai.gateway.azure.com/.default` with a refreshing credential.
+The gateway's identity and its backend roles are separate from the caller's runtime roles.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+for alias in "$AI_GATEWAY_MODEL"; do
+  az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$alias" -o none
+done
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the gateway ID.' }
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read your user object ID.' }
+foreach ($aliasName in @($env:AI_GATEWAY_MODEL)) {
+  az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$aliasName" -o none
+  if ($LASTEXITCODE -ne 0) { throw 'Runtime role assignment failed.' }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not acquire a runtime token.' }
+```
+</details> <!-- gh -->
+
+A valid token without a role on the requested asset returns `403`. Allow time for a new assignment to propagate,
+then repeat the lab's allowed call and expect `200`. An unauthenticated call returns `401`; it does not test RBAC.
+Do not delete or broaden pre-existing assignments to make a test pass. SDK samples refresh tokens automatically.
+For raw commands, acquire a new token before repeating them after token expiry. Never print the token.
+
 ## Stream a response
 
 Pick a track. Both stream the same request through the gateway and show the text as it arrives, the events, and
@@ -202,7 +245,7 @@ with `HttpClient`.
 # Ask for a streamed reply: -N turns off curl's buffering, so that each event prints the moment it arrives
 echo "🤖 Raw server-sent events from the $AI_GATEWAY_MODEL alias:"
 curl -sSN "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"Say hello in five words.\"}]}"
 ```
 </details> <!-- gh -->
@@ -244,7 +287,7 @@ the usage chunk if the stream had one.
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/stream-chat.sh`](infra/stream-chat.sh)
 
-<details><summary>Show all 82 lines</summary>
+<details><summary>Show all 88 lines</summary>
 
 ```sh
 #!/usr/bin/env bash
@@ -255,7 +298,7 @@ the usage chunk if the stream had one.
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
 #   export AI_GATEWAY_MODEL="<model-name>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   Sign in with az login; the script requests a delegated token.
 #   ./stream-chat.sh [--usage] [--raw] ["Your prompt"]
 #
 #   --usage  sets stream_options.include_usage to true, so the stream ends with a usage chunk
@@ -276,7 +319,12 @@ done
 PROMPT="${1:-Explain in three short sentences why streaming makes chat apps feel faster.}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
 : "${AI_GATEWAY_MODEL:?Set AI_GATEWAY_MODEL to the callable model alias}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+gateway_token() {
+  local token
+  token="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || return
+  [ -n "$token" ] || { echo "Azure CLI returned no gateway token." >&2; return 1; }
+  printf '%s' "$token"
+}
 
 # reasoning_effort none spends the budget on the reply instead of hidden reasoning, so the first token arrives sooner.
 BODY=$(jq -n --arg m "$AI_GATEWAY_MODEL" --arg p "$PROMPT" --argjson usage "$USAGE" '
@@ -288,8 +336,9 @@ headers=$(mktemp)
 trap 'rm -f "$headers"' EXIT
 
 # -N turns off curl's output buffering. jq reads the raw lines as they arrive and keeps running totals.
+TOKEN="$(gateway_token)"
 curl -sSN -D "$headers" "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$BODY" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY" \
 | jq -nRrj --unbuffered --argjson raw "$RAW" '
     def secs: (. * 100 | round) / 100 | tostring + " s";
     def summary:
@@ -416,7 +465,7 @@ The Responses API names every event. List the event types in order, then read th
 ```bash title="Bash"
 # Stream a Responses API reply into a file, so that you can count its events
 curl -sSN "${AI_GATEWAY_URL%/}/default/models/openai/v1/responses" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"stream\":true,\"input\":\"Say hello in five words.\"}" > events.txt &&
   echo "🤖 Stream received from the $AI_GATEWAY_MODEL alias"
 
@@ -439,7 +488,7 @@ $body = @{ model = $env:AI_GATEWAY_MODEL; stream = $true; input = "Say hello in 
 
 # Send it: Invoke-WebRequest waits for the whole stream, which is fine here because you only count its events
 $r = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/responses" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body
 if ($?) { Write-Host "🤖 Stream received from the $env:AI_GATEWAY_MODEL alias" }
 
 # Count each run of the same event type, in order, the way uniq -c does
@@ -485,15 +534,16 @@ The first `output_item` pair is the model's reasoning item; the second is the me
 
 ### Install the SDK
 
-Each sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from the environment. Run the
-commands from the lab folder.
+Each sample reads `AI_GATEWAY_URL` and `AI_GATEWAY_MODEL` from the environment. It uses your Azure CLI
+identity and refreshes the delegated token before it expires. Run `az login`, then run the commands from the lab folder.
 
 <details open><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
 # Move into the samples' folder, and install their requirements
 cd infra
-pip install -r requirements.txt     # the openai package
+uv pip install -r requirements.txt
+# Alternate: python -m pip install -r requirements.txt
 echo "📦 The OpenAI SDK is installed"
 ```
 </details> <!-- gh -->
@@ -503,7 +553,7 @@ echo "📦 The OpenAI SDK is installed"
 ```bash title="TypeScript"
 # Move into the samples' folder, and install their dependencies
 cd infra
-npm install                         # the openai npm package
+npm install                         # OpenAI and Azure Identity
 echo "📦 The OpenAI SDK is installed"
 ```
 </details> <!-- gh -->
@@ -712,7 +762,7 @@ Remove-Item policies.json
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
 [resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key. Then it reuses the template from
+alias-scoped runtime access. Then it reuses the template from
 [Throttle tokens per caller with token limits](../06-token-limits/README.md),
 [limited-alias.bicep](../06-token-limits/infra/limited-alias.bicep), which publishes a token-limited alias for an
 existing model, with the streaming alias name and the limit of 1,000 tokens per minute for each caller identity:
@@ -721,12 +771,12 @@ existing model, with the streaming alias name and the limit of 1,000 tokens per 
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 61 lines</summary>
+<details><summary>Show all 96 lines</summary>
 
 ```bicep
 // Lab 23 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// account, gpt-5-mini alias, and app-first-call key, then reuses lab 06's limited-alias.bicep to publish the
-// gpt-5-mini-stream alias with a limit of 1,000 tokens per minute for each caller. The key value is never an output.
+// account, gpt-5-mini alias, and asset-scoped caller access, then reuses lab 06's limited-alias.bicep to publish the
+// gpt-5-mini-stream alias with a limit of 1,000 tokens per minute for each caller. No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -738,6 +788,13 @@ param environmentName string
 @metadata({ azd: { type: 'location' } })
 param location string
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -747,7 +804,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and a key.
+// The quick start's template: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -756,6 +813,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -773,6 +831,33 @@ module streamAlias '../../06-token-limits/infra/limited-alias.bicep' = {
     counterKey: [
       'identity'
     ]
+  }
+}
+
+
+module runtimeCaller0 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-0'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: base.outputs.aliasName
+  }
+}
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: streamAlias.outputs.aliasName
   }
 }
 
@@ -806,7 +891,7 @@ cd ~/aigateway/labs/23-streaming-responses &&
 azd env new aigw-lab23 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab23 deploys to eastus2"
 
-# Provision the gateway, the Foundry model, its default alias, the key, and the token-limited streaming alias
+# Provision the gateway, the Foundry model, its default alias, caller roles, and the token-limited streaming alias
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -823,7 +908,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab23 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab23 deploys to eastus2" }
 
-# Provision the gateway, the Foundry model, its default alias, the key, and the token-limited streaming alias
+# Provision the gateway, the Foundry model, its default alias, caller roles, and the token-limited streaming alias
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -832,10 +917,9 @@ if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)
 For another region, pick one where AI Gateway and the `gpt-5-mini` model are available, as in [Find the available
 regions](../SETUP.md#find-the-available-regions).
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the rest of the lab uses from azd's environment values, and read the key from the gateway,
-so that it never shows on screen.
+Set the variables that the rest of the lab uses from azd's environment values, and acquire a delegated Entra token without displaying it.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -850,13 +934,11 @@ export GATEWAY_ID="$(azd env get-value AI_GATEWAY_ID)"
 export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 export AI_GATEWAY_MODEL="$(azd env get-value AI_GATEWAY_MODEL)"
 
-# Read the key from the gateway, so that it never shows on screen or lands in a file
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 echo "🔖 Streaming alias: $STREAM_ALIAS"
 ```
 </details> <!-- gh -->
@@ -874,13 +956,11 @@ $GATEWAY_ID             = azd env get-value AI_GATEWAY_ID
 $env:AI_GATEWAY_URL     = azd env get-value AI_GATEWAY_URL
 $env:AI_GATEWAY_MODEL   = azd env get-value AI_GATEWAY_MODEL
 
-# Read the key from the gateway, so that it never shows on screen or lands in a file
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 Write-Host "🔖 Streaming alias: $STREAM_ALIAS"
 ```
 </details> <!-- gh -->
@@ -905,16 +985,18 @@ lab 02: `terraform apply` creates a new one, so it works on its own.
 
 `terraform/main.tf` creates the resource group `rg-<environment_name>` and calls the quick start's
 [resources module](../quickstart/terraform/resources) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key:
+alias-scoped runtime access:
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
+<details><summary>Show all 29 lines</summary>
+
 ```tf
 # Lab 23 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry
-# account, gpt-5-mini alias, and app-first-call key, then the gpt-5-mini-stream alias with a limit of 1,000 tokens
-# per minute for each caller (stream-alias.tf). The key value is never an output.
+# account, gpt-5-mini alias, and asset-scoped caller access, then the gpt-5-mini-stream alias with a limit of 1,000 tokens
+# per minute for each caller (stream-alias.tf). No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -928,9 +1010,10 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and a key.
+# The quick start's module: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and no runtime key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name
@@ -941,6 +1024,8 @@ module "base" {
   foundry_name        = "aigw${local.suffix}"
 }
 ```
+
+</details>
 <!-- gh:end -->
 
 `terraform/stream-alias.tf` publishes the streaming alias with the `azapi` provider, which sends the AI Gateway API
@@ -996,7 +1081,7 @@ cd ~/aigateway/labs/23-streaming-responses/terraform &&
 export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
-# Download the providers, then plan and apply the gateway, the Foundry model, its default alias, the key, and the
+# Download the providers, then plan and apply the gateway, the Foundry model, its default alias, caller roles, and the
 # token-limited streaming alias
 terraform init &&
   terraform plan -out tfplan &&
@@ -1016,7 +1101,7 @@ if ($?) { Write-Host "📂 Terraform folder: $(Get-Location)" }
 $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
-# Download the providers, then plan and apply the gateway, the Foundry model, its default alias, the key, and the
+# Download the providers, then plan and apply the gateway, the Foundry model, its default alias, caller roles, and the
 # token-limited streaming alias
 terraform init
 if ($?) { terraform plan -out tfplan }
@@ -1029,10 +1114,10 @@ The configuration deploys to `eastus2`. For another region where AI Gateway and 
 available, as in [Find the available regions](../SETUP.md#find-the-available-regions), run
 `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the rest of the lab uses from the Terraform outputs, read the key from the gateway, so that
-it never shows on screen or lands in the Terraform state, then move back to the lab folder, where the scripts are.
+Set the variables that the rest of the lab uses from the Terraform outputs, then move back to the lab folder,
+where the scripts acquire and refresh delegated Entra tokens.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1047,13 +1132,11 @@ export GATEWAY_ID="$(terraform output -raw ai_gateway_id)"
 export AI_GATEWAY_URL="$(terraform output -raw ai_gateway_url)"
 export AI_GATEWAY_MODEL="$(terraform output -raw ai_gateway_model)"
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 echo "🔖 Streaming alias: $STREAM_ALIAS"
 
 # Move back to the lab folder, where the scripts are
@@ -1074,13 +1157,11 @@ $GATEWAY_ID             = terraform output -raw ai_gateway_id
 $env:AI_GATEWAY_URL     = terraform output -raw ai_gateway_url
 $env:AI_GATEWAY_MODEL   = terraform output -raw ai_gateway_model
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 Write-Host "🔖 Streaming alias: $STREAM_ALIAS"
 
 # Move back to the lab folder, where the scripts are
@@ -1101,6 +1182,30 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 <!-- /tracks -->
 
 ## Verify
+
+### Authorize the new streaming alias
+
+The streaming alias has its own RBAC scope. The Bicep and Terraform tracks grant both aliases.
+After creating the alias in the portal or CLI track, grant the signed-in user access before running the bursts.
+Use **AI Gateway Models User**, not a gateway-wide or workspace-wide grant.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+az role assignment create --assignee-object-id "$(az ad signed-in-user show --query id -o tsv)" \
+  --assignee-principal-type User --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea \
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$STREAM_ALIAS" -o none
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+az role assignment create --assignee-object-id (az ad signed-in-user show --query id -o tsv) `
+  --assignee-principal-type User --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea `
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$STREAM_ALIAS" -o none
+```
+</details> <!-- gh -->
 
 Send bursts of streamed requests that each use about 220 tokens: first without asking for usage, then with it. If the
 gateway only counted the tokens that clients report, the first burst would never be throttled.
@@ -1210,7 +1315,7 @@ Run the burst once more and, while the alias is throttled, look at a full respon
 # Send one streamed request while the alias is throttled: -i prints the status line and the headers too
 echo "🚦 Expect 429 Too Many Requests while the limit is active, as plain JSON:"
 curl -sS -i "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$STREAM_ALIAS\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}"
 ```
 
@@ -1328,7 +1433,7 @@ terraform -chdir=terraform destroy -auto-approve &&
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep the gateway, model, and key from lab 02: the next labs reuse them. `azd down` and `terraform destroy` don't
+Keep the gateway and model from lab 02: the next labs reuse them. `azd down` and `terraform destroy` don't
 touch them, because the Bicep + azd and Terraform tracks created their own gateways.
 
 ## Next steps

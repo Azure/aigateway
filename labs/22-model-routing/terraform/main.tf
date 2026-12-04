@@ -1,7 +1,7 @@
 # Lab 22 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then deploys a candidate model in the same Foundry account
+# default alias, and managed identity, then deploys a candidate model in the same Foundry account
 # (candidate-deployment.tf) and publishes the chat alias, which routes across both models by weight or by priority
-# (alias-routing.tf). The runtime API key is never an output.
+# (alias-routing.tf). No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -17,7 +17,8 @@ resource "azurerm_resource_group" "rg" {
 
 # The quick start's module: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name

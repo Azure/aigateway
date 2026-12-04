@@ -7,8 +7,7 @@
 // - the deployment gpt-5-mini as a model, with the llm-token-limit policy as a per-caller tokenLimit
 // - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
-// - API-key client variant: one named runtime key for ticket-app (decision gateway-key-per-consumer).
-//   The default migration uses Entra RBAC with caller object IDs and asset scopes supplied separately.
+// - the caller's Entra runtime roles on the model alias and the learn-mcp server
 // What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
 // x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
 // (gateway-metrics-only).
@@ -35,6 +34,13 @@ param modelVersion string = '2025-08-07'
 @description('Tokens per minute for each caller, from the source\'s llm-token-limit policy.')
 @minValue(1)
 param tokensPerMinute int = 5000
+
+@description('Object ID of the caller invoking the migrated model and MCP server.')
+param principalId string
+
+@description('Type of the runtime caller.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
 
 var foundryAccountName = last(split(foundryAccountId, '/'))
 var foundrySubscriptionId = split(foundryAccountId, '/')[2]
@@ -168,13 +174,23 @@ resource toolServer 'Microsoft.ApiManagement/aigateways/workspaces/toolServers@2
   }
 }
 
-// One key for each APIM subscription. Key values never carry over: the gateway generates new ones.
-#disable-next-line BCP081
-resource ticketAppKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: 'ticket-app'
+resource modelCaller 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: alias
+  name: guid(alias.id, principalId, 'a6b68e3d-a1f0-4c60-8678-237c050cf4ea')
   properties: {
-    displayName: 'Ticket app'
+    principalId: principalId
+    principalType: principalType
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a6b68e3d-a1f0-4c60-8678-237c050cf4ea')
+  }
+}
+
+resource toolCaller 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: toolServer
+  name: guid(toolServer.id, principalId, 'dce03f8d-857f-4e40-a90d-67770fa6ecd2')
+  properties: {
+    principalId: principalId
+    principalType: principalType
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'dce03f8d-857f-4e40-a90d-67770fa6ecd2')
   }
 }
 
@@ -183,4 +199,3 @@ output gatewayId string = gateway.id
 output gatewayUrl string = 'https://${gateway.properties.frontend.defaultHostname}'
 output modelEndpoint string = 'https://${gateway.properties.frontend.defaultHostname}/default/models/openai/v1'
 output mcpEndpoint string = 'https://${gateway.properties.frontend.defaultHostname}/default/toolservers/${toolServer.name}/mcp'
-output apiKeyName string = ticketAppKey.name

@@ -5,7 +5,7 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   Sign in with az login; the script requests a delegated token.
 #   ./stream-burst.sh [--usage] <model-name> [requests]
 # Requires curl and jq.
 set -euo pipefail
@@ -15,7 +15,12 @@ if [[ "${1:-}" == "--usage" ]]; then USAGE=true; shift; fi
 MODEL="${1:?Pass the callable model alias as the first argument}"
 REQUESTS="${2:-8}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+gateway_token() {
+  local token
+  token="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || return
+  [ -n "$token" ] || { echo "Azure CLI returned no gateway token." >&2; return 1; }
+  printf '%s' "$token"
+}
 
 URL="${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions"
 # Each request asks for about 200 output tokens, the same prompt as lab 06.
@@ -30,8 +35,9 @@ trap 'rm -f "$headers" "$body"' EXIT
 
 printf '%-8s %-7s %-12s %-7s %s\n' "Request" "Status" "Retry-After" "Events" "Usage chunk"
 for i in $(seq 1 "$REQUESTS"); do
+  TOKEN="$(gateway_token)"
   curl -sSN -D "$headers" -o "$body" "$URL" \
-    -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$BODY"
+    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY"
   status=$(awk 'toupper($1) ~ /^HTTP/ {code=$2} END {print code}' "$headers")
   retry=$(awk -F': ' 'tolower($1)=="retry-after" {gsub("\r","",$2); print $2}' "$headers")
   if [[ "$status" == 200 ]]; then

@@ -19,6 +19,12 @@
     },
     "candidateWeight": {
       "value": "${ROUTING_CANDIDATE_WEIGHT=20}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

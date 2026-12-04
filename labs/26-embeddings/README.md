@@ -12,7 +12,7 @@ tags: [embeddings, text-embedding-3-small, RAG, retrieval-augmented generation, 
 objectives:
   - Publish a Foundry embedding deployment through the gateway behind its own alias
   - Generate embeddings with curl, the OpenAI Python SDK, and the portal's embeddings playground
-  - Build a mini RAG app that embeds, retrieves, and answers through one gateway URL and one key
+  - Build a mini RAG app that embeds, retrieves, and answers through one gateway URL and one Microsoft Entra identity
   - Cap an ingestion job with a per-caller token limit on the embedding model
 prereqs:
   - 02-first-model-call
@@ -28,28 +28,28 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 30 min | Intermediate | Portal · Azure CLI · Bicep + azd (API-key clients) · Terraform · Code · Notebook | [02 · First model call](../02-first-model-call/README.md) |
+| 30 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform · Code · Notebook | [02 · First model call](../02-first-model-call/README.md) |
 
 **You'll learn to**
 
 - Publish a Foundry embedding deployment through the gateway behind its own alias
 - Generate embeddings with curl, the OpenAI Python SDK, and the portal's embeddings playground
-- Build a mini RAG app that embeds, retrieves, and answers through one gateway URL and one key
+- Build a mini RAG app that embeds, retrieves, and answers through one gateway URL and one Microsoft Entra identity
 - Cap an ingestion job with a per-caller token limit on the embedding model
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/26-embeddings/) with your own values filled in · 📓 [Jupyter notebook](26-embeddings.ipynb) · 📁 [Lab files](infra/)
 
-**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Publish the embedding model](#publish-the-embedding-model) · [Generate embeddings](#generate-embeddings) · [API-key clients: build a mini RAG app](#api-key-clients-build-a-mini-rag-app) · [Cap ingestion with a token limit](#cap-ingestion-with-a-token-limit) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
+**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Publish the embedding model](#publish-the-embedding-model) · [Authorize the runtime caller](#authorize-the-runtime-caller) · [Generate embeddings](#generate-embeddings) · [Build a mini RAG app](#build-a-mini-rag-app) · [Cap ingestion with a token limit](#cap-ingestion-with-a-token-limit) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
 <!-- gh:end -->
 
 Your team is building a help desk assistant with retrieval-augmented generation (RAG): an ingestion job turns every
 article into a vector, and the app finds the articles closest to each question before a chat model answers. The
 chat model already goes through AI Gateway, but the embedding calls go straight to Foundry, with their own key and
 no limits or usage records. In this lab you publish `text-embedding-3-small` through the same gateway, call it with
-curl, the OpenAI SDK, and the portal, build a mini RAG app that uses one URL and one key for both models, and cap
+curl, the OpenAI SDK, and the portal, build a mini RAG app that uses one URL and one Microsoft Entra identity for both models, and cap
 the ingestion job with a token limit.
 
-![Callers send embeddings and chat requests to one gateway URL with one key. The gateway resolves each alias, applies its policies, and forwards the request to the embedding or chat deployment in Foundry](../assets/diagrams/embeddings.svg "One gateway URL and one key for both models. Each alias accepts only its own API, and the token limit caps ingestion per caller.")
+![Callers send embeddings and chat requests to one gateway URL with Microsoft Entra ID. The gateway resolves each alias, applies its policies, and forwards the request to the embedding or chat deployment in Foundry](../assets/diagrams/embeddings.svg "One gateway URL and one Entra identity, with Models User scoped separately to both aliases. Each alias accepts only its own API, and the token limit caps ingestion per caller.")
 
 ## Before you begin
 
@@ -63,8 +63,8 @@ the ingestion job with a token limit.
 <!-- gh:end -->
 
 > [!TIP]
-> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
-> account with both models, aliases, token limit, and key, so you can skip this section. Run that track in
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
+> account with both models, aliases, token limit, and caller authorization, so you can skip this section. Run that track in
 > [Publish the embedding model](#publish-the-embedding-model) first: it sets the variables that the next sections
 > and **Verify** use. You need only the one-time setup above, and Python 3.10 or later.
 
@@ -184,7 +184,7 @@ An embedding model turns text into a vector: a list of numbers in which texts wi
 together. A RAG app embeds its documents once, when it ingests them, and embeds each question when a user asks it.
 Since the [October 28, 2026 release](https://ai.gateway.azure.com/docs/releases#release-2026-10-28), the gateway publishes
 embedding models like chat models: you register the deployment as a backend model, give it an alias, and apps send
-the alias in `model`. Apps get one URL and one key or Entra token for both models, ingestion jobs get the same token
+the alias in `model`. Apps get one URL and one Microsoft Entra identity for both models, ingestion jobs get the same token
 limits and usage records as chat, and you can change the backend behind the alias without touching the apps.
 
 An embedding model supports only the embeddings endpoint. An alias exposes the endpoints that all its backend models
@@ -322,8 +322,8 @@ az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $env:AI_GATEWAY_E
 > The output shows `Endpoints: /openai/v1/embeddings` and `Backend:   text-embedding-3-small`.
 
 </details> <!-- gh -->
-<!-- track: iac | Bicep + azd (API-key clients) -->
-<details><summary><b>🏗️ Bicep + azd (API-key clients)</b></summary> <!-- gh -->
+<!-- track: iac | Bicep + azd -->
+<details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
 
 **What you need:** only the one-time setup from **Before you begin**. This track doesn't use your gateway from lab 02:
 `azd up` creates a new one, so it works on its own.
@@ -332,20 +332,20 @@ az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $env:AI_GATEWAY_E
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
 [resources.bicep](../quickstart/infra/resources.bicep) for the gateway, `gpt-5-mini`, its alias, and the
-`app-first-call` key. Then it deploys `text-embedding-3-small` in the same Foundry account with
+alias-scoped runtime access. Then it deploys `text-embedding-3-small` in the same Foundry account with
 [embeddings-deployment.bicep](infra/embeddings-deployment.bicep), and publishes it:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 70 lines</summary>
+<details><summary>Show all 105 lines</summary>
 
 ```bicep
 // Lab 26 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// account, gpt-5-mini model, default alias, and runtime API key, then deploys text-embedding-3-small in the same
+// account, gpt-5-mini model, default alias, and alias-scoped caller access, then deploys text-embedding-3-small in the same
 // Foundry account and publishes it through the gateway with its own alias and token limit.
-// The runtime API key is never an output.
+// No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -361,6 +361,13 @@ param location string
 @minValue(1)
 param embeddingsTokensPerMinute int = 2000
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -370,7 +377,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -379,6 +386,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -401,6 +409,33 @@ module embeddings 'publish-embeddings.bicep' = {
     deploymentModelName: embeddingsDeployment.outputs.deploymentName
     modelVersion: embeddingsDeployment.outputs.modelVersion
     tokensPerMinute: embeddingsTokensPerMinute
+  }
+}
+
+
+module runtimeCaller0 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-0'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: base.outputs.aliasName
+  }
+}
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: embeddings.outputs.aliasName
   }
 }
 
@@ -541,7 +576,7 @@ cd ~/aigateway/labs/26-embeddings &&
 azd env new aigw-lab26 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab26 deploys to eastus2"
 
-# Provision the resource group, the gateway, the Foundry account with both models, the aliases, and the key
+# Provision the resource group, the gateway, the Foundry account with both models, the aliases, and caller authorization
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -558,7 +593,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab26 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab26 deploys to eastus2" }
 
-# Provision the resource group, the gateway, the Foundry account with both models, the aliases, and the key
+# Provision the resource group, the gateway, the Foundry account with both models, the aliases, and caller authorization
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -579,9 +614,9 @@ For another region, pick one where AI Gateway, `gpt-5-mini`, and `text-embedding
 [Find the available regions](../SETUP.md#find-the-available-regions). The token limit comes from the azd
 environment value `EMBEDDINGS_TOKENS_PER_MINUTE`, with the default `2000` in `infra/main.parameters.json`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from azd's environment values, then read the key from
+Set the variables that the next sections and **Verify** use from azd's environment values, then acquire a delegated Entra token from
 the gateway so that it never shows on screen.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -601,10 +636,8 @@ export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 echo "📝 Aliases $AI_GATEWAY_EMBEDDINGS_MODEL and $AI_GATEWAY_MODEL on gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
@@ -625,19 +658,17 @@ $env:AI_GATEWAY_URL              = azd env get-value AI_GATEWAY_URL
 Write-Host "📝 Aliases $env:AI_GATEWAY_EMBEDDINGS_MODEL and $env:AI_GATEWAY_MODEL on gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 ```
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `azd up` ended with `SUCCESS`, the variables point to the new gateway, and the key has 32 characters.
+> `azd up` ended with `SUCCESS`, the variables point to the new gateway, and the caller has alias-scoped access.
 
 </details> <!-- gh -->
-<!-- track: terraform | Terraform (API-key clients) -->
-<details><summary><b>🌍 Terraform (API-key clients)</b></summary> <!-- gh -->
+<!-- track: terraform | Terraform -->
+<details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
 
 **What you need:** only the one-time setup from **Before you begin**, plus Terraform 1.9 or later, as in
 [Deploy a lab with Terraform](../SETUP.md#deploy-a-lab-with-terraform). This track doesn't use your gateway from
@@ -647,19 +678,19 @@ lab 02: `terraform apply` creates a new one, so it works on its own.
 
 `terraform/main.tf` creates the resource group `rg-<environment_name>` and calls the quick start's
 [resources module](../quickstart/terraform/resources) for the gateway, `gpt-5-mini`, its alias, and the
-`app-first-call` key:
+alias-scoped runtime access:
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
-<details><summary>Show all 29 lines</summary>
+<details><summary>Show all 30 lines</summary>
 
 ```tf
 # Lab 26 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry account,
-# gpt-5-mini model, default alias, and runtime API key, then deploys text-embedding-3-small in the same Foundry
+# gpt-5-mini model, default alias, and managed identity, then deploys text-embedding-3-small in the same Foundry
 # account and publishes it through the gateway with its own alias and token limit (embeddings.tf).
-# The runtime API key is never an output.
+# No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -673,9 +704,10 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name
@@ -824,7 +856,7 @@ export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
 # Download the providers, then plan and apply the gateway, the Foundry account with both models, the aliases, the
-# token limit, and the key
+# token limit, and caller authorization
 terraform init &&
   terraform plan -out tfplan &&
   terraform apply tfplan &&
@@ -844,7 +876,7 @@ $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
 # Download the providers, then plan and apply the gateway, the Foundry account with both models, the aliases, the
-# token limit, and the key
+# token limit, and caller authorization
 terraform init
 if ($?) { terraform plan -out tfplan }
 if ($?) { terraform apply tfplan }
@@ -856,10 +888,9 @@ The configuration deploys to `eastus2`. For another region where AI Gateway, `gp
 `text-embedding-3-small` are available, as in [Find the available regions](../SETUP.md#find-the-available-regions),
 run `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from the Terraform outputs, and read the key from the
-gateway, so that it never shows on screen or lands in the Terraform state.
+Set the variables that the next sections and **Verify** use from the Terraform outputs, and acquire a delegated Entra token without displaying it.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -878,10 +909,8 @@ export AI_GATEWAY_URL="$(terraform output -raw ai_gateway_url)"
 echo "📝 Aliases $AI_GATEWAY_EMBEDDINGS_MODEL and $AI_GATEWAY_MODEL on gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 # Move back to the lab's folder, which holds the scripts
 cd .. && echo "📂 Lab folder: $(pwd)"
 ```
@@ -904,10 +933,8 @@ $env:AI_GATEWAY_URL              = terraform output -raw ai_gateway_url
 Write-Host "📝 Aliases $env:AI_GATEWAY_EMBEDDINGS_MODEL and $env:AI_GATEWAY_MODEL on gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 # Move back to the lab's folder, which holds the scripts
 Set-Location ..
 if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
@@ -916,12 +943,57 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 
 > **Checkpoint**
 > `terraform apply` ended with `Apply complete! Resources: 12 added, 0 changed, 0 destroyed.`, the variables point
-> to the new gateway, and the key has 32 characters.
+> to the new gateway, and the caller has alias-scoped access.
 
 The next sections run from the lab's folder, with `-chdir=terraform` for the `terraform` commands.
 
 </details> <!-- gh -->
 <!-- /tracks -->
+
+## Authorize the runtime caller
+
+Use Microsoft Entra ID. Grant **AI Gateway Models User on each alias this lab calls**, never a gateway-wide or workspace-wide runtime role.
+Run these commands after publishing the assets. The deployment tracks already grant these roles to their configured
+caller. Creating role assignments requires Owner, User Access Administrator, or Role Based Access Control Administrator.
+
+These commands authorize your interactive Azure CLI user. For an application or managed identity, use its object ID
+with principal type `ServicePrincipal` and request `https://ai.gateway.azure.com/.default` with a refreshing credential.
+The gateway's identity and its backend roles are separate from the caller's runtime roles.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+for alias in "$AI_GATEWAY_MODEL" "$AI_GATEWAY_EMBEDDINGS_MODEL"; do
+  az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$alias" -o none
+done
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the gateway ID.' }
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read your user object ID.' }
+foreach ($aliasName in @($env:AI_GATEWAY_MODEL, $env:AI_GATEWAY_EMBEDDINGS_MODEL)) {
+  az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$aliasName" -o none
+  if ($LASTEXITCODE -ne 0) { throw 'Runtime role assignment failed.' }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not acquire a runtime token.' }
+```
+</details> <!-- gh -->
+
+A valid token without a role on the requested asset returns `403`. Allow time for a new assignment to propagate,
+then repeat the lab's allowed call and expect `200`. An unauthenticated call returns `401`; it does not test RBAC.
+Do not delete or broaden pre-existing assignments to make a test pass. SDK samples refresh tokens automatically.
+For raw commands, acquire a new token before repeating them after token expiry. Never print the token.
 
 ## Generate embeddings
 
@@ -998,7 +1070,7 @@ with `/default/models/openai/v1`, and calls `client.embeddings.create`. The **cU
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Embed one sentence through the gateway: the embeddings alias in model, and the runtime key as a bearer token
+# Embed one sentence through the gateway: the embeddings alias in model, and your delegated bearer token
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
   -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_EMBEDDINGS_MODEL\",\"input\":\"How do I reset my password?\"}" \
@@ -1012,7 +1084,7 @@ curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
 # Build the request: the embeddings alias in model, and one sentence as input
 $body = @{ model = $env:AI_GATEWAY_EMBEDDINGS_MODEL; input = "How do I reset my password?" } | ConvertTo-Json
 
-# Embed the sentence through the gateway, with the runtime key as a bearer token
+# Embed the sentence through the gateway, with your delegated bearer token
 $result = Invoke-RestMethod -Method Post `
   -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/embeddings" `
   -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body
@@ -1063,23 +1135,20 @@ if ($?) { Write-Host "📊 $($result.data.Count) vectors of $($result.data[0].em
 <!-- track: code | Code -->
 <details><summary><b>🧑‍💻 Code</b></summary> <!-- gh -->
 
-### API-key clients: install the SDK
+### Install the SDK
 
-The Python exercises below explicitly use named API keys, including the RAG and ingestion samples. Create a key
-for this app only after a gateway **Owner** enables key-based access and acknowledges the risks, as in
-[lab 10](../10-api-keys/README.md#key-based-access-prerequisite). Set `AI_GATEWAY_API_KEY` without
-printing or saving its value. Use [lab 11's refreshing token provider](../11-entra-rbac/README.md) for an Entra app.
-The notebook follows this API-key-client exercise too.
-The key-creating Bicep and Terraform tracks do not enable key-based access. Their all-in-one deployment on new
-default-disabled gateways remains pending the Phase 2 API update.
+The embedding, RAG, and ingestion samples use the signed-in Azure CLI identity and refresh delegated Entra
+tokens. Grant Models User separately on the chat and embedding aliases, then sign in with `az login`.
+The notebook uses the same identity-based access. No runtime key is created.
 
-The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from
-the environment. Run the commands from the lab folder.
+The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, and `AI_GATEWAY_MODEL` from the environment.
+Run the commands from the lab folder.
 
 ```bash title="Python"
 # Install the samples' requirements: the openai package
-pip install -r infra/requirements.txt &&
+uv pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK is installed"
+# Alternate: python -m pip install -r infra/requirements.txt
 ```
 
 ### Embed with the OpenAI SDK
@@ -1090,7 +1159,7 @@ with the alias as the model:
 ```python title="Python"
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
 )
 
 # One call embeds the whole batch: the response has one vector per input, in the same order.
@@ -1105,32 +1174,38 @@ for 256 dimensions:
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/embed.py`](infra/embed.py)
 
-<details><summary>Show all 50 lines</summary>
+<details><summary>Show all 56 lines</summary>
 
 ```py
 """Turns sentences into vectors through AI Gateway with the OpenAI Python SDK, then compares them with cosine
 similarity. The gateway serves the embedding model at the same OpenAI-compatible base URL as its chat models,
-with the same runtime key.
+with a refreshing Microsoft Entra token.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python embed.py
 """
 
 import math
 import os
+import sys
+from pathlib import Path
 
 from openai import OpenAI
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 model = os.environ.get("AI_GATEWAY_EMBEDDINGS_MODEL", "text-embedding-3-small")
 
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
 )
 
 
@@ -1190,7 +1265,7 @@ Shorter:     256 dimensions with dimensions=256
 </details> <!-- gh -->
 <!-- /tracks -->
 
-## API-key clients: build a mini RAG app
+## Build a mini RAG app
 
 [infra/rag.py](infra/rag.py) is a whole RAG app in about 80 lines. It embeds eight help desk articles in one batch,
 embeds the question with the same alias, ranks the articles by cosine similarity, and asks `gpt-5-mini` to answer
@@ -1201,27 +1276,32 @@ stores the vectors in a vector index, such as Azure AI Search, instead of a Pyth
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/rag.py`](infra/rag.py)
 
-<details><summary>Show all 83 lines</summary>
+<details><summary>Show all 88 lines</summary>
 
 ```py
 """A mini retrieval-augmented generation (RAG) app that runs entirely through AI Gateway: it embeds a few help desk
 articles, finds the ones closest to a question with cosine similarity, and asks a chat model to answer from them.
-Both models use the same gateway URL and the same runtime key.
+Both aliases require Models User grants for the signed-in caller.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="gpt-5-mini"                          # the chat alias
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"   # the embeddings alias
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python rag.py ["Your question"]
 """
 
 import math
 import os
+from pathlib import Path
 import sys
 
 from openai import OpenAI
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 chat_model = os.environ.get("AI_GATEWAY_MODEL", "gpt-5-mini")
@@ -1230,7 +1310,7 @@ question = sys.argv[1] if len(sys.argv) > 1 else "My laptop screen cracked. How 
 
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
 )
 
 ARTICLES = {
@@ -1298,8 +1378,9 @@ print(f"Tokens:   {completion.usage.total_tokens} with {chat_model}" if completi
 
 ```bash title="Bash or PowerShell"
 # Install the openai package that the app uses, if you haven't on the Code track
-pip install -r infra/requirements.txt &&
+uv pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK is installed"
+# Alternate: python -m pip install -r infra/requirements.txt
 
 # Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
 echo "🤖 Mini RAG through the gateway:"
@@ -1511,7 +1592,7 @@ Expected output:
 🚦 model_not_found: 'text-embedding-3-large' is not a known model alias.
 ```
 
-### Run an ingestion burst (API-key client)
+### Run an ingestion burst
 
 [infra/ingest.py](infra/ingest.py) sends eight batches of 20 short chunks, about 800 tokens each, with the SDK's
 retries turned off so that you see every response. The gateway applies a new token limit within about 30 seconds, so
@@ -1521,7 +1602,7 @@ if you added it a moment ago, wait half a minute first.
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/ingest.py`](infra/ingest.py)
 
-<details><summary>Show all 44 lines</summary>
+<details><summary>Show all 49 lines</summary>
 
 ```py
 """Simulates a bulk ingestion job: it embeds the same batch of document chunks again and again through AI Gateway,
@@ -1529,17 +1610,22 @@ without retries, and prints the HTTP status, the tokens of each batch, and Retry
 token limit stop a runaway ingestion job before it uses up the embedding deployment's capacity.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python ingest.py [batches]
 """
 
 import os
 import sys
+from pathlib import Path
 
 from openai import OpenAI, RateLimitError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 model = os.environ.get("AI_GATEWAY_EMBEDDINGS_MODEL", "text-embedding-3-small")
@@ -1548,7 +1634,7 @@ batches = int(sys.argv[1]) if len(sys.argv) > 1 else 8
 # max_retries=0 shows every 429. In a real ingestion job, keep the SDK's retries: they wait for Retry-After.
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
     max_retries=0,
 )
 
@@ -1626,7 +1712,7 @@ step, because the gateway applies the token limit before it checks the endpoint.
 ## Clean up
 
 Delete the embeddings alias and its backend model. The token limit goes with the model, and `gpt-5-mini`, its alias,
-and your key from lab 02 stay.
+and your chat alias's runtime role from lab 02 stay.
 
 <!-- track: portal | Portal -->
 <details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
@@ -1722,7 +1808,7 @@ if ($?) { Write-Host "🚮 Model deployment $EMBEDDINGS is deleted" }
 ```
 </details> <!-- gh -->
 
-Keep the gateway, `gpt-5-mini`, and the key from lab 02: the next labs reuse them. `azd down` and `terraform destroy`
+Keep the gateway, `gpt-5-mini`, and the chat alias's runtime role from lab 02: the next labs reuse them. `azd down` and `terraform destroy`
 don't touch them, because the Bicep + azd and Terraform tracks created their own gateways.
 
 ## Next steps

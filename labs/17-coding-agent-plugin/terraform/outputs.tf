@@ -21,7 +21,3 @@ output "model_endpoint" {
 output "mcp_endpoint" {
   value = "${module.gateway.gateway_url}/default/toolservers/${azapi_resource.tool_server.name}/mcp"
 }
-
-output "ai_gateway_api_key_name" {
-  value = azapi_resource.api_key.name
-}

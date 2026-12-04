@@ -1,7 +1,7 @@
 # Lab 26 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry account,
-# gpt-5-mini model, default alias, and runtime API key, then deploys text-embedding-3-small in the same Foundry
+# gpt-5-mini model, default alias, and managed identity, then deploys text-embedding-3-small in the same Foundry
 # account and publishes it through the gateway with its own alias and token limit (embeddings.tf).
-# The runtime API key is never an output.
+# No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -15,9 +15,10 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name

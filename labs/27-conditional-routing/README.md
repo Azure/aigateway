@@ -39,7 +39,7 @@ prereqs:
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/27-conditional-routing/) with your own values filled in · 📁 [Lab files](infra/)
 
-**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Route research requests to the larger model](#route-research-requests-to-the-larger-model) · [Watch the conditions](#watch-the-conditions) · [Keep each session on one backend](#keep-each-session-on-one-backend) · [Watch the sessions](#watch-the-sessions) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
+**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Route research requests to the larger model](#route-research-requests-to-the-larger-model) · [Authorize the runtime caller](#authorize-the-runtime-caller) · [Watch the conditions](#watch-the-conditions) · [Keep each session on one backend](#keep-each-session-on-one-backend) · [Watch the sessions](#watch-the-sessions) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
 <!-- gh:end -->
 
 Your research team needs `gpt-6.1-sol` for deep analysis, but `gpt-5-mini` is good enough for everyone else, and
@@ -63,10 +63,10 @@ prompt caches warm. The apps never change the model name they send.
 
 > [!TIP]
 > On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, both
-> models, the alias, and a key, so you can skip this section. You need only the one-time setup above.
+> models, the alias, and caller authorization, so you can skip this section. You need only the one-time setup above.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need the
-  gateway, the `app-first-call` runtime key, and the `gpt-5-mini` backend model. Lab 02 also gave the gateway the
+  gateway, the alias-scoped runtime access, and the `gpt-5-mini` backend model. Lab 02 also gave the gateway the
   **Foundry User** role on your Foundry account, which covers the new deployment in this lab.
 - Recommended: [Route an alias across models by priority and weight](../22-model-routing/README.md) explains
   priority and weight. This lab builds on them. If you kept lab 22's `chat` alias, this lab replaces it.
@@ -103,10 +103,8 @@ echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 export WS="https://management.azure.com$GATEWAY_ID/workspaces/default"
 export API="api-version=2026-11-01"
 
-# Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n app-first-call \
-  --query primaryKey -o tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 
 # Keep a jq filter that prints the alias's routing: each backend model with its priority, weight, and condition
 export ROUTES='.properties
@@ -143,10 +141,8 @@ Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 $WS  = "https://management.azure.com$GATEWAY_ID/workspaces/default"
 $API = "api-version=2026-11-01"
 
-# Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets -g $RG --gateway-name $GATEWAY -n app-first-call `
-  --query primaryKey -o tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 
 # Define a function that prints the alias's routing: each backend model with its priority, weight, and condition
 function Show-Routes($alias) {
@@ -233,8 +229,8 @@ Three habits keep expressions safe:
 - **Check that a header exists before you read it.** `'x-workload' in request.headers && …` returns `false` when the
   header is missing. In our tests, reading a missing header failed the request with `HTTP 500`.
 - **Compare exact values.** Comparisons are case-sensitive: `x-workload: Research` doesn't match `'research'`.
-- **Route with headers, don't authorize with them.** Any caller with a key can send `x-workload: research`. To limit
-  the larger model to some apps, test the key name or a token claim instead, as in **Go further**.
+- **Route with headers, don't authorize with them.** Any authorized caller can send `x-workload: research`. To limit
+  the larger model to some apps, test an authenticated token claim instead, as in **Go further**.
 
 Session affinity matters for two reasons. Providers cache the long prompt prefix of a conversation per deployment,
 so when every turn lands on the same backend model, cache hits cut latency and token cost. A weighted split alone
@@ -414,19 +410,19 @@ Remove-Item alias.json
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
 [resources.bicep](../quickstart/infra/resources.bicep) for the gateway, `gpt-5-mini`, its default alias, and the
-`app-first-call` key. Then it deploys the research model in the same Foundry account and publishes the `chat` alias:
+alias-scoped runtime access. Then it deploys the research model in the same Foundry account and publishes the `chat` alias:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 85 lines</summary>
+<details><summary>Show all 107 lines</summary>
 
 ```bicep
 // Lab 27 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then deploys a research model in the same Foundry account and publishes
+// model, default alias, and alias-scoped caller access, then deploys a research model in the same Foundry account and publishes
 // the chat alias, which routes by request header (conditions) or keeps each session on one backend model (affinity).
-// The runtime API key is never an output.
+// No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -451,6 +447,13 @@ param researchModelVersion string = '2026-09-29'
 ])
 param routingMode string = 'conditions'
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -460,7 +463,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -469,6 +472,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -495,6 +499,20 @@ module routing 'conditional-alias.bicep' = {
     researchModelVersion: researchModelVersion
     aliasName: 'chat'
     routingMode: routingMode
+  }
+}
+
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: routing.outputs.aliasName
   }
 }
 
@@ -723,7 +741,7 @@ cd ~/aigateway/labs/27-conditional-routing &&
 azd env new aigw-lab27 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab27 deploys to eastus2"
 
-# Provision the resource group, the gateway, the Foundry account with both models, the chat alias, and the key
+# Provision the resource group, the gateway, the Foundry account with both models, the chat alias, and caller authorization
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -740,7 +758,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab27 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab27 deploys to eastus2" }
 
-# Provision the resource group, the gateway, the Foundry account with both models, the chat alias, and the key
+# Provision the resource group, the gateway, the Foundry account with both models, the chat alias, and caller authorization
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -751,10 +769,9 @@ For another region, pick one where AI Gateway and the `gpt-5-mini` and `gpt-6.1-
 values, with the defaults in `infra/main.parameters.json`: `ROUTING_MODE` (`conditions`), `RESEARCH_MODEL`
 (`gpt-6.1-sol`), and `RESEARCH_MODEL_VERSION` (`2026-09-29`).
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from azd's environment values, read the key from the
-gateway so that it never shows on screen, then print the alias's routing.
+Set the variables that the next sections and **Verify** use from azd's environment values, acquire a delegated Entra token without displaying it.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -770,10 +787,8 @@ export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 echo "📝 Alias $ALIAS routes between $GENERAL and $RESEARCH on gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 
 # Keep a jq filter that prints the alias's routing, then print it
 export ROUTES='.properties
@@ -800,10 +815,8 @@ $env:AI_GATEWAY_URL     = azd env get-value AI_GATEWAY_URL
 Write-Host "📝 Alias $ALIAS routes between $GENERAL and $RESEARCH on gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 
 # Define a function that prints the alias's routing, then print it
 function Show-Routes($alias) {
@@ -836,19 +849,19 @@ lab 02: `terraform apply` creates a new one, so it works on its own.
 
 `terraform/main.tf` creates the resource group `rg-<environment_name>` and calls the quick start's
 [resources module](../quickstart/terraform/resources) for the gateway, `gpt-5-mini`, its default alias, and the
-`app-first-call` key:
+alias-scoped runtime access:
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
-<details><summary>Show all 29 lines</summary>
+<details><summary>Show all 30 lines</summary>
 
 ```tf
 # Lab 27 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
 # default alias, and runtime API key, then deploys a research model in the same Foundry account (research-model.tf)
 # and publishes the chat alias, which routes by request header (conditions) or keeps each session on one backend
-# model (affinity) (conditional-alias.tf). The runtime API key is never an output.
+# model (affinity) (conditional-alias.tf). No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -864,7 +877,8 @@ resource "azurerm_resource_group" "rg" {
 
 # The quick start's module: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name
@@ -1072,7 +1086,7 @@ export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
 # Download the providers, then plan and apply the gateway, the Foundry account with both models, the chat alias,
-# and the key
+# and caller authorization
 terraform init &&
   terraform plan -out tfplan &&
   terraform apply tfplan &&
@@ -1092,7 +1106,7 @@ $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
 # Download the providers, then plan and apply the gateway, the Foundry account with both models, the chat alias,
-# and the key
+# and caller authorization
 terraform init
 if ($?) { terraform plan -out tfplan }
 if ($?) { terraform apply tfplan }
@@ -1104,10 +1118,9 @@ The configuration deploys to `eastus2`. For another region where AI Gateway and 
 models are available, as in [Find the available regions](../SETUP.md#find-the-available-regions), run
 `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from the Terraform outputs, read the key from the
-gateway so that it never shows on screen or lands in the Terraform state, then print the alias's routing.
+Set the variables that the next sections and **Verify** use from the Terraform outputs, acquire a delegated Entra token without displaying it.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1123,10 +1136,8 @@ export AI_GATEWAY_URL="$(terraform output -raw ai_gateway_url)"
 echo "📝 Alias $ALIAS routes between $GENERAL and $RESEARCH on gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 
 # Keep a jq filter that prints the alias's routing, then print it
 export ROUTES='.properties
@@ -1155,10 +1166,8 @@ $env:AI_GATEWAY_URL     = terraform output -raw ai_gateway_url
 Write-Host "📝 Alias $ALIAS routes between $GENERAL and $RESEARCH on gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the app-first-call key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 
 # Define a function that prints the alias's routing, then print it
 function Show-Routes($alias) {
@@ -1187,6 +1196,51 @@ The next sections run from the lab's folder, with `-chdir=terraform` for the `te
 
 </details> <!-- gh -->
 <!-- /tracks -->
+
+## Authorize the runtime caller
+
+Use Microsoft Entra ID. Grant **AI Gateway Models User on each alias this lab calls**, never a gateway-wide or workspace-wide runtime role.
+Run these commands after publishing the assets. The deployment tracks already grant these roles to their configured
+caller. Creating role assignments requires Owner, User Access Administrator, or Role Based Access Control Administrator.
+
+These commands authorize your interactive Azure CLI user. For an application or managed identity, use its object ID
+with principal type `ServicePrincipal` and request `https://ai.gateway.azure.com/.default` with a refreshing credential.
+The gateway's identity and its backend roles are separate from the caller's runtime roles.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+for alias in "$ALIAS"; do
+  az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$alias" -o none
+done
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the gateway ID.' }
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read your user object ID.' }
+foreach ($aliasName in @($ALIAS)) {
+  az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$aliasName" -o none
+  if ($LASTEXITCODE -ne 0) { throw 'Runtime role assignment failed.' }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not acquire a runtime token.' }
+```
+</details> <!-- gh -->
+
+A valid token without a role on the requested asset returns `403`. Allow time for a new assignment to propagate,
+then repeat the lab's allowed call and expect `200`. An unauthenticated call returns `401`; it does not test RBAC.
+Do not delete or broaden pre-existing assignments to make a test pass. SDK samples refresh tokens automatically.
+For raw commands, acquire a new token before repeating them after token expiry. Never print the token.
 
 ## Watch the conditions
 
@@ -1253,7 +1307,7 @@ capital R doesn't match. Foundry models also return the backend model in an `x-m
 # Send one research request to the alias, and print only the x-ms-served-model header of the response
 echo "✨ Backend model that served one research request to $ALIAS:"
 curl -sS -D - -o /dev/null "$AI_GATEWAY_URL/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -H "x-workload: research" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" -H "x-workload: research" \
   -d "{\"model\": \"$ALIAS\", \"max_completion_tokens\": 16, \"messages\": [{\"role\": \"user\", \"content\": \"Hi\"}]}" |
   grep -i "^x-ms-served-model"
 ```
@@ -1268,7 +1322,7 @@ $body = @{ model = $ALIAS; max_completion_tokens = 16; messages = @(@{ role = "u
 # Send it with the research header, and print only the x-ms-served-model header of the response
 Write-Host "✨ Backend model that served one research request to ${ALIAS}:"
 (Invoke-WebRequest -Method Post -Uri "$env:AI_GATEWAY_URL/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY"; "x-workload" = "research" } `
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN"; "x-workload" = "research" } `
   -ContentType "application/json" -Body $body).Headers["x-ms-served-model"]
 ```
 </details> <!-- gh -->
@@ -1585,7 +1639,7 @@ Write-Host "📊 Backend model of each request, per session"
 
 ## Clean up
 
-Keep the gateway, the runtime key, and `gpt-5-mini` from lab 02. Later labs use them. Remove what you added in
+Keep the gateway, the runtime identity, and `gpt-5-mini` from lab 02. Later labs use them. Remove what you added in
 this lab: the alias first, then the backend model, then the Foundry deployment.
 
 <!-- track: portal | Portal -->
@@ -1674,7 +1728,7 @@ terraform -chdir=terraform destroy -auto-approve &&
 </details> <!-- gh -->
 <!-- /tracks -->
 
-`azd down` and `terraform destroy` don't touch the gateway, key, and `gpt-5-mini` from lab 02, because the
+`azd down` and `terraform destroy` don't touch the gateway and `gpt-5-mini` from lab 02, because the
 Bicep + azd and Terraform tracks created their own gateways.
 
 ## Next steps

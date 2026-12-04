@@ -1,7 +1,7 @@
 # The app team's side of the hub and spoke: a Foundry resource and project, each with a system-assigned managed
 # identity, and the project's connection to the gateway, the same connection that Add consuming project creates on the
-# gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User on all of the gateway's
-# assets, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
+# gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User only on its model
+# alias, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
 # Foundry resource. Foundry shows the connected model as <connection name>/<alias>.
 locals {
   app_account_name     = "aigw${local.suffix}-apps"
@@ -90,10 +90,10 @@ resource "azapi_resource" "connection" {
   }
 }
 
-# 4. AI Gateway Models User for the project's identity on all of the gateway's assets: its default workspace.
+# 4. AI Gateway Models User for the project's identity on its model alias.
 resource "azurerm_role_assignment" "models_user" {
-  name                             = uuidv5("url", "${module.base.workspace_id}/${azurerm_cognitive_account_project.project.id}/${local.models_user_role_id}")
-  scope                            = module.base.workspace_id
+  name                             = uuidv5("url", "${module.base.workspace_id}/aliases/${module.base.alias_name}/${azurerm_cognitive_account_project.project.id}/${local.models_user_role_id}")
+  scope                            = "${module.base.workspace_id}/aliases/${module.base.alias_name}"
   role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${local.models_user_role_id}"
   principal_id                     = azurerm_cognitive_account_project.project.identity[0].principal_id
   principal_type                   = "ServicePrincipal"
