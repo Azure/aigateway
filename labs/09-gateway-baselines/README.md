@@ -7,12 +7,12 @@ duration: 25
 tracks: [portal, cli, iac, terraform]
 order: 9
 illustration: diagrams/policy-scopes.svg
-tags: [Gateway scope, baseline, tokenLimit, requestRateLimit, contentSafety, ipFilter, "403", policy as code, Terraform]
+tags: [Gateway scope, baseline, tokenLimit, requestRateLimit, contentSafety, ipFilter, "403", policy as code, Terraform, Entra ID]
 objectives:
   - Explain how Gateway scope policies and asset policies layer, and why any applicable policy can block a call
   - Apply a token limit, request rate limit, content safety, and IP filter baseline at Gateway scope
   - Keep the baseline in a reviewed policy file and apply it with a merge-safe script or with Terraform
-  - Verify the baseline from your own IP address and see a stricter model policy take effect on top of it
+  - Verify the baseline with an alias-authorized Entra principal and see a stricter model policy take effect on top of it
 prereqs:
   - 06-token-limits
   - 08-content-safety
@@ -35,7 +35,7 @@ prereqs:
 - Explain how Gateway scope policies and asset policies layer, and why any applicable policy can block a call
 - Apply a token limit, request rate limit, content safety, and IP filter baseline at Gateway scope
 - Keep the baseline in a reviewed policy file and apply it with a merge-safe script or with Terraform
-- Verify the baseline from your own IP address and see a stricter model policy take effect on top of it
+- Verify the baseline with an alias-authorized Entra principal and see a stricter model policy take effect on top of it
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/09-gateway-baselines/) with your own values filled in · 📁 [Lab files](infra/)
 
@@ -68,8 +68,8 @@ and keep tighter asset policies on top of it.
 
 - Complete [Throttle tokens per caller with token limits](../06-token-limits/README.md) and
   [Screen prompts and responses with content safety](../08-content-safety/README.md), including their
-  **Clean up** sections. You need a gateway, an imported model, a callable alias, and a runtime API key from
-  **Access** › **API keys**.
+  **Clean up** sections. You need a gateway, an imported model, a callable alias, and alias-scoped Microsoft Entra access from
+  **Access** › **Entra ID**.
 - Permission to change the gateway, for example **Contributor** on the resource group.
 - The public IP addresses or CIDR ranges your callers use. Once the IP filter is on, calls from anywhere else get
   `403`.
@@ -95,9 +95,8 @@ export AI_GATEWAY_MODEL="$(az aigateway model show -g "$RG" --gateway-name "$GAT
   -n "$MODEL" --query properties.deployment.modelName -o tsv)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 
-# Paste the runtime key you created in Access › API keys, without showing it: don't commit it or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 
 # Read the public IP address that this machine uses on the internet
 export MY_IP="$(curl -s https://api.ipify.org)"
@@ -127,9 +126,8 @@ $env:AI_GATEWAY_MODEL = az aigateway model show -g $RG --gateway-name $GATEWAY -
   -n $MODEL --query properties.deployment.modelName -o tsv
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 
-# Paste the runtime key you created in Access › API keys, without showing it: don't commit it or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 
 # Read the public IP address that this machine uses on the internet
 $env:MY_IP = Invoke-RestMethod https://api.ipify.org
@@ -406,7 +404,7 @@ contentSafety     resource
 
 > [!NOTE]
 > Run `az aigateway policy list` without `--query` to see each policy's settings. The token and request rate
-> limits have `"counterKey": ["identity"]`, which gives each API key or Entra caller its own counter. The CLI
+> limits have `"counterKey": ["identity"]`, which gives each authenticated Entra principal its own counter. The CLI
 > calls the management API version `2026-11-01`, like the Policy as code track, so it shows the request rate
 > limit as `"count": 600` and `"period": "minute"`: the service stores `--period-seconds 60` as `minute`. The
 > CLI stores the IP filter action as `"allow"` in lowercase, and the portal shows it as **Allow listed IPs only**.
@@ -805,10 +803,53 @@ the Azure CLI. To restore the file's values, run
 
 ## Verify
 
+<!-- steps -->
+
+### Authorize the called alias
+
+Call the model with your Microsoft Entra identity. An Owner, User Access Administrator, or Role Based Access
+Control Administrator grants **AI Gateway Models User** on this alias only. Contributor alone cannot grant it.
+Skip creation if your identity already has that exact role assignment; preserve pre-existing assignments.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIAS_SCOPE="$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL"
+LAB_ROLE_ID=""
+if [ "$(az role assignment list --scope "$ALIAS_SCOPE" --query "[?principalId=='$CALLER_ID' && roleDefinitionName=='AI Gateway Models User'] | length(@)" -o tsv)" = "0" ]; then
+  LAB_ROLE_ID="$(az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$ALIAS_SCOPE" --query id -o tsv)"
+fi
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+$ALIAS_SCOPE = "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL"
+$LAB_ROLE_ID = $null
+$existing = az role assignment list --scope $ALIAS_SCOPE --query "[?principalId=='$CALLER_ID' && roleDefinitionName=='AI Gateway Models User'] | length(@)" -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Could not check the alias role assignments." }
+if ($existing -eq "0") {
+  $LAB_ROLE_ID = az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope $ALIAS_SCOPE --query id -o tsv
+  if ($LASTEXITCODE -ne 0) { throw "Could not authorize the alias." }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Could not acquire the runtime token." }
+```
+</details> <!-- gh -->
+
+Allow a few minutes for a new grant to propagate. A valid token without the alias role returns `403`;
+a missing, invalid, or expired token returns `401`. Refresh `AI_GATEWAY_TOKEN` before expiry.
+
 Check that the baseline covers your model and MCP servers, that your own calls still pass, and that a tighter
 asset policy still takes effect on top of it.
-
-<!-- steps -->
 
 ### Review the baseline in the portal
 
@@ -983,6 +1024,25 @@ If you configured Application Insights in [Monitor usage, cost, and traces](../1
 
 ## Clean up
 
+Remove only a role assignment created by **Authorize the called alias**. Deployment-owned assignments are removed
+with their alias/resource group. Do not remove existing grants.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+if [ -n "${LAB_ROLE_ID:-}" ]; then az role assignment delete --ids "$LAB_ROLE_ID"; fi
+unset AI_GATEWAY_TOKEN
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+if ($LAB_ROLE_ID) { az role assignment delete --ids $LAB_ROLE_ID }
+Remove-Item Env:AI_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
+</details> <!-- gh -->
+
 Remove the baseline before you continue, especially the IP filter: later labs call the gateway from hosted
 agents and other networks, which would get `403`. In your own environment, you can keep the other three
 policies and replace the IP filter with your organization's egress ranges.
@@ -1118,7 +1178,7 @@ if ($?) { Write-Host "🚮 Terraform no longer tracks the baseline" }
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep the gateway, model, and key. The next labs reuse them.
+Keep the gateway, model, and alias-scoped role. The next labs reuse them.
 
 ## Next steps
 

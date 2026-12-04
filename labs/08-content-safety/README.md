@@ -7,13 +7,13 @@ duration: 20
 tracks: [portal, cli, rest, iac, terraform]
 order: 8
 illustration: diagrams/request-lifecycle.svg
-tags: [contentSafety, Azure AI Content Safety, responsible AI, severity threshold, "400", content filter, Terraform]
+tags: [contentSafety, Azure AI Content Safety, responsible AI, severity threshold, "400", content filter, Terraform, Entra ID]
 objectives:
   - Explain how content safety severity thresholds decide what the gateway blocks
   - Add a content safety policy to a model in the portal, with the Azure CLI, or with the REST API
   - Override the threshold for one category without changing the others
   - Publish a screened alias with Bicep and azd or with Terraform, without touching existing clients
-  - Test the policy with benign prompts and tell a gateway block from a Foundry content filter result
+  - Test the policy with an alias-authorized Entra principal and distinguish a gateway block from a Foundry content filter
 prereqs:
   - 02-first-model-call
 -->
@@ -36,7 +36,7 @@ prereqs:
 - Add a content safety policy to a model in the portal, with the Azure CLI, or with the REST API
 - Override the threshold for one category without changing the others
 - Publish a screened alias with Bicep and azd or with Terraform, without touching existing clients
-- Test the policy with benign prompts and tell a gateway block from a Foundry content filter result
+- Test the policy with an alias-authorized Entra principal and distinguish a gateway block from a Foundry content filter
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/08-content-safety/) with your own values filled in · 📁 [Lab files](infra/)
 
@@ -68,10 +68,10 @@ gateway, tune it per category, and see what a blocked call looks like to a clien
 
 > [!TIP]
 > On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, model, and
-> key, so you can skip this section. You need only the one-time setup above.
+> alias-scoped role assignment, so you can skip this section. You need only the one-time setup above.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need a
-  gateway, an imported model, a callable alias, and a runtime API key from **Access** › **API keys**.
+  gateway, an imported model, a callable alias, and a Microsoft Entra identity authorized on the alias.
 - Permission to change the gateway, for example **Contributor** on the resource group.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/08-content-safety`.
 
@@ -95,9 +95,8 @@ export AI_GATEWAY_MODEL="$(az aigateway model show -g "$RG" --gateway-name "$GAT
   -n "$MODEL" --query properties.deployment.modelName -o tsv)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 
-# Paste the runtime key you created in Access › API keys, without showing it: don't commit it or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
@@ -119,9 +118,8 @@ $env:AI_GATEWAY_MODEL = az aigateway model show -g $RG --gateway-name $GATEWAY -
   -n $MODEL --query properties.deployment.modelName -o tsv
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 
-# Paste the runtime key you created in Access › API keys, without showing it: don't commit it or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 ```
 </details> <!-- gh -->
 
@@ -325,6 +323,17 @@ echo "🔐 Policies on $MODEL:"
 az rest --method get --url "$URL" --query properties.policies
 ```
 
+```powershell title="PowerShell"
+# Read your subscription ID, and build the management URL of your model, which holds its policies
+$SUB = az account show --query id -o tsv
+$URL = "https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.ApiManagement/aigateways/$GATEWAY/workspaces/default/modelProviders/$PROVIDER/models/$MODEL?api-version=2026-11-01"
+Write-Host "🆔 Subscription: $SUB"
+
+# Read the model's current policies, so that you know what the merge must keep
+Write-Host "🔐 Policies on ${MODEL}:"
+az rest --method get --url "$URL" --query properties.policies
+```
+
 ### Replace the content safety policy and keep everything else
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -390,19 +399,18 @@ The policy is one `contentSafety` object with a threshold for each category: `ha
 ### Review the templates
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
-[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key. Then it calls `infra/safe-alias.bicep` with the four thresholds:
+[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, and its default alias.
+It then calls `infra/safe-alias.bicep` with the four thresholds and grants Models User only on that alias:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 73 lines</summary>
+<details><summary>Show all 93 lines</summary>
 
 ```bicep
 // Lab 08 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then a second alias for the same model with a content safety policy.
-// The runtime API key is never an output.
+// model, default alias, and Microsoft Entra runtime access, then a second alias for the same model with a content safety policy.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -430,6 +438,12 @@ param sexualSeverity string = 'Medium'
 @allowed([ 'Low', 'Medium', 'High', 'None' ])
 param violenceSeverity string = 'Low'
 
+@description('Object ID of the runtime caller. azd supplies AZURE_PRINCIPAL_ID.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -439,7 +453,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -448,6 +462,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -473,6 +488,20 @@ output AI_GATEWAY_PROVIDER string = base.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = base.outputs.modelName
 output AI_GATEWAY_MODEL string = safeAlias.outputs.aliasName
 output FOUNDRY_ACCOUNT_NAME string = base.outputs.foundryName
+
+module runtimeRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'aigw-runtime-role'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: safeAlias.outputs.aliasName
+  }
+}
+output AI_GATEWAY_ROLE_ASSIGNMENT_ID string = runtimeRole.outputs.roleAssignmentId
 ```
 
 </details>
@@ -589,7 +618,7 @@ cd ~/aigateway/labs/08-content-safety &&
 azd env new aigw-lab08 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab08 deploys to eastus2"
 
-# Provision the gateway, the Foundry model, the key, and the screened alias
+# Provision the gateway, the Foundry model, the alias-scoped role, and the screened alias
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -606,7 +635,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab08 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab08 deploys to eastus2" }
 
-# Provision the gateway, the Foundry model, the key, and the screened alias
+# Provision the gateway, the Foundry model, the alias-scoped role, and the screened alias
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -615,9 +644,9 @@ if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)
 For another region, pick one where AI Gateway and the `gpt-5-mini` model are available, as in [Find the available
 regions](../SETUP.md#find-the-available-regions).
 
-### Read the outputs and the key
+### Read the outputs and get a token
 
-Set the variables that **Verify** uses from azd's environment values, and read the key from the gateway, so that it
+Set the variables that **Verify** uses from azd's environment values, and get a Microsoft Entra token. The token
 never shows on screen.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -633,11 +662,9 @@ export MODEL="$(azd env get-value AI_GATEWAY_BACKEND_MODEL)"
 export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 export AI_GATEWAY_MODEL="$(azd env get-value AI_GATEWAY_MODEL)"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 ```
 </details> <!-- gh -->
@@ -656,11 +683,9 @@ $env:AI_GATEWAY_URL     = azd env get-value AI_GATEWAY_URL
 $env:AI_GATEWAY_MODEL   = azd env get-value AI_GATEWAY_MODEL
 $GATEWAY_ID             = azd env get-value AI_GATEWAY_ID
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 ```
 </details> <!-- gh -->
@@ -692,16 +717,18 @@ model and carries the content safety policy, rather than redeclaring a model tha
 
 `terraform/main.tf` creates the resource group `rg-<environment_name>` and calls the quick start's
 [resources module](../quickstart/terraform/resources) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key:
+alias-scoped runtime role:
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
+<details><summary>Show all 35 lines</summary>
+
 ```tf
 # Lab 08 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then a second alias for the same model with a content safety policy
-# (safe-alias.tf). The runtime API key is never an output.
+# default alias, and Microsoft Entra runtime access, then a second alias for the same model with a content safety policy
+# (safe-alias.tf). Callers authenticate with Microsoft Entra ID.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -715,7 +742,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and no runtime key.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -726,8 +753,17 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
+}
+
+resource "azurerm_role_assignment" "runtime" {
+  scope                = azapi_resource.safe_alias.id
+  role_definition_name = "AI Gateway Models User"
+  principal_id         = data.azapi_client_config.current.object_id
 }
 ```
+
+</details>
 <!-- gh:end -->
 
 `terraform/safe-alias.tf` adds the alias with the `azapi` provider, which sends the AI Gateway API version,
@@ -786,7 +822,7 @@ cd ~/aigateway/labs/08-content-safety/terraform &&
 export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
-# Download the providers, then plan and apply the gateway, the Foundry model, the key, and the screened alias
+# Download the providers, then plan and apply the gateway, the Foundry model, the alias-scoped role, and the screened alias
 terraform init &&
   terraform plan -out tfplan &&
   terraform apply tfplan &&
@@ -805,7 +841,7 @@ if ($?) { Write-Host "📂 Terraform folder: $(Get-Location)" }
 $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
-# Download the providers, then plan and apply the gateway, the Foundry model, the key, and the screened alias
+# Download the providers, then plan and apply the gateway, the Foundry model, the alias-scoped role, and the screened alias
 terraform init
 if ($?) { terraform plan -out tfplan }
 if ($?) { terraform apply tfplan }
@@ -817,9 +853,9 @@ The configuration deploys to `eastus2`. For another region where AI Gateway and 
 available, as in [Find the available regions](../SETUP.md#find-the-available-regions), run
 `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs and get a token
 
-Set the variables that **Verify** uses from the Terraform outputs, and read the key from the gateway, so that it
+Set the variables that **Verify** uses from the Terraform outputs, and get a Microsoft Entra token. The token
 never shows on screen or lands in the Terraform state.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -835,11 +871,9 @@ export MODEL="$(terraform output -raw ai_gateway_backend_model)"
 export AI_GATEWAY_URL="$(terraform output -raw ai_gateway_url)"
 export AI_GATEWAY_MODEL="$(terraform output -raw ai_gateway_model)"
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(terraform output -raw ai_gateway_id)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 # Move back to the lab's folder, which holds the scripts
 cd .. && echo "📂 Lab folder: $(pwd)"
@@ -860,11 +894,9 @@ $env:AI_GATEWAY_URL     = terraform output -raw ai_gateway_url
 $env:AI_GATEWAY_MODEL   = terraform output -raw ai_gateway_model
 $GATEWAY_ID             = terraform output -raw ai_gateway_id
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 # Move back to the lab's folder, which holds the scripts
 Set-Location ..
@@ -873,7 +905,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 10 added, 0 changed, 0 destroyed.`, and the output
+> `terraform apply` ended with `Apply complete!`, and the output
 > shows `🔖 Model alias: gpt-5-mini-safe`.
 > `az aigateway model-alias show -g "$RG" --gateway-name "$GATEWAY" -n "$AI_GATEWAY_MODEL" --query properties.policies`
 > returns one `contentSafety` entry with `"violenceSeverity": "Low"`, `"Medium"` for the other three categories,
@@ -892,10 +924,53 @@ the plan: only the alias changes. **Verify** relaxes Violence this way.
 
 ## Verify
 
+<!-- steps -->
+
+### Authorize the called alias
+
+Call the model with your Microsoft Entra identity. An Owner, User Access Administrator, or Role Based Access
+Control Administrator grants **AI Gateway Models User** on this alias only. Contributor alone cannot grant it.
+Skip creation if your identity already has that exact role assignment; preserve pre-existing assignments.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIAS_SCOPE="$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL"
+LAB_ROLE_ID=""
+if [ "$(az role assignment list --scope "$ALIAS_SCOPE" --query "[?principalId=='$CALLER_ID' && roleDefinitionName=='AI Gateway Models User'] | length(@)" -o tsv)" = "0" ]; then
+  LAB_ROLE_ID="$(az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$ALIAS_SCOPE" --query id -o tsv)"
+fi
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+$ALIAS_SCOPE = "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL"
+$LAB_ROLE_ID = $null
+$existing = az role assignment list --scope $ALIAS_SCOPE --query "[?principalId=='$CALLER_ID' && roleDefinitionName=='AI Gateway Models User'] | length(@)" -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Could not check the alias role assignments." }
+if ($existing -eq "0") {
+  $LAB_ROLE_ID = az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope $ALIAS_SCOPE --query id -o tsv
+  if ($LASTEXITCODE -ne 0) { throw "Could not authorize the alias." }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Could not acquire the runtime token." }
+```
+</details> <!-- gh -->
+
+Allow a few minutes for a new grant to propagate. A valid token without the alias role returns `403`;
+a missing, invalid, or expired token returns `401`. Refresh `AI_GATEWAY_TOKEN` before expiry.
+
 Test the policy with **benign prompts only**. You don't need harmful content to see how the gateway behaves,
 and you should never write it to test a filter.
-
-<!-- steps -->
 
 ### Run the test prompts
 
@@ -1058,6 +1133,25 @@ If you configured Application Insights in [Monitor usage, cost, and traces](../1
 
 ## Clean up
 
+Remove only a role assignment created by **Authorize the called alias**. Deployment-owned assignments are removed
+with their alias/resource group. Do not remove existing grants.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+if [ -n "${LAB_ROLE_ID:-}" ]; then az role assignment delete --ids "$LAB_ROLE_ID"; fi
+unset AI_GATEWAY_TOKEN
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+if ($LAB_ROLE_ID) { az role assignment delete --ids $LAB_ROLE_ID }
+Remove-Item Env:AI_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
+</details> <!-- gh -->
+
 A **Strict** threshold can block legitimate traffic. Remove the model policy before you continue. The next
 lab sets a gateway-wide baseline instead.
 
@@ -1157,6 +1251,12 @@ azd down --purge --force &&
   echo "🚮 Everything that azd up created is deleted"
 ```
 
+```powershell title="PowerShell"
+# Delete the resource group and purge the soft-deleted Foundry account, without prompts
+azd down --purge --force
+  Write-Host "🚮 Everything that azd up created is deleted"
+```
+
 </details> <!-- gh -->
 <!-- track: terraform | Terraform -->
 <details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
@@ -1173,10 +1273,16 @@ terraform -chdir=terraform destroy -auto-approve &&
   echo "🚮 Everything that terraform apply created is deleted"
 ```
 
+```powershell title="PowerShell"
+# Delete everything that terraform apply created, and purge the soft-deleted Foundry account
+terraform -chdir=terraform destroy -auto-approve
+  Write-Host "🚮 Everything that terraform apply created is deleted"
+```
+
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep the gateway, model, and key from lab 02: the next labs reuse them. `azd down` and `terraform destroy` don't
+Keep the gateway, model, and alias-scoped role from lab 02: the next labs reuse them. `azd down` and `terraform destroy` don't
 touch them, because the Bicep + azd and Terraform tracks created their own gateways.
 
 ## Next steps

@@ -191,20 +191,23 @@ lab. Follow [lab 06](06-token-limits/) and the quick start:
   resources with `take(uniqueString(subscription().id, environmentName, location), 6)`, tags them with
   `azd-env-name`, and creates the resource group `rg-<environment>`.
 - Reuse a base module rather than copying resources: [`quickstart/infra/resources.bicep`](quickstart/infra/resources.bicep)
-  for a gateway with the `foundry-models` provider, the `gpt-5-mini` alias, and the `app-first-call` key, or
+  for a gateway with the `foundry-models` provider and the `gpt-5-mini` alias (it creates no runtime credential
+  unless a dedicated key lab sets `createApiKey`), or
   [lab 01's `gateway.bicep`](01-provision-gateway/infra/gateway.bicep) for a gateway alone. Keep the parameters of
   shared modules backward compatible, because other labs and the notebooks call them.
 - Name outputs the same way in every lab: `AZURE_RESOURCE_GROUP`, `AI_GATEWAY_NAME`, `AI_GATEWAY_ID`,
   `AI_GATEWAY_URL`, `AI_GATEWAY_PROVIDER`, `AI_GATEWAY_BACKEND_MODEL`, `AI_GATEWAY_MODEL`, and
   `FOUNDRY_ACCOUNT_NAME`, plus the lab's own in `UPPER_SNAKE_CASE`. The track reads them with
-  `azd env get-value` into the variables that the lab's **Verify** section uses, and reads the key with
-  `az aigateway api-key list-secrets`.
+  `azd env get-value` into the variables that the lab's **Verify** section uses, grants **AI Gateway Models User**
+  only on each alias the lab calls, and gets a delegated token with `az account get-access-token --scope
+  https://ai.gateway.azure.com/Data.All --query accessToken -o tsv`. Only dedicated key labs, such as lab 10, read a
+  key with `az aigateway api-key list-secrets`.
 - To change a setting, the reader runs `azd env set <VAR> <value>` and `azd provision`. azd converts the value to
   the parameter's type, including integers and JSON arrays such as `'["ipAddress"]'`. Feed secrets to `@secure()`
   parameters the same way, and the signed-in user's object ID with `${AZURE_PRINCIPAL_ID}`.
 - The track's sections are **Review the templates** (with `<!-- include: -->`), **Deploy with azd up** (`cd` into the
-  lab folder, `azd env new aigw-labNN --location eastus2 --subscription …`, then `azd up`), and **Read the outputs and
-  the key**. Its **Clean up** section runs `azd down --purge --force`, which deletes the resource group and purges the
+  lab folder, `azd env new aigw-labNN --location eastus2 --subscription …`, then `azd up`), and **Read the outputs**
+  (**Read the outputs and the key** in dedicated key labs). Its **Clean up** section runs `azd down --purge --force`, which deletes the resource group and purges the
   Foundry account. Add a `[!TIP]` to **Before you begin** saying the track needs no earlier lab.
 - The track's label is **Bicep + azd**. The site shows the label of the lab's first `iac` marker instead when a lab
   uses another one, such as **Policy as code** in lab 09 or **Bicep** in lab 21.
@@ -232,8 +235,9 @@ Every lab that deploys Azure resources also gets a **Terraform** track (`<!-- tr
 - Name resources with `substr(sha1("<subscription>/<environment_name>/<location>"), 0, 6)` and tag them with
   `environment-name`. The default `environment_name` ends in `-tf`, so the resource group doesn't collide with the
   lab's azd environment.
-- Never output a secret. The track reads the runtime key with `az aigateway api-key list-secrets --ids
-  "$(terraform output -raw ai_gateway_id)/apiKeys/<key>"`, so it stays out of the state file. To send a secret,
+- Never output a secret. The track gets a delegated Entra token after it applies, so no runtime credential is in
+  the state file. Dedicated key labs read the key with `az aigateway api-key list-secrets --ids
+  "$(terraform output -raw ai_gateway_id)/apiKeys/<key>"` for the same reason. To send a secret,
   such as a model provider's key, use a write-only argument (`sensitive_body`) and an `ephemeral` variable, which
   need Terraform 1.11 or later: set `required_version` in the file that uses them, as lab 31 does.
 - `azapi_resource` compares only the keys in `body`, so dropping a key (for example with `merge()`) never shows a
@@ -245,11 +249,12 @@ Every lab that deploys Azure resources also gets a **Terraform** track (`<!-- tr
   pins the versions.
 - The track's sections are **Review the configuration** (with `<!-- include: terraform/main.tf -->`), **Deploy
   with terraform apply** (`cd ~/aigateway/labs/<lab>/terraform`, set `ARM_SUBSCRIPTION_ID`, then `terraform init`,
-  `terraform plan -out tfplan`, and `terraform apply tfplan`), and **Read the outputs and the key**. To change a
+  `terraform plan -out tfplan`, and `terraform apply tfplan`), and **Read the outputs** (**Read the outputs and the
+  key** in dedicated key labs). To change a
   setting, the reader passes `-var name=value` to `terraform plan` and applies again. Its **Clean up** section runs
   `terraform destroy -auto-approve`.
 - When **Verify** or a later step runs a script or sample from the lab's folder (`./infra/…`, `python infra/…`),
-  end **Read the outputs and the key** with `cd ..` (PowerShell: `Set-Location ..`), and run every later
+  end **Read the outputs** with `cd ..` (PowerShell: `Set-Location ..`), and run every later
   `terraform` command with `-chdir=terraform`, as labs 02 and 06 do. When a step moves elsewhere, such as a
   sample app's folder, the next `terraform` command starts with `cd ~/aigateway/labs/<lab>/terraform`. The build warns when a lab has a `terraform/` folder but no Terraform track,
   or the reverse, or when the track never moves into the folder or never runs `terraform destroy`.
@@ -613,6 +618,15 @@ tracks can't drift apart. It keeps its cells short by importing [`shared/utils.p
 - `lab.require`, `lab.delete`, `lab.api_key`, `utils.retry`, `utils.wait_for_status`, and the `mcp_*` helpers cover
   the reads, clean-up, and waits around a deployment. Put a new helper in `utils.py` when more than one notebook
   needs it.
+- Use `lab.authorize(alias="<alias-resource-name>")` or `lab.authorize(server="<server-resource-name>")` after
+  publishing an asset. It grants the signed-in identity **AI Gateway Models User** or **AI Gateway Tools User**
+  on that asset, reusing an existing exact assignment. It returns `(assignment_id, created)`; preserve the
+  `created` flag across reruns and delete only a grant the notebook created.
+- Pass `lab.runtime_token` as the OpenAI SDK's `api_key` callback. It caches and refreshes a delegated
+  gateway token without creating or reading a runtime key. For raw MCP calls, pass it to
+  `utils.mcp_session(url, lab.runtime_token)` and set `token_provider=lab.runtime_token` on every
+  `utils.mcp_request`. The session's protocol and session-ID headers stay intact while each request gets a
+  current token. Keep `lab.api_key` only in dedicated, Owner-enabled key-client exercises.
 
 Notebooks show results as branded cards, never as `print` output. [`shared/brand.py`](shared/brand.py) renders
 HTML with the site's colors and fonts, follows the light or dark theme of VS Code and JupyterLab, and falls back to

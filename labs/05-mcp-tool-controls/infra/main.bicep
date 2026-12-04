@@ -1,6 +1,5 @@
 // Lab 05 with azd: "azd up" creates the resource group rg-<environment name>, a gateway with lab 01's template, then
-// the learn MCP server with its tool controls and request rate limit, and the runtime API key app-first-call.
-// The runtime API key is never an output.
+// the learn MCP server with its tool controls and request rate limit.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -75,7 +74,6 @@ module toolServer 'controlled-tool-server.bicep' = {
     callsPerPeriod: callsPerPeriod
     periodSeconds: periodSeconds
     counterKey: counterKey
-    apiKeyName: 'app-first-call'
   }
 }
 

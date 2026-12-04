@@ -23,7 +23,7 @@ param allowedTokens int = 1000
 @allowed([ 'minute', 'hour', 'day' ])
 param period string = 'minute'
 
-@description('Who gets a token counter: identity (each API key or Entra principal), ipAddress (each client IP address), or both.')
+@description('Who gets a token counter: identity (each authenticated Entra principal), ipAddress (each client IP address), or both.')
 @allowed([ 'identity', 'ipAddress' ])
 param counterKey array = [ 'identity' ]
 

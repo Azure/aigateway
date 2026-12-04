@@ -1,6 +1,5 @@
 // Lab 04 with azd: "azd up" creates the resource group rg-<environment name>, a gateway with lab 01's template, then
-// the learn MCP server that federates the public Microsoft Learn MCP server, and the runtime API key app-first-call.
-// The runtime API key is never an output.
+// the learn MCP server that federates the public Microsoft Learn MCP server.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -47,7 +46,6 @@ module toolServer 'tool-server.bicep' = {
     namespace: 'learn'
     secondNamespace: secondNamespace
     supportedVersions: supportedVersions
-    apiKeyName: 'app-first-call'
   }
 }
 
