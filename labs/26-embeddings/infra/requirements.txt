@@ -1,1 +1,3 @@
 openai>=3.63.0,<4
+azure-identity>=1.19.0
+requests>=2.32.0

@@ -544,7 +544,7 @@ identity and refreshes the delegated token before it expires. Run `az login`, th
 cd infra
 uv pip install -r requirements.txt
 # Alternate: python -m pip install -r requirements.txt
-echo "📦 The OpenAI SDK is installed"
+echo "📦 The OpenAI SDK and Azure Identity are installed"
 ```
 </details> <!-- gh -->
 

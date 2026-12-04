@@ -1244,9 +1244,9 @@ The sample reads `AI_GATEWAY_URL` and `AI_GATEWAY_MODEL` from the environment. R
 commands from the lab folder.
 
 ```bash title="Python"
-# Install the sample's requirements: the TypeSafe SDK
+# Install the sample's requirements: the TypeSafe SDK, azure-identity, and requests
 uv pip install -r infra/requirements.txt &&
-  echo "📦 The TypeSafe SDK is installed"
+  echo "📦 The TypeSafe SDK and Azure Identity are installed"
 # Alternate: python -m pip install -r infra/requirements.txt
 ```
 

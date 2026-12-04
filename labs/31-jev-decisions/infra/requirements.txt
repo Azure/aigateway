@@ -1,2 +1,4 @@
 typesafe-sdk>=0.7.6
 httpx2>=2.0.0,<3
+azure-identity>=1.19.0
+requests>=2.32.0

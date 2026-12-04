@@ -1145,9 +1145,9 @@ The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, and `AI_GATEWA
 Run the commands from the lab folder.
 
 ```bash title="Python"
-# Install the samples' requirements: the openai package
+# Install the samples' requirements: the openai, azure-identity, and requests packages
 uv pip install -r infra/requirements.txt &&
-  echo "📦 The OpenAI SDK is installed"
+  echo "📦 The OpenAI SDK and Azure Identity are installed"
 # Alternate: python -m pip install -r infra/requirements.txt
 ```
 
@@ -1377,9 +1377,9 @@ print(f"Tokens:   {completion.usage.total_tokens} with {chat_model}" if completi
 ### Ask a question
 
 ```bash title="Bash or PowerShell"
-# Install the openai package that the app uses, if you haven't on the Code track
+# Install the app's requirements, if you haven't on the Code track
 uv pip install -r infra/requirements.txt &&
-  echo "📦 The OpenAI SDK is installed"
+  echo "📦 The OpenAI SDK and Azure Identity are installed"
 # Alternate: python -m pip install -r infra/requirements.txt
 
 # Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
