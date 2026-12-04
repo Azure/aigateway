@@ -209,7 +209,8 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   - Auto model selection (preview): `autoModelSelection.{objective: Balanced|Cost|Quality,
     allowedRequestOverrides}`, `backendModels[].selectorModelName` (the unversioned model the deployment serves),
     and `selectionOrder`. Callers send `auto_model_selection: {objective, models}` only when the alias allows it.
-    `x-ms-served-model`, `x-ms-model-router-model`, and `x-ms-model-router-mode` show the choice.
+    `x-ms-served-model` and `x-ms-model-router-model` show the chosen model, and `x-ms-model-router-mode` shows the
+    objective that applied. The objective is a preference, not a model assignment, so the served model doesn't prove it.
 - Agent hooks (preview) attach only to MCP servers, at `preToolCall` and `postToolCall`, with an HTTPS
   `endpoint.url` and a managed identity audience. The gateway POSTs an Agent Hooks v0.1 `AgentContext` for each
   `tools/call` and expects `{"decision":"allow"|"deny","reason":"…"}`. A deny reaches the caller as HTTP `200` with
