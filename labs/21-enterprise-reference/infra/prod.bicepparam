@@ -12,10 +12,7 @@ param tokensPerMinutePerCaller = 50000
 param contentSafetySeverity = 'Medium'
 param aliasName = 'chat'
 
-param appNames = [
-  'web-chat'
-  'batch-jobs'
-]
+param appNames = []
 
 param modelUsers = [
   // {
@@ -36,3 +33,6 @@ param logRetentionInDays = 90
 param tags = {
   costCenter: 'platform'
 }
+
+param principalType = readEnvironmentVariable('AZURE_PRINCIPAL_TYPE', 'User')
+param smokePrincipalId = readEnvironmentVariable('AZURE_SMOKE_PRINCIPAL_ID', '')

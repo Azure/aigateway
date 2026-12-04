@@ -14,6 +14,10 @@ param aiServicesName string
 @description('Optional Microsoft Entra object ID of a developer who gets data-plane access to the account. Leave empty in production.')
 param principalId string = ''
 
+@description('Type of the optional developer principal.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
+
 @description('Model deployments: objects with deploymentName, modelName, modelFormat, modelVersion, skuName, and capacity.')
 param modelDeployments array
 
@@ -66,7 +70,7 @@ resource cognitiveServicesContributorAssignmentUser 'Microsoft.Authorization/rol
   name: guid(aiServices.id, cognitiveServicesContributorRoleDefinitionId, principalId)
   properties: {
     principalId: principalId
-    principalType: 'User'
+    principalType: principalType
     roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', cognitiveServicesContributorRoleDefinitionId)
   }
 }
@@ -76,7 +80,7 @@ resource cognitiveServicesOpenAIUserAssignmentUser 'Microsoft.Authorization/role
   name: guid(aiServices.id, cognitiveServicesOpenAIUserRoleDefinitionId, principalId)
   properties: {
     principalId: principalId
-    principalType: 'User'
+    principalType: principalType
     roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', cognitiveServicesOpenAIUserRoleDefinitionId)
   }
 }
@@ -86,7 +90,7 @@ resource cognitiveServicesUserAssignmentUser 'Microsoft.Authorization/roleAssign
   name: guid(aiServices.id, cognitiveServicesUserRoleDefinitionId, principalId)
   properties: {
     principalId: principalId
-    principalType: 'User'
+    principalType: principalType
     roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', cognitiveServicesUserRoleDefinitionId)
   }
 }

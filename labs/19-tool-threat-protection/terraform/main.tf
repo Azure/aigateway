@@ -1,6 +1,6 @@
 # Lab 19 with Terraform: creates the resource group rg-<environment_name>, a gateway with lab 01's module, then the
 # learn MCP server, the AI Gateway Tools User role on it for the signed-in user, and the runtime API key
-# app-first-call (tool-server.tf). The tool threat protection stages are off until you turn them on with -var.
+# server-scoped caller access (tool-server.tf). The tool threat protection stages are off until you turn them on with -var.
 # The runtime API key is never an output.
 data "azapi_client_config" "current" {}
 

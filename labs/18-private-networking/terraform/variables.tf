@@ -26,3 +26,19 @@ variable "gateway_private_endpoint" {
   type        = bool
   default     = false
 }
+
+variable "principal_type" {
+  description = "Runtime caller type: User, Group, or ServicePrincipal."
+  type        = string
+  default     = "User"
+  validation {
+    condition     = contains(["User", "Group", "ServicePrincipal"], var.principal_type)
+    error_message = "Use User, Group, or ServicePrincipal."
+  }
+}
+
+variable "principal_id" {
+  description = "Object ID of the runtime caller. Defaults to the current Terraform identity."
+  type        = string
+  default     = null
+}

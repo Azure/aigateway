@@ -3,7 +3,7 @@
 # short, which doesn't change which model serves it.
 # Usage: ./infra/route-prompts.ps1 [-Alias auto] [-Objective Balanced|Cost|Quality]
 #   -Objective: optional, sent as a per-request override that the alias must allow.
-# Needs $env:AI_GATEWAY_URL and $env:AI_GATEWAY_API_KEY, and PowerShell 7 or later.
+# Sign in with az login; this script acquires a delegated token.
 param(
   [string]$Alias = 'auto',
   [ValidateSet('', 'Balanced', 'Cost', 'Quality')]
@@ -11,11 +11,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a gateway runtime API key' }
+function Get-GatewayToken {
+  $token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+  if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not acquire a delegated gateway token.' }
+  $token
+}
 
 $url = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions"
 $prompts = Get-Content -Raw (Join-Path $PSScriptRoot 'prompts.json') | ConvertFrom-Json
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" }
+$headers = @{}
 
 $how = if ($Objective) { "the $Objective objective" } else { "the alias's objective" }
 Write-Host "Sending $($prompts.Count) prompts with `"model`": `"$Alias`" and $how"
@@ -34,6 +38,7 @@ $rows = foreach ($p in $prompts) {
 
   # Retries a throttled (429) or busy (503) call after the time the gateway asks for.
   for ($attempt = 1; $attempt -le 5; $attempt++) {
+    $headers.Authorization = "Bearer $(Get-GatewayToken)"
     $r = Invoke-WebRequest -Uri $url -Method Post -Headers $headers -ContentType 'application/json' -Body $json `
       -SkipHttpErrorCheck
     if (($r.StatusCode -ne 429 -and $r.StatusCode -ne 503) -or $attempt -eq 5) { break }

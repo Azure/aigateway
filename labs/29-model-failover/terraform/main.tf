@@ -1,8 +1,7 @@
 # Lab 29 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key. Then it adds a tiny primary deployment and a backup deployment in the same
+# default alias, and managed identity. Then it adds a tiny primary deployment and a backup deployment in the same
 # Foundry account (deployments.tf), and publishes the chat-failover alias (failover-alias.tf), which prefers the
-# primary and, with failover = "on", fails over to the backup when the primary returns 429. The runtime API key is
-# never an output.
+# primary and, with failover = "on", fails over to the backup when the primary returns 429. No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -18,7 +17,8 @@ resource "azurerm_resource_group" "rg" {
 
 # The quick start's module: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name

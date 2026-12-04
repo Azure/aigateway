@@ -1,8 +1,7 @@
 # Publishes TypeSafe's Jev decision model on the gateway: a Custom model provider that calls the TypeSafe API with
 # your TypeSafe key, the Jev model with the System One endpoint, the ticket-triage alias with a request rate limit for
-# each caller, and a runtime API key for the triage app. The TypeSafe key goes in sensitive_body, a write-only
-# argument: the gateway stores it, and Terraform never saves it. Read the runtime key with
-# az aigateway api-key list-secrets.
+# each caller, and alias-scoped Entra access for the triage app. The TypeSafe key goes in sensitive_body, a write-only
+# argument: the gateway stores it, and Terraform never saves it.
 
 # Write-only arguments, such as sensitive_body, need Terraform 1.11 or later.
 terraform {
@@ -107,17 +106,12 @@ resource "azapi_resource" "alias" {
   schema_validation_enabled = false
 }
 
-# 4. A runtime API key for the triage app. Its value is never an output, so it stays out of the Terraform state.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-ticket-triage"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "app-ticket-triage"
-    }
-  }
-
-  schema_validation_enabled = false
+# 4. Models User access only on the triage alias for the caller.
+resource "azurerm_role_assignment" "runtime_caller" {
+  name                             = uuidv5("url", "${azapi_resource.alias.id}/${coalesce(var.principal_id, data.azapi_client_config.current.object_id)}/a6b68e3d-a1f0-4c60-8678-237c050cf4ea")
+  scope                            = azapi_resource.alias.id
+  role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/a6b68e3d-a1f0-4c60-8678-237c050cf4ea"
+  principal_id                     = coalesce(var.principal_id, data.azapi_client_config.current.object_id)
+  principal_type                   = var.principal_type
+  skip_service_principal_aad_check = var.principal_type == "ServicePrincipal"
 }

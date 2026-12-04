@@ -1,7 +1,6 @@
 # Lab 02's publishing steps for the lab's Foundry deployment: the Foundry User role for the gateway's managed
 # identity, the foundry-private model provider, the gpt-5-mini backend model with a token limit, the private-chat
-# alias that apps send in the "model" field, and the runtime API key private-net-lab. Read the key's value with
-# az aigateway api-key list-secrets; it's never an output, so it stays out of the Terraform state.
+# alias that apps send in the "model" field, and alias-scoped Entra access for the caller. No runtime key is created.
 locals {
   foundry_user_role_id = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
   workspace_id         = "${module.gateway.gateway_id}/workspaces/default"
@@ -93,16 +92,11 @@ resource "azapi_resource" "alias" {
   schema_validation_enabled = false
 }
 
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "private-net-lab"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "private-net-lab"
-    }
-  }
-
-  schema_validation_enabled = false
+resource "azurerm_role_assignment" "runtime_caller" {
+  name                             = uuidv5("url", "${azapi_resource.alias.id}/${coalesce(var.principal_id, data.azapi_client_config.current.object_id)}/a6b68e3d-a1f0-4c60-8678-237c050cf4ea")
+  scope                            = azapi_resource.alias.id
+  role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/a6b68e3d-a1f0-4c60-8678-237c050cf4ea"
+  principal_id                     = coalesce(var.principal_id, data.azapi_client_config.current.object_id)
+  principal_type                   = var.principal_type
+  skip_service_principal_aad_check = var.principal_type == "ServicePrincipal"
 }
