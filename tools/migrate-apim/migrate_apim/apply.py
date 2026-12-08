@@ -45,6 +45,16 @@ from .resolve import ResolveError, resolve_secret
 
 SCHEMA_VERSION = "1.0"
 
+KEY_ACCESS_REQUIREMENT = (
+    "Stop before executing keys: a gateway Owner must confirm key-based access is "
+    "enabled with the required risk acknowledgment and Azure Policy compliance. "
+    f"Re-plan if {KEY_ACCESS_PREREQUISITE} is absent, then acknowledge it only "
+    "after Owner confirmation. Without it, the entire keys phase refuses execution "
+    "before any step. Acknowledgement is not a live check. This tool cannot detect "
+    "disableLocalAuth with the current API definition and pinned CLI. If access is "
+    "disabled or cannot be established, choose entra-rbac and re-plan; do not skip phases."
+)
+
 # What a rehearsal puts where the contract would go. Distinct from the
 # credential placeholder beside it so a reviewer reading a dry run's payload
 # can see which of the two was left unresolved and why.
@@ -270,18 +280,13 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             "access or skip a configuration phase to work around this.",
         )
 
-    if any(step.capability_id == "key.create" for step in steps_for(plan)):
+    if _has_key_create_steps(steps_for(plan)):
         finding(
             "keyAccessUnverified", False,
             "This plan opts into runtime keys. The current API definition and pinned CLI do not "
             "expose disableLocalAuth, so this tool cannot detect whether key-based access is "
             "enabled. Key metadata read-back does not establish that state.",
-            "Stop before executing keys. Have a gateway Owner confirm key-based access is "
-            "enabled, including risk acknowledgment and Azure Policy compliance. Re-plan "
-            f"older artifacts to include {KEY_ACCESS_PREREQUISITE}, then acknowledge it only "
-            "after that confirmation. Without it, the entire keys phase refuses execution "
-            "before any step. Acknowledgement is not a live check; if state cannot be "
-            "established or access is disabled, choose entra-rbac and re-plan. Do not skip phases.",
+            KEY_ACCESS_REQUIREMENT,
         )
 
     # A secret that cannot be retrieved mechanically stops a step mid-phase.
@@ -673,6 +678,10 @@ def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _has_key_create_steps(steps: list[Step]) -> bool:
+    return any(step.capability_id == "key.create" for step in steps)
+
+
 def steps_for(plan: dict[str, Any]) -> list[Step]:
     """Executable steps, in dependency order."""
     steps: list[Step] = []
@@ -826,16 +835,9 @@ class Executor:
                 "the commands, or pass --skip-rehearsal to go straight to writing."
             )
         steps = [step for step in steps_for(self.plan) if step.phase == phase]
-        if (self.execute and any(step.capability_id == "key.create" for step in steps)
+        if (self.execute and _has_key_create_steps(steps)
                 and KEY_ACCESS_PREREQUISITE not in (self.journal.get("acknowledged") or [])):
-            raise ApplyError(
-                "Stop before executing keys: a gateway Owner must confirm key-based access is "
-                "enabled with the required risk acknowledgment and Azure Policy compliance. "
-                f"Re-plan if {KEY_ACCESS_PREREQUISITE} is absent, then acknowledge it only "
-                "after Owner confirmation. This tool cannot detect disableLocalAuth with the "
-                "current API definition and pinned CLI. If access is disabled or cannot be "
-                "established, choose entra-rbac and re-plan; do not skip the phase."
-            )
+            raise ApplyError(KEY_ACCESS_REQUIREMENT)
         for index, step in enumerate(steps, 1):
             # Every object is a serial round trip, and a phase of a dozen takes
             # minutes. Silence for that long is indistinguishable from a hang.

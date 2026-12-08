@@ -1146,49 +1146,18 @@ including `keys`, which creates no keys on the default path. No phase needs a sk
 Configuration completion does not acknowledge `prereq:caller-rbac`. The closing report lists it until
 the operator records it; acknowledgement is an operator claim, not a runtime test by this tool.
 
-**Explicit opt-in: keys for non-Entra clients.** Choose `gateway-key-per-consumer` only for clients
-that cannot use Entra. This option creates fresh gateway-wide keys for ordinary APIM subscriptions,
-carrying their names, not their values. It adds `prereq:key-based-access` to the plan.
-
-**Stop before executing `keys` until a gateway Owner confirms that key-based access is enabled.**
-Only a gateway **Owner**, not Contributor or a key administrator, can enable or disable this
-gateway-wide setting under the Phase 2 contract. Enabling requires static-key risk acknowledgment
-and is subject to Azure Policy. Do not infer the setting from existing key metadata: while
-key-based access is off, metadata `GET` and `DELETE` remain available, but authorized create,
-update, regeneration, and `listSecrets` calls fail with `409 LocalAuthDisabled`; runtime key
-requests fail with `401`.
-
-The current AIGateway API definition and pinned CLI do not expose `disableLocalAuth`. This tool
-cannot detect or change the setting and supplies no property read, API version, or CLI flag for
-it. Obtain Owner confirmation through a supported product control. If the state cannot be
-established, key-based access is disabled, or Azure Policy forbids it, stop the key opt-in and
-choose `entra-rbac`, then re-plan. Do not bypass the phase.
-
-After the Owner confirms access is enabled and has acknowledged the risks, record that
-confirmation before executing the phase:
+**Explicit opt-in: keys for non-Entra clients.** Entra RBAC is the default, and APIM's built-in
+`master` subscription is never migrated. For clients that cannot use Entra, choose
+`gateway-key-per-consumer` and regenerate the plan. Before executing `keys`, acknowledge
+`prereq:key-based-access` only after a gateway Owner confirms that key-based access is enabled.
+This tool cannot check that setting automatically. Distribute the new credentials separately:
+each migrated named key has one secret, sent with `Authorization: Bearer <key>` or
+`api-key: <key>`, not `x-api-key`.
 
 ```bash
 migrate-apim apply --plan plan.json --inventory inventory.json \
   --acknowledge prereq:key-based-access
 ```
-
-The entire `keys` phase refuses execution before any step without this acknowledgment, including
-for older plans that must first be regenerated to include the prerequisite. Rehearsal remains
-read-only and available. Earlier configuration phases can create the target before the Owner
-confirms its state. Acknowledgment records the confirmation, not a live check, and can become
-stale if the Owner or policy changes the setting. Do not acknowledge it while access is disabled.
-
-Distribute the replacement credentials and change those clients separately; only the operator
-runs `api-key list-secrets`. Each named key has **one secret, no secondary key**. Migrated clients
-send it using `Authorization: Bearer <key>` or `api-key: <key>`, **never `x-api-key`**. This is the
-gateway-facing contract, not a change to backend provider credentials. Keep secrets out of
-artifacts, logs, screenshots, and shell history.
-
-APIM's built-in `master` subscription is never recreated. An ordinary subscription is not treated
-as master just because its display name says "All access" or its scope covers all APIs. Older
-plans that still target master fail preflight and must be regenerated, not edited to bypass the
-check. Entra is the default, so migration never recreates a shared all-access credential.
-Do not recreate master or enable key-based access to work around that guard.
 
 **`--preflight` also asks for a list to be kept**, once, under the phases it just printed: one entry
 per phase, ticked from what a run prints. A migration runs one phase per invocation over as many
