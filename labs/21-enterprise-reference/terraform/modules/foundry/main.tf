@@ -63,5 +63,5 @@ resource "azurerm_role_assignment" "developer" {
   scope              = azurerm_cognitive_account.foundry.id
   role_definition_id = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${each.value}"
   principal_id       = var.principal_id
-  principal_type     = "User"
+  principal_type     = var.principal_type
 }

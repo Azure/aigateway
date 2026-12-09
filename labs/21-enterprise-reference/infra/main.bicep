@@ -6,7 +6,7 @@
 //                                    gateway.bicep         aigateways resource + Foundry User role for the gateway identity
 //                                    models.bicep          Foundry provider + backend model (tokenLimit, contentSafety) + alias
 //                                    tools.bicep           Microsoft Learn MCP server
-//                                    keys.bicep            one runtime API key per app
+//                                    keys.bicep            optional named keys; none in the default deployment
 //
 // After deployment, scripts/connect-telemetry.sh (or .ps1) connects the gateway to Application Insights with
 // telemetry.bicep, an OpenTelemetry exporter, once Azure has created the OTLP endpoints. Then
@@ -28,6 +28,13 @@ param aiGatewayLocation string = 'eastus2'
 
 @description('Optional Microsoft Entra object ID of a developer. When set, the developer gets data-plane roles on the Foundry account, the alias, and the MCP server. Leave empty in production.')
 param principalId string = ''
+
+@description('Type of the optional developer principal.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
+
+@description('Object ID of the deployment service principal. It gets runtime access to the smoke-test alias and MCP server, not the Foundry account.')
+param smokePrincipalId string = ''
 
 @description('Extra tags merged into the default tags on every resource group and resource.')
 param tags object = {}
@@ -70,11 +77,8 @@ param contentSafetySeverity string = 'Medium'
 @description('Client-facing alias that apps send in the request "model" field.')
 param aliasName string = 'chat'
 
-@description('Apps that get their own runtime API key. Each key is named after the app.')
-param appNames string[] = [
-  'web-chat'
-  'batch-jobs'
-]
+@description('Optional key-client exercise only. Requires Owner enablement first. Leave empty for Entra callers.')
+param appNames string[] = []
 
 @description('Microsoft Entra principals (usually groups) that get the AI Gateway Models User role on the alias.')
 param modelUsers principal[] = []
@@ -102,7 +106,14 @@ var logAnalyticsWorkspaceName = take('${effectiveAiGatewayName}-logs', 63)
 var developer = empty(principalId) ? [] : [
   {
     principalId: principalId
-    principalType: 'User'
+    principalType: principalType
+  }
+]
+
+var smokeCaller = empty(smokePrincipalId) ? [] : [
+  {
+    principalId: smokePrincipalId
+    principalType: 'ServicePrincipal'
   }
 ]
 var gatewayModelDeployments = [
@@ -149,6 +160,7 @@ module foundry './modules/foundry.bicep' = {
     tags: allTags
     aiServicesName: modelServicesName
     principalId: principalId
+    principalType: principalType
     modelDeployments: gatewayModelDeployments
   }
 }
@@ -194,7 +206,7 @@ module models './modules/models.bicep' = {
     }]
     contentSafetySeverity: contentSafetySeverity
     aliasName: aliasName
-    aliasUsers: concat(developer, modelUsers)
+    aliasUsers: concat(developer, modelUsers, smokeCaller)
   }
 }
 
@@ -203,7 +215,7 @@ module tools './modules/tools.bicep' = {
   scope: gatewayRg
   params: {
     gatewayName: gateway.outputs.gatewayName
-    toolUsers: concat(developer, toolUsers)
+    toolUsers: concat(developer, toolUsers, smokeCaller)
   }
 }
 

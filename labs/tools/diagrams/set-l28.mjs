@@ -3,7 +3,7 @@ import { box, zone, pill, arrow, text, svgDoc } from './lib.mjs';
 
 export const autoModelSelection = () => svgDoc('auto-model-selection', {
   title: 'Auto model selection on one alias',
-  desc: 'Three clients call the alias auto: one sends a simple prompt, one sends a hard prompt, and one adds an auto_model_selection override that asks for the quality objective. For each request the gateway follows selectionOrder: priority first, so only the backend models with the lowest priority number stay in the pool, then auto model selection. It takes the alias objective, Balanced, Cost, or Quality, or the caller\'s objective when the alias allows that override, and Model Router scores the prompt for each model in the pool by its selectorModelName. The gateway calls the model it picks and names it in the x-ms-served-model response header. gpt-5-mini is the lower-cost model, and gpt-5.5 is the higher-quality model.',
+  desc: 'Three clients call the alias auto: one sends a simple prompt, one sends a hard prompt, and one adds an auto_model_selection override that asks for the quality objective. For each request the gateway follows selectionOrder: priority first, so only the backend models with the lowest priority number stay in the pool, then auto model selection. It takes the alias objective, Balanced, Cost, or Quality, or the caller\'s objective when the alias allows that override, and Model Router scores the prompt for each model in the pool by its selectorModelName. The gateway calls the model it picks and names it in the x-ms-served-model response header. gpt-5-mini is the lower-cost model, and gpt-6-sol is the higher-quality model.',
   h: 420,
   body: () => {
     let o = zone(16, 20, 240, 360, 'Clients', { ic: 'users', tone: 'azure' });
@@ -23,9 +23,9 @@ export const autoModelSelection = () => svgDoc('auto-model-selection', {
     o += pill(470, 344, 'selectionOrder: priority, then autoModelSelection', { tone: 'magenta', anchor: 'middle' });
     o += zone(692, 20, 252, 360, 'Backend models', { ic: 'models', tone: 'azure' });
     o += box(704, 92, 228, 76, { t: 'gpt-5-mini', s: 'Lower cost, faster', s2: 'selector: gpt-5-mini', icon: 'models', tone: 'violet', accent: true, mono: true });
-    o += box(704, 232, 228, 76, { t: 'gpt-5.5', s: 'Higher quality and cost', s2: 'selector: gpt-5.5', icon: 'models', tone: 'magenta', accent: true, mono: true });
+    o += box(704, 232, 228, 76, { t: 'gpt-6-sol', s: 'Higher quality and cost', s2: 'selector: gpt-6-sol', icon: 'models', tone: 'magenta', accent: true, mono: true });
     o += text(708, 336, 'Cost leans to gpt-5-mini.', 'dg-s');
-    o += text(708, 354, 'Quality leans to gpt-5.5.', 'dg-s');
+    o += text(708, 354, 'Quality leans to gpt-6-sol.', 'dg-s');
     o += arrow('M246 92 C272 92 274 78 296 78', { tone: 'azure' });
     o += arrow('M246 180 C276 180 270 86 296 86', { tone: 'azure' });
     o += arrow('M246 268 C280 268 268 94 296 94', { tone: 'azure' });
