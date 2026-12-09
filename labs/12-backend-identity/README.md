@@ -1758,6 +1758,8 @@ Bicep + azd and Terraform tracks created their own gateway.
 
 - [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md): remove keys on the inbound side too.
 - [Federate MCP tools behind one endpoint](../04-federate-mcp-tools/README.md): set backend authentication for tool servers.
+- [Send email as the signed-in user with Connector Namespace MCP tools](../34-connector-namespace-obo/README.md): exchange
+  the user's token on-behalf-of for a Connector Namespace's Outlook MCP server.
 - [Lock down backend traffic with private networking](../18-private-networking/README.md): keep backend traffic off the public internet.
 - Docs: [Security and identity](https://ai.gateway.azure.com/docs/security-identity) and
   [Microsoft Foundry and AI Gateway](https://ai.gateway.azure.com/docs/foundry).
