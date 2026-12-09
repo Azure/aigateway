@@ -55,10 +55,20 @@ function Invoke-NativeText {
     $stdoutPath = [System.IO.Path]::GetTempFileName()
     $stderrPath = [System.IO.Path]::GetTempFileName()
     try {
-        & $Command @Arguments 1>$stdoutPath 2>$stderrPath
-        $exitCode = $LASTEXITCODE
+        $originalErrorAction = $ErrorActionPreference
+        try {
+            # Windows PowerShell wraps redirected native stderr in error records.
+            $ErrorActionPreference = 'Continue'
+            & $Command @Arguments 1>$stdoutPath 2>$stderrPath
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $originalErrorAction
+        }
         $stdout = [System.IO.File]::ReadAllText($stdoutPath).Trim()
         $stderr = [System.IO.File]::ReadAllText($stderrPath).Trim()
+        if ($null -eq $exitCode) {
+            throw "$Command did not return an exit code.$([Environment]::NewLine)$stderr"
+        }
         if ($exitCode -ne 0) {
             $details = @(
                 @($stderr, $stdout) |
@@ -74,6 +84,9 @@ function Invoke-NativeText {
             )
         }
 
+        if (-not [string]::IsNullOrWhiteSpace($stderr)) {
+            Write-Warning $stderr
+        }
         return $stdout
     } finally {
         Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
@@ -106,56 +119,55 @@ function Save-HttpsWheel {
     Add-Type -AssemblyName System.Net.Http
     $desktop = $PSVersionTable.PSEdition -eq 'Desktop'
     $originalProtocol = [System.Net.ServicePointManager]::SecurityProtocol
+    $handler = $null
+    $client = $null
     try {
         if ($desktop) {
             [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
         }
+        # Inspect redirect responses directly, not edition-specific web cmdlet errors.
+        $handler = New-Object System.Net.Http.HttpClientHandler
+        $handler.AllowAutoRedirect = $false
+        if (-not $desktop) {
+            $handler.SslProtocols = [System.Security.Authentication.SslProtocols]::Tls12
+        }
+        $client = New-Object System.Net.Http.HttpClient -ArgumentList $handler
         for ($redirectCount = 0; $redirectCount -le 10; $redirectCount++) {
             if (-not $Uri.IsAbsoluteUri -or $Uri.Scheme -ne 'https' -or $Uri.UserInfo) {
                 throw 'Public wheel download requires HTTPS URLs without embedded credentials.'
             }
-            $request = @{
-                Uri = $Uri
-                OutFile = $OutFile
-                UseBasicParsing = $true
-                MaximumRedirection = 0
-                ErrorAction = 'Stop'
-            }
-            if (-not $desktop) {
-                $request.SslProtocol = 'Tls12'
-            }
+            $response = $null
             try {
-                Invoke-WebRequest @request
-                return
-            } catch [System.Net.WebException], [System.Net.Http.HttpRequestException] {
-                $responseProperty = $_.Exception.PSObject.Properties['Response']
-                if ($null -eq $responseProperty -or $null -eq $responseProperty.Value) {
-                    throw
-                }
-                $response = $responseProperty.Value
-                try {
-                    if ([int]$response.StatusCode -notin @(301, 302, 303, 307, 308)) {
-                        throw
-                    }
+                $response = $client.GetAsync($Uri).GetAwaiter().GetResult()
+                if ([int]$response.StatusCode -in @(301, 302, 303, 307, 308)) {
                     if ($redirectCount -eq 10) {
                         throw 'Public wheel download exceeded 10 redirects.'
                     }
-                    if ($response -is [System.Net.Http.HttpResponseMessage]) {
-                        $location = [string]$response.Headers.Location
-                    } else {
-                        $location = [string]$response.Headers['Location']
-                    }
+                    $location = [string]$response.Headers.Location
                     if ([string]::IsNullOrWhiteSpace($location)) {
                         throw 'Public wheel redirect has no Location header.'
                     }
                     # Disable automatic redirects so every next URL is checked before use.
                     $Uri = [System.Uri]::new($Uri, $location)
-                } finally {
+                    continue
+                }
+                $response.EnsureSuccessStatusCode() | Out-Null
+                $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                [System.IO.File]::WriteAllBytes($OutFile, $bytes)
+                return
+            } finally {
+                if ($null -ne $response) {
                     $response.Dispose()
                 }
             }
         }
     } finally {
+        if ($null -ne $client) {
+            $client.Dispose()
+        }
+        if ($null -ne $handler) {
+            $handler.Dispose()
+        }
         if ($desktop) {
             [System.Net.ServicePointManager]::SecurityProtocol = $originalProtocol
         }

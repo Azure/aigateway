@@ -23,6 +23,11 @@ use the pinned installer scripts ([`install.sh`](install.sh) /
 `https://aka.ms/aigateway-cli-install` and
 `https://aka.ms/aigateway-cli-install-ps`) which verify the SHA-256 digest
 automatically before installing.
+The PowerShell installer supports Windows PowerShell 5.1 and PowerShell 7.
+It follows GitHub's release redirects only over HTTPS, verifies the pinned
+wheel before running Azure CLI, and checks command exit codes separately
+from stderr. Preview warnings remain visible but do not mean installation
+failed when Azure CLI exits with code zero.
 If the asset digest and release notes disagree, do not install until the
 release owner resolves the mismatch.
 The following examples install the reviewed `1.0.0b34` release. If a newer
