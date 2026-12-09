@@ -1620,6 +1620,8 @@ Bicep + azd and Terraform tracks created their own gateway.
 - [Control which tools agents can call](../05-mcp-tool-controls/README.md): allow and block tools by name, and
   rate-limit the server.
 - [Connect agent frameworks to models and tools](../15-agent-frameworks/README.md): give an agent your governed tools and models.
+- [Send email as the signed-in user with Connector Namespace MCP tools](../34-connector-namespace-obo/README.md): call a
+  Connector Namespace's per-user Outlook MCP server as the signed-in user.
 - [Set gateway-wide policy baselines](../09-gateway-baselines/README.md): apply defaults to every MCP server and model.
 - Docs: [Federate MCP servers and tools](https://ai.gateway.azure.com/docs/toolservers/federate-tool-servers),
   [Create a federated MCP server](https://ai.gateway.azure.com/docs/toolservers/create-federated-mcp-server), and
@@ -1637,5 +1639,5 @@ Bicep + azd and Terraform tracks created their own gateway.
 | :-- | :-: | --: |
 | [31 · Jev decisions](../31-jev-decisions/README.md) | [All labs](../README.md) | [05 · Tool allow & block lists](../05-mcp-tool-controls/README.md) |
 
-<sub>Learning paths: [30-minute essentials](../README.md#learning-paths) (4 of 4) · [Platform engineer](../README.md#learning-paths) (7 of 11) · [App & agent developer](../README.md#learning-paths) (8 of 15)</sub>
+<sub>Learning paths: [30-minute essentials](../README.md#learning-paths) (4 of 4) · [Platform engineer](../README.md#learning-paths) (7 of 11) · [App & agent developer](../README.md#learning-paths) (8 of 16)</sub>
 <!-- gh:end -->
