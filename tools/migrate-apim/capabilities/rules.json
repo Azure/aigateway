@@ -674,9 +674,22 @@
       "selects": "apim.subscriptions",
       "verdict": "partial",
       "answer": "choose",
-      "options": ["gateway-key-per-consumer", "entra-rbac", "retain-in-apim"],
+      "options": [
+        {
+          "value": "entra-rbac",
+          "consequence": "Default: use Microsoft Entra ID for runtime callers with least-privilege model/tool roles and scopes. Creates no keys; complete prereq:caller-rbac for caller cutover."
+        },
+        {
+          "value": "gateway-key-per-consumer",
+          "consequence": "Explicit opt-in for non-Entra clients only. A gateway Owner must confirm key-based access is enabled with risk acknowledgment, subject to Azure Policy; complete prereq:key-based-access before executing keys. Creates fresh gateway-wide keys for ordinary APIM subscriptions, never master. Each named key has one secret, no secondary; clients send Authorization: Bearer or api-key, never x-api-key. Distribute new credentials separately; no APIM key value is imported."
+        },
+        {
+          "value": "retain-in-apim",
+          "consequence": "Keep callers on APIM until they are ready for identity cutover."
+        }
+      ],
       "proposal": "entra-rbac",
-      "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. AI Gateway keys are gateway-wide and no key value can be imported, so every caller is re-keyed."
+      "rationale": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with gateway-wide key-based access disabled. Supply caller object IDs and least-privilege model/tool scopes through prereq:caller-rbac, then switch callers to Entra tokens and verify runtime access."
     },
     {
       "id": "structural/certificates",

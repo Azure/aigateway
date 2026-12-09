@@ -40,10 +40,20 @@ from .azcli import CLI_MISSING, az_argv
 # for "resolved on the way out" and every one of them must have a resolver;
 # `$fromExport` had none for several releases, and a marker and its resolver
 # spelled in two places is how that stayed invisible.
-from .plan import OPENAPI_MARKER
+from .plan import KEY_ACCESS_PREREQUISITE, OPENAPI_MARKER, is_master_subscription
 from .resolve import ResolveError, resolve_secret
 
 SCHEMA_VERSION = "1.0"
+
+KEY_ACCESS_REQUIREMENT = (
+    "Stop before executing keys: a gateway Owner must confirm key-based access is "
+    "enabled with the required risk acknowledgment and Azure Policy compliance. "
+    f"Re-plan if {KEY_ACCESS_PREREQUISITE} is absent, then acknowledge it only "
+    "after Owner confirmation. Without it, the entire keys phase refuses execution "
+    "before any step. Acknowledgement is not a live check. This tool cannot detect "
+    "disableLocalAuth with the current API definition and pinned CLI. If access is "
+    "disabled or cannot be established, choose entra-rbac and re-plan; do not skip phases."
+)
 
 # What a rehearsal puts where the contract would go. Distinct from the
 # credential placeholder beside it so a reviewer reading a dry run's payload
@@ -259,6 +269,26 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             "Re-apply them to the items that replaced them, or confirm they are not needed.",
         )
 
+    if any(_is_master_key(obj)
+           for step in steps_for(plan) if step.capability_id == "key.create"
+           for obj in step.objects):
+        finding(
+            "masterKey", True,
+            "The plan would recreate APIM's built-in master subscription as a gateway API key.",
+            "Re-run plan to remove master key targets. Supply caller object IDs and "
+            "least-privilege asset scopes through prereq:caller-rbac; do not enable key-based "
+            "access or skip a configuration phase to work around this.",
+        )
+
+    if _has_key_create_steps(steps_for(plan)):
+        finding(
+            "keyAccessUnverified", False,
+            "This plan opts into runtime keys. The current API definition and pinned CLI do not "
+            "expose disableLocalAuth, so this tool cannot detect whether key-based access is "
+            "enabled. Key metadata read-back does not establish that state.",
+            KEY_ACCESS_REQUIREMENT,
+        )
+
     # A secret that cannot be retrieved mechanically stops a step mid-phase.
     secrets_by_id = {entry["id"]: entry for entry in inventory.get("secrets") or []}
     needed = _needed_secret_refs(plan)
@@ -447,8 +477,9 @@ def _prerequisite_note(
 
     remedy = (
         "Acknowledge each with --acknowledge <id> once it is done, on its own or alongside any "
-        "other apply flag. Acknowledgement is recorded and does not gate writing: a gateway "
-        "builds cleanly without any of them while failing to serve traffic."
+        "other apply flag. Acknowledgement normally does not gate writing: configuration can "
+        "complete without proving runtime access. The exception is prereq:key-based-access "
+        "on the explicit key opt-in: it gates execution of the entire keys phase."
     )
     if contradicted:
         remedy += (
@@ -647,6 +678,10 @@ def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _has_key_create_steps(steps: list[Step]) -> bool:
+    return any(step.capability_id == "key.create" for step in steps)
+
+
 def steps_for(plan: dict[str, Any]) -> list[Step]:
     """Executable steps, in dependency order."""
     steps: list[Step] = []
@@ -800,6 +835,9 @@ class Executor:
                 "the commands, or pass --skip-rehearsal to go straight to writing."
             )
         steps = [step for step in steps_for(self.plan) if step.phase == phase]
+        if (self.execute and _has_key_create_steps(steps)
+                and KEY_ACCESS_PREREQUISITE not in (self.journal.get("acknowledged") or [])):
+            raise ApplyError(KEY_ACCESS_REQUIREMENT)
         for index, step in enumerate(steps, 1):
             # Every object is a serial round trip, and a phase of a dozen takes
             # minutes. Silence for that long is indistinguishable from a hang.
@@ -1487,6 +1525,12 @@ def _policy_set(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[li
     raise ApplyError(f"no gateway-wide mapping for a {kind!r} policy")
 
 
+def _is_master_key(obj: dict[str, Any]) -> bool:
+    return is_master_subscription(obj) or is_master_subscription({
+        "id": (obj.get("replaces") or {}).get("subscriptionId"),
+    })
+
+
 def _api_key_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[list[str], list[str]]:
     """A gateway data-plane key.
 
@@ -1496,6 +1540,11 @@ def _api_key_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tupl
     """
     if not obj.get("name"):
         raise ApplyError("the plan supplies no name for this key")
+    if _is_master_key(obj):
+        raise ApplyError(
+            "APIM's built-in master subscription must not become a gateway API key. "
+            "Re-run plan and complete prereq:caller-rbac for its callers."
+        )
     argv = [
         "az", "aigateway", "api-key", "create", *executor.target.selectors,
         "--gateway-name", executor.target.name, "-n", obj["name"],
