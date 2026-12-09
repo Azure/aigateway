@@ -4,19 +4,20 @@ Set CLI_TEST_WHEEL to a local copy of the pinned wheel, or download it publicly.
 Set CLI_TEST_REAL_AZ=1 to also exercise real Azure CLI clean/upgrade/reinstall paths.
 Set CLI_TEST_OLD_WHEEL to a local b6 wheel to avoid downloading the older release.
 Requires Bash and PowerShell on PATH. No Azure login or resource access is used.
+The PS 5.1 compatibility shims model its redirect error and native stderr records
+on PowerShell 7; they do not replace a run on Windows PowerShell 5.1.
 """
 
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 import urllib.request
-
+from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1]
 VERSION = "1.0.0b34"
@@ -47,6 +48,8 @@ print(os.environ.get("TEST_EFFECTIVE_URL", args[-1]), end="")
 AZ = r"""#!/usr/bin/env python3
 import hashlib, json, os, pathlib, subprocess, sys
 args = sys.argv[1:]
+if os.environ.get("TEST_NATIVE_WARNING"):
+    sys.stderr.write("WARNING: This command is in preview.\n")
 with open(os.environ["TEST_LOG"], "a") as log:
     log.write(json.dumps(args) + "\n")
 if os.environ.get("TEST_REAL_AZ"):
@@ -88,17 +91,103 @@ state_path.write_text(json.dumps(state))
 
 POWERSHELL = r"""
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Net.Http
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+
+public class InstallerTestHandler : HttpClientHandler
+{
+    private int requests;
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        if (AllowAutoRedirect) { throw new Exception("Automatic redirects must be disabled"); }
+        File.AppendAllText(Environment.GetEnvironmentVariable("TEST_HTTP_LOG"),
+                          request.RequestUri.AbsoluteUri + "\n");
+        if (Environment.GetEnvironmentVariable("TEST_DOWNLOAD_FAIL") != null)
+            throw new HttpRequestException("test download failure");
+        string redirect = Environment.GetEnvironmentVariable("TEST_REDIRECT");
+        int count = requests++;
+        if (redirect != null && (count == 0 || redirect == "loop" ||
+                                 (redirect == "chain" && count < 5)))
+        {
+            int[] codes = { 301, 302, 303, 307, 308 };
+            var response = new HttpResponseMessage(
+                (HttpStatusCode)(redirect == "chain" ? codes[count] : 302));
+            if (redirect != "missing")
+                response.Headers.Location = new Uri(
+                    redirect == "loop" ? request.RequestUri.AbsoluteUri :
+                    redirect == "chain" ? "/asset-" + count : redirect,
+                    UriKind.RelativeOrAbsolute);
+            return Task.FromResult(response);
+        }
+        string status = Environment.GetEnvironmentVariable("TEST_HTTP_STATUS");
+        var result = new HttpResponseMessage(
+            status == null ? HttpStatusCode.OK : (HttpStatusCode)Int32.Parse(status));
+        result.Content = new ByteArrayContent(
+            File.ReadAllBytes(Environment.GetEnvironmentVariable("TEST_WHEEL")));
+        return Task.FromResult(result);
+    }
+}
+'@
+function New-Object {
+    param([string]$TypeName, [object[]]$ArgumentList)
+    if ($TypeName -eq 'System.Net.Http.HttpClientHandler' -and -not $env:TEST_LIVE_DOWNLOAD) {
+        if ($env:TEST_PS51_HTTP -and
+            [System.Net.ServicePointManager]::SecurityProtocol -ne
+            [System.Net.SecurityProtocolType]::Tls12) {
+            throw 'Desktop downloads must use TLS 1.2'
+        }
+        return [InstallerTestHandler]::new()
+    }
+    Microsoft.PowerShell.Utility\New-Object -TypeName $TypeName -ArgumentList $ArgumentList
+}
 function Invoke-WebRequest {
     param($Uri, $OutFile, $UseBasicParsing, $MaximumRedirection,
           $ErrorAction, $SslProtocol)
     if ([string]$Uri -ne $env:TEST_URL) { throw "Unexpected wheel URL: $Uri" }
     if ($env:TEST_DOWNLOAD_FAIL) { throw 'test download failure' }
+    if ($env:TEST_REDIRECT) {
+        # PS 5.1 promotes this nonterminating error under -ErrorAction Stop.
+        throw [System.InvalidOperationException]::new(
+            'The maximum redirection count has been exceeded.')
+    }
     [System.IO.File]::Copy($env:TEST_WHEEL, $OutFile)
 }
-if ($env:TEST_PIPELINE) {
-    Get-Content -LiteralPath $env:TEST_SCRIPT -Raw | Invoke-Expression
-} else {
-    & $env:TEST_SCRIPT @args
+if ($env:TEST_PS51_STDERR) {
+    function az {
+        # Model the NativeCommandError emitted by PS 5.1's stderr redirection.
+        Write-Error 'WARNING: This command is in preview.' -ErrorId NativeCommandError
+        & $env:TEST_AZ @args
+        Set-Variable -Name LASTEXITCODE -Value $LASTEXITCODE -Scope 1
+    }
+}
+if ($env:TEST_NATIVE_ERROR_ACTION) {
+    $PSNativeCommandUseErrorActionPreference = $true
+}
+$originalProtocol = [System.Net.ServicePointManager]::SecurityProtocol
+$originalEdition = $PSVersionTable.PSEdition
+if ($env:TEST_PS51_HTTP) { $PSVersionTable.PSEdition = 'Desktop' }
+try {
+    if ($env:TEST_PIPELINE) {
+        Get-Content -LiteralPath $env:TEST_SCRIPT -Raw | Invoke-Expression
+    } else {
+        & $env:TEST_SCRIPT @args
+    }
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+} finally {
+    $PSVersionTable.PSEdition = $originalEdition
+    if ($ErrorActionPreference -ne 'Stop') { throw 'ErrorActionPreference leaked' }
+    if ([System.Net.ServicePointManager]::SecurityProtocol -ne $originalProtocol) {
+        throw 'TLS configuration leaked'
+    }
 }
 """
 
@@ -161,6 +250,8 @@ class Installers(unittest.TestCase):
             TEST_URL=URL,
             TEST_STATE=str(self.state),
             TEST_LOG=str(self.log),
+            TEST_AZ=str(self.bin / "az"),
+            TEST_HTTP_LOG=str(self.root / "http.log"),
             TMPDIR=str(self.root),
         )
 
@@ -175,7 +266,7 @@ class Installers(unittest.TestCase):
             command = [self.pwsh, "-NoLogo", "-NoProfile", "-File", str(self.ps), *args]
             if pipeline:
                 env["TEST_PIPELINE"] = "1"
-        return subprocess.run(command, env=env, capture_output=True, text=True, timeout=180)
+        return subprocess.run(command, check=False, env=env, capture_output=True, text=True, timeout=180)
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -252,6 +343,94 @@ class Installers(unittest.TestCase):
                     self.assertNotIn("successfully", result.stdout)
                     if variable in ("TEST_LIST_FAIL", "TEST_REMOVE_FAIL"):
                         self.assertFalse(any(c[:2] == ["extension", "add"] for c in self.calls()))
+
+    def test_powershell_redirects(self):
+        for redirect, expected in (
+            ("https://release-assets.githubusercontent.com/wheel.whl", 2),
+            ("/wheel.whl", 2),
+            ("?download=1", 2),
+            ("chain", 6),
+        ):
+            with self.subTest(redirect=redirect):
+                self.env["TEST_REDIRECT"] = redirect
+                http_log = self.root / "http.log"
+                http_log.unlink(missing_ok=True)
+                self.assert_success(self.run_installer("powershell"))
+                requests = http_log.read_text().splitlines()
+                self.assertEqual(len(requests), expected)
+                self.assertEqual(requests[0], URL)
+                if redirect.startswith("https:"):
+                    self.assertEqual(requests[1], redirect)
+
+    def test_powershell_rejects_unsafe_or_failed_redirects(self):
+        for redirect, message, count in (
+            ("http://example.test/wheel.whl", "requires HTTPS", 1),
+            ("https://user:password@example.test/wheel.whl", "embedded credentials", 1),
+            ("missing", "no Location header", 1),
+            ("loop", "exceeded 10 redirects", 11),
+        ):
+            with self.subTest(redirect=redirect):
+                self.env["TEST_REDIRECT"] = redirect
+                self.log.unlink(missing_ok=True)
+                http_log = self.root / "http.log"
+                http_log.unlink(missing_ok=True)
+                result = self.run_installer("powershell")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stdout + result.stderr)
+                self.assertEqual(len(http_log.read_text().splitlines()), count)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(list(self.root.glob("aigateway-install*")))
+        self.env.pop("TEST_REDIRECT")
+        for status in ("404", "500"):
+            with self.subTest(status=status):
+                self.env["TEST_HTTP_STATUS"] = status
+                result = self.run_installer("powershell")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(status, result.stdout + result.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_powershell_desktop_tls_restoration(self):
+        self.env["TEST_PS51_HTTP"] = "1"
+        self.env["TEST_REDIRECT"] = "/wheel.whl"
+        self.assert_success(self.run_installer("powershell"))
+        for variable, value in (("TEST_HTTP_STATUS", "500"), ("TEST_DOWNLOAD_FAIL", "1")):
+            with self.subTest(variable=variable):
+                self.env[variable] = value
+                result = self.run_installer("powershell")
+                self.env.pop(variable)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("TLS configuration leaked", result.stdout + result.stderr)
+
+    def test_powershell_native_warnings_and_exit_codes(self):
+        for ps51 in (False, True):
+            with self.subTest(ps51=ps51):
+                self.env["TEST_PS51_STDERR"] = "1" if ps51 else ""
+                self.env["TEST_NATIVE_WARNING"] = "1"
+                self.env["TEST_NATIVE_ERROR_ACTION"] = "1"
+                result = self.run_installer("powershell", pipeline=True)
+                self.assert_success(result)
+                self.assertIn("This command is in preview.", result.stdout)
+                for variable, code, message in (
+                    ("TEST_LIST_FAIL", 7, "test extension list failure"),
+                    ("TEST_REMOVE_FAIL", 8, "test remove failure"),
+                    ("TEST_ADD_FAIL", 9, "test installation failure"),
+                ):
+                    with self.subTest(variable=variable):
+                        self.state.write_text(json.dumps({"version": VERSION}))
+                        self.env[variable] = "1"
+                        result = self.run_installer("powershell")
+                        self.env.pop(variable)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(f"exit code {code}", result.stdout + result.stderr)
+                        self.assertIn(message, result.stdout + result.stderr)
+                        self.assertNotIn("successfully", result.stdout)
+                result = self.run_installer("powershell", "-Uninstall")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(json.loads(self.state.read_text()))
+
+    def test_public_powershell_download(self):
+        self.env["TEST_LIVE_DOWNLOAD"] = "1"
+        self.assert_success(self.run_installer("powershell"))
 
     def test_options_and_overrides(self):
         for shell in ("bash", "powershell"):

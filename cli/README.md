@@ -23,6 +23,11 @@ use the pinned installer scripts ([`install.sh`](install.sh) /
 `https://aka.ms/aigateway-cli-install` and
 `https://aka.ms/aigateway-cli-install-ps`) which verify the SHA-256 digest
 automatically before installing.
+The PowerShell installer supports Windows PowerShell 5.1 and PowerShell 7.
+It follows GitHub's release redirects only over HTTPS, verifies the pinned
+wheel before running Azure CLI, and checks command exit codes separately
+from stderr. Preview warnings remain visible but do not mean installation
+failed when Azure CLI exits with code zero.
 If the asset digest and release notes disagree, do not install until the
 release owner resolves the mismatch.
 The following examples install the reviewed `1.0.0b34` release. If a newer
@@ -161,3 +166,19 @@ To delete a gateway, inspect its consumers first and use
 only after confirming the deletion. Do not delete the shared resource group.
 Gateway registration removal does not delete external model deployments,
 tool backends, or their role assignments.
+
+## Installer validation
+
+Run `python3 -m unittest discover -s cli/tests -v` from the repository root
+with Bash and PowerShell 7 (`pwsh`) on PATH. The suite checks both installers,
+including a live public PowerShell download and SHA-256 verification.
+It also models Windows PowerShell 5.1's redirect error and redirected native
+stderr records on PowerShell 7. These compatibility tests do not replace
+running the installer on Windows PowerShell 5.1.
+
+Set `CLI_TEST_REAL_AZ=1` to also test clean installation, upgrade, and
+same-version replacement with the real Azure CLI in temporary, isolated
+configuration and extension directories. No Azure login is required.
+`CLI_TEST_WHEEL` and `CLI_TEST_OLD_WHEEL` can point to local copies of the
+pinned wheel and the older upgrade-test wheel; their checksums are still
+verified.
