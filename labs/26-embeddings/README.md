@@ -28,7 +28,7 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 30 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform · Code · Notebook | [02 · First model call](../02-first-model-call/README.md) |
+| 30 min | Intermediate | Portal · Azure CLI · Bicep + azd (API-key clients) · Terraform · Code · Notebook | [02 · First model call](../02-first-model-call/README.md) |
 
 **You'll learn to**
 
@@ -39,7 +39,7 @@ prereqs:
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/26-embeddings/) with your own values filled in · 📓 [Jupyter notebook](26-embeddings.ipynb) · 📁 [Lab files](infra/)
 
-**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Publish the embedding model](#publish-the-embedding-model) · [Generate embeddings](#generate-embeddings) · [Build a mini RAG app](#build-a-mini-rag-app) · [Cap ingestion with a token limit](#cap-ingestion-with-a-token-limit) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
+**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Publish the embedding model](#publish-the-embedding-model) · [Generate embeddings](#generate-embeddings) · [API-key clients: build a mini RAG app](#api-key-clients-build-a-mini-rag-app) · [Cap ingestion with a token limit](#cap-ingestion-with-a-token-limit) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
 <!-- gh:end -->
 
 Your team is building a help desk assistant with retrieval-augmented generation (RAG): an ingestion job turns every
@@ -63,16 +63,18 @@ the ingestion job with a token limit.
 <!-- gh:end -->
 
 > [!TIP]
-> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
+> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
 > account with both models, aliases, token limit, and key, so you can skip this section. Run that track in
 > [Publish the embedding model](#publish-the-embedding-model) first: it sets the variables that the next sections
 > and **Verify** use. You need only the one-time setup above, and Python 3.10 or later.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need the
-  gateway, the `gpt-5-mini` alias, and a runtime API key. Lab 02 also gave the gateway the **Foundry User** role on
+  gateway and the `gpt-5-mini` alias. Use Microsoft Entra ID with **AI Gateway Models User** on each alias.
+  Lab 02 also gave the gateway the **Foundry User** role on
   your Foundry account, which covers the embedding deployment in this lab.
 - Permission to change the gateway, for example **Contributor** on its resource group, and to create deployments
-  in the Foundry account.
+  in the Foundry account. Runtime role assignments also require **Owner**, **User Access Administrator**, or
+  **Role Based Access Control Administrator** at the alias scope or above.
 - Python 3.10 or later for the mini RAG app and **Verify**, and `jq` for the Bash steps.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/26-embeddings`.
 
@@ -100,9 +102,6 @@ echo "🆔 Gateway: $GATEWAY_ID"
 echo "🆔 Foundry account: $FOUNDRY_ID"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Paste the gateway runtime key from lab 02 without showing it, and don't commit it or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 ```
 </details> <!-- gh -->
 
@@ -128,9 +127,6 @@ Write-Host "🆔 Gateway: $GATEWAY_ID"
 Write-Host "🆔 Foundry account: $FOUNDRY_ID"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Paste the gateway runtime key from lab 02 without showing it, and don't commit it or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 ```
 </details> <!-- gh -->
 
@@ -326,8 +322,8 @@ az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $env:AI_GATEWAY_E
 > The output shows `Endpoints: /openai/v1/embeddings` and `Backend:   text-embedding-3-small`.
 
 </details> <!-- gh -->
-<!-- track: iac | Bicep + azd -->
-<details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
+<!-- track: iac | Bicep + azd (API-key clients) -->
+<details><summary><b>🏗️ Bicep + azd (API-key clients)</b></summary> <!-- gh -->
 
 **What you need:** only the one-time setup from **Before you begin**. This track doesn't use your gateway from lab 02:
 `azd up` creates a new one, so it works on its own.
@@ -640,8 +636,8 @@ Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) c
 > `azd up` ended with `SUCCESS`, the variables point to the new gateway, and the key has 32 characters.
 
 </details> <!-- gh -->
-<!-- track: terraform | Terraform -->
-<details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
+<!-- track: terraform | Terraform (API-key clients) -->
+<details><summary><b>🌍 Terraform (API-key clients)</b></summary> <!-- gh -->
 
 **What you need:** only the one-time setup from **Before you begin**, plus Terraform 1.9 or later, as in
 [Deploy a lab with Terraform](../SETUP.md#deploy-a-lab-with-terraform). This track doesn't use your gateway from
@@ -929,6 +925,41 @@ The next sections run from the lab's folder, with `-chdir=terraform` for the `te
 
 ## Generate embeddings
 
+Use Microsoft Entra ID for runtime calls. After publishing the aliases, grant the signed-in user
+**AI Gateway Models User** on each alias and acquire a token. This requires role-assignment permission;
+management access alone does not grant runtime access.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+CALLER_OBJECT_ID="$(az ad signed-in-user show --query id -o tsv)"
+for ALIAS in "$AI_GATEWAY_EMBEDDINGS_MODEL" "$AI_GATEWAY_MODEL"; do
+  az role assignment create --assignee-object-id "$CALLER_OBJECT_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea \
+    --scope "$GATEWAY_ID/workspaces/default/aliases/$ALIAS" -o none || exit 1
+done
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || exit 1
+export AI_GATEWAY_TOKEN
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$CALLER_OBJECT_ID = az ad signed-in-user show --query id -o tsv
+foreach ($ALIAS in @($env:AI_GATEWAY_EMBEDDINGS_MODEL, $env:AI_GATEWAY_MODEL)) {
+  az role assignment create --assignee-object-id $CALLER_OBJECT_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea `
+    --scope "$GATEWAY_ID/workspaces/default/aliases/$ALIAS" -o none
+  if (-not $?) { throw "Runtime role assignment failed" }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Token acquisition failed" }
+```
+</details> <!-- gh -->
+
+For applications, use a refreshing token provider for `https://ai.gateway.azure.com/.default`.
+
 Send text to the alias and look at what comes back: one vector per input, and the tokens that the request used. A
 new alias reaches the runtime within a few seconds. If the first call returns `model_not_found`, wait a few seconds
 and try again.
@@ -940,13 +971,10 @@ and try again.
 
 1. On the alias's overview, select **Test in catalog**. The **Generate embeddings** playground opens in
    **Catalog**.
-2. Under **Authentication**, keep **API key** as the **Method**, and select your key from lab 02 in **API key**.
-   The default, **Built-in all-access API key**, works too, but testing with your app's key tests its access.
+2. Under **Authentication**, set **Method** to **Microsoft Entra ID**.
 3. In **Input text**, enter `How do I reset my password?`. Set **Dimensions** to `256`, and keep **Float** as the
    **Encoding format**.
 4. Select **Generate embeddings**.
-
-![The embeddings playground in Catalog, with Dimensions set to 256, the app-first-call key, and a response of one vector with 256 dimensions and 7 input tokens](../assets/screens/embeddings-05-playground.webp "The playground returns the full response, with a summary of the vectors, dimensions, input tokens, and time.")
 
 To embed a batch or token IDs, set **Input format** to **JSON** and enter an array, such as
 `["First document", "Second document"]`.
@@ -956,8 +984,6 @@ To embed a batch or token IDs, set **Input format** to **JSON** and enter an arr
 Select **Continue in code** › **OpenAI SDK**. The Python snippet sets `base_url` to the alias's base URL, which ends
 with `/default/models/openai/v1`, and calls `client.embeddings.create`. The **cURL** snippet calls the
 **Embeddings API** at the full endpoint URL.
-
-![The Continue in code dialog, with the OpenAI SDK snippet whose base_url ends with /default/models/openai/v1](../assets/screens/embeddings-06-code.webp "Continue in code gives you the base URL and an embeddings call for the OpenAI SDK.")
 
 > **Checkpoint**
 > The **Response** summary shows `1 vector · 256 dimensions · 7 input tokens`. The first call to a new alias can
@@ -974,7 +1000,7 @@ with `/default/models/openai/v1`, and calls `client.embeddings.create`. The **cU
 ```bash title="Bash"
 # Embed one sentence through the gateway: the embeddings alias in model, and the runtime key as a bearer token
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_EMBEDDINGS_MODEL\",\"input\":\"How do I reset my password?\"}" \
   | jq -r 'if .data then "📊 \(.data | length) vector of \(.data[0].embedding | length) numbers, starting \(.data[0].embedding[0:3]), \(.usage.total_tokens) tokens" else "🚨 \(.error.message // .message // .)" end'
 ```
@@ -989,7 +1015,7 @@ $body = @{ model = $env:AI_GATEWAY_EMBEDDINGS_MODEL; input = "How do I reset my 
 # Embed the sentence through the gateway, with the runtime key as a bearer token
 $result = Invoke-RestMethod -Method Post `
   -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/embeddings" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body
 if ($?) { Write-Host "📊 $($result.data.Count) vector of $($result.data[0].embedding.Count) numbers, starting $($result.data[0].embedding[0..2] | ConvertTo-Json -Compress), $($result.usage.total_tokens) tokens" }
 ```
 </details> <!-- gh -->
@@ -1010,7 +1036,7 @@ space in a vector index.
 ```bash title="Bash"
 # Embed two sentences in one request, with 256 dimensions instead of the default 1,536
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_EMBEDDINGS_MODEL\",\"input\":[\"Reset my password\",\"Order a new laptop\"],\"dimensions\":256}" \
   | jq -r 'if .data then "📊 \(.data | length) vectors of \(.data[0].embedding | length) numbers, \(.usage.total_tokens) tokens" else "🚨 \(.error.message // .message // .)" end'
 ```
@@ -1025,7 +1051,7 @@ $body = @{ model = $env:AI_GATEWAY_EMBEDDINGS_MODEL; input = @("Reset my passwor
 # Embed both sentences in one request
 $result = Invoke-RestMethod -Method Post `
   -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/embeddings" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body
 if ($?) { Write-Host "📊 $($result.data.Count) vectors of $($result.data[0].embedding.Count) numbers, $($result.usage.total_tokens) tokens" }
 ```
 </details> <!-- gh -->
@@ -1037,7 +1063,15 @@ if ($?) { Write-Host "📊 $($result.data.Count) vectors of $($result.data[0].em
 <!-- track: code | Code -->
 <details><summary><b>🧑‍💻 Code</b></summary> <!-- gh -->
 
-### Install the SDK
+### API-key clients: install the SDK
+
+The Python exercises below explicitly use named API keys, including the RAG and ingestion samples. Create a key
+for this app only after a gateway **Owner** enables key-based access and acknowledges the risks, as in
+[lab 10](../10-api-keys/README.md#key-based-access-prerequisite). Set `AI_GATEWAY_API_KEY` without
+printing or saving its value. Use [lab 11's refreshing token provider](../11-entra-rbac/README.md) for an Entra app.
+The notebook follows this API-key-client exercise too.
+The key-creating Bicep and Terraform tracks do not enable key-based access. Their all-in-one deployment on new
+default-disabled gateways remains pending the Phase 2 API update.
 
 The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from
 the environment. Run the commands from the lab folder.
@@ -1156,7 +1190,7 @@ Shorter:     256 dimensions with dimensions=256
 </details> <!-- gh -->
 <!-- /tracks -->
 
-## Build a mini RAG app
+## API-key clients: build a mini RAG app
 
 [infra/rag.py](infra/rag.py) is a whole RAG app in about 80 lines. It embeds eight help desk articles in one batch,
 embeds the question with the same alias, ranks the articles by cosine similarity, and asks `gpt-5-mini` to answer
@@ -1439,13 +1473,13 @@ for a model that the gateway doesn't know, fails at the gateway:
 ```bash title="Bash"
 # Send a chat request to the embeddings alias, which supports only the embeddings endpoint
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_EMBEDDINGS_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}" \
   | jq -r '"🚦 \(.error.code // .statusCode): \(.error.message // .message)"'
 
 # Ask for an embedding model that the gateway doesn't publish
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"text-embedding-3-large\",\"input\":\"ping\"}" \
   | jq -r '"🚦 \(.error.code // .statusCode): \(.error.message // .message)"'
 ```
@@ -1457,14 +1491,14 @@ curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
 # Send a chat request to the embeddings alias, which supports only the embeddings endpoint
 $body = @{ model = $env:AI_GATEWAY_EMBEDDINGS_MODEL; messages = @(@{ role = "user"; content = "ping" }) } | ConvertTo-Json -Depth 5
 $reply = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
 $error1 = ($reply.Content | ConvertFrom-Json).error
 Write-Host "🚦 $($error1.code): $($error1.message)"
 
 # Ask for an embedding model that the gateway doesn't publish
 $body = @{ model = "text-embedding-3-large"; input = "ping" } | ConvertTo-Json
 $reply = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/embeddings" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
 $error2 = ($reply.Content | ConvertFrom-Json).error
 Write-Host "🚦 $($error2.code): $($error2.message)"
 ```
@@ -1477,7 +1511,7 @@ Expected output:
 🚦 model_not_found: 'text-embedding-3-large' is not a known model alias.
 ```
 
-### Run an ingestion burst
+### Run an ingestion burst (API-key client)
 
 [infra/ingest.py](infra/ingest.py) sends eight batches of 20 short chunks, about 800 tokens each, with the SDK's
 retries turned off so that you see every response. The gateway applies a new token limit within about 30 seconds, so

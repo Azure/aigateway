@@ -916,6 +916,29 @@ nothing survives both readings there is no inference to split off, and the propo
 
 ## Applying the plan
 
+Use [Microsoft Entra ID for runtime callers](https://ai.gateway.azure.com/docs/security/authenticate-entra),
+with `access/subscriptions` settled on `entra-rbac`. Supply the caller object IDs, principal types, and
+least-privilege alias/tool-server scopes through `prereq:caller-rbac`. A shared APIM subscription doesn't identify
+those principals. Grant **AI Gateway Models User** on each required alias and **AI Gateway Tools User** on each
+required server. Apps request `https://ai.gateway.azure.com/.default` through a refreshing token provider;
+delegated CLI callers request `https://ai.gateway.azure.com/Data.All`.
+
+Complete every configuration phase. Verify caller cutover separately with authorized requests and denial outside
+the assigned scopes; completed configuration phases do not prove that clients have switched authentication.
+
+> [!WARNING]
+> **Legacy API-key plans:** inspect `migrate-apim summary plan.json --item access/subscriptions` before execution.
+> Older plans can target APIM's built-in all-access subscription as a key named `master`. Use a tool version
+> that excludes that subscription from API-key targets and generate a new plan. If unavailable, stop and contact
+> the migration-tool owners. Never recreate `master`, remove its target by hand, or skip/resume around
+> a phase. Every phase must complete.
+
+**API-key clients:** a gateway **Owner** must enable key-based access and acknowledge the static-key risks before
+any key-creating migration variant runs. Phase 2's gateway-level `properties.disableLocalAuth` disables all key
+authentication by default on new gateways; it is not a switch for one key. The current API and CLI cannot express
+the toggle, so this tool does not enable it. Prefer the Entra path above rather than attempting an unavailable
+property or flag. Phase 2 default-disabled validation is pending product availability.
+
 ```bash
 migrate-apim apply --plan plan.json --inventory inventory.json --preflight
 migrate-apim apply --plan plan.json --inventory inventory.json --next-phase            # rehearsal

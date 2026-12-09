@@ -260,6 +260,26 @@ that when you report it, and name the variants in `collapsedFrom` that did not w
 creates nothing** unless the access item was settled on `gateway-key-per-consumer`, and even then
 no APIM key value crosses: every caller is re-keyed, which is a cutover task, not a migration step.
 
+**Use Entra ID with least-privilege RBAC for runtime callers.** Settle `access/subscriptions` on `entra-rbac`.
+Require caller object IDs, principal types, and alias/tool-server scopes through `prereq:caller-rbac`; APIM's shared
+subscription does not identify those principals. Assign **AI Gateway Models User** on required aliases and
+**AI Gateway Tools User** on required servers. Apps use a refreshing token provider for
+`https://ai.gateway.azure.com/.default`; delegated CLI callers request `https://ai.gateway.azure.com/Data.All`.
+Complete every configuration phase and verify caller cutover separately, including denied requests outside the
+assigned scopes.
+
+**Legacy API-key plans:** inspect the access item's target before execution. Older plans can target APIM's built-in
+subscription as `master`. Use a tool version that explicitly excludes it from API-key targets and generate a new
+plan. If unavailable, stop and contact the migration-tool owners. Never recreate `master`, remove its
+target by hand, or advise skipping/resuming around a phase. Every phase must complete before reporting the
+configuration migration complete.
+
+**API-key clients:** before any key-creating variant, require a gateway Owner to enable key-based access and
+acknowledge the risks. Phase 2 disables all key-based access by default on new gateways through
+`properties.disableLocalAuth`; existing gateways initialize it to `false`. The current gateway API and CLI do not
+expose the control. Do not add a property or flag, claim this tool enables it, or bypass a blocked phase.
+Use Entra caller RBAC and report default-disabled end-to-end verification as pending Phase 2 availability.
+
 If a step comes back `mutationUnknown`, the write was accepted but its outcome could not be
 established. Do not retry it. Re-running the phase reconciles it by reading the target.
 

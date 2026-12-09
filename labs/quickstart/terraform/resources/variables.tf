@@ -68,3 +68,9 @@ variable "api_key_name" {
   type        = string
   default     = "app-first-call"
 }
+
+variable "create_api_key" {
+  description = "Create a named key after an Owner enables key-based access. Does not enable key-based access. The quick start defaults this to false."
+  type        = bool
+  default     = true
+}

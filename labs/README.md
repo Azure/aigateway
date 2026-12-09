@@ -129,7 +129,7 @@ API keys, Microsoft Entra ID, RBAC, and backend identities.
 
 | # | Lab | Level | Time | Tracks | Notebook |
 | :-: | :-- | :-- | --: | :-- | :-: |
-| 10 | [Issue and rotate runtime API keys](10-api-keys/README.md) | Beginner | 15 min | Portal · CLI · Bicep · Terraform |  |
+| 10 | [Issue and regenerate runtime API keys](10-api-keys/README.md) | Beginner | 15 min | Portal · CLI · Bicep · Terraform |  |
 | 11 | [Go keyless with Microsoft Entra ID and RBAC](11-entra-rbac/README.md) | Intermediate | 45 min | Portal · CLI · Bicep · Code · Terraform | [📓](11-entra-rbac/11-entra-rbac.ipynb) |
 | 12 | [Call backends with managed identities](12-backend-identity/README.md) | Intermediate | 20 min | Portal · CLI · Bicep · Terraform |  |
 

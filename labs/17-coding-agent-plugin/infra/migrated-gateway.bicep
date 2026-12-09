@@ -7,8 +7,8 @@
 // - the deployment gpt-5-mini as a model, with the llm-token-limit policy as a per-caller tokenLimit
 // - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 // - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
-// - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer). Every gateway also has a
-//   built-in master key.
+// - API-key client variant: one named runtime key for ticket-app (decision gateway-key-per-consumer).
+//   The default migration uses Entra RBAC with caller object IDs and asset scopes supplied separately.
 // What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
 // x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
 // (gateway-metrics-only).

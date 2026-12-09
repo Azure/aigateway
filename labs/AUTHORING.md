@@ -56,8 +56,11 @@ site shows a ⚡ instead of a number and "Quick start" instead of "Lab NN". The 
 band link to it. Keep it to five minutes, with no notebook: a portal track, an Azure CLI track that runs in
 Cloud Shell, and a Bicep + azd track. Like every lab, its **Before you begin** starts with the **One-time setup**
 card, and the later labs reuse that setup. The Bicep + azd track moves into `quickstart/` in the clone and deploys
-its `azure.yaml` and `infra/` (see [azd templates](#azd-templates)). It uses lab 02's names (`foundry-models`, `gpt-5-mini`, `app-first-call`), so
-labs 03 onward work on its gateway. Each track ends with the first call and then its own **Clean up** step, so the lab
+its `azure.yaml` and `infra/` (see [azd templates](#azd-templates)). It uses `foundry-models` and `gpt-5-mini`, and
+authorizes the runtime caller with Entra ID and alias-scoped RBAC. Its root templates create no app key. The shared
+resource modules retain an explicit key-creation option, enabled by default for existing API-key lab callers;
+the quickstart roots disable it. API-key client exercises create their own named keys. Each track ends with the
+first call and then its own **Clean up** step, so the lab
 has no separate call, verify, or clean up section. Teach the details in labs 00 to 02 instead.
 
 ### The home page's architecture map
@@ -541,7 +544,7 @@ Keep the video optional: every step it shows must also be written in the lab.
   models, aliases (`model-alias update --policies` for an alias's policies), model policies
   (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies (`az aigateway policy`, with
   `--gateway-name`), telemetry exporters, API keys (including `api-key update --state` and
-  `api-key regenerate --key-type secondary`), and MCP servers (including `mcp update --versions`, `--allow-list`,
+  `api-key regenerate --key-type primary`, the `regeneratePrimaryKey` operation), and MCP servers (including `mcp update --versions`, `--allow-list`,
   `--block-list`, and `--policies` for agent hooks). The `policy set-*` and `policy remove` commands keep the
   other Gateway scope policies. 1.0.0b34 removed the content safety options: at model scope, read the policies,
   merge, and write them back with `model update --policies`; at Gateway scope, use `az rest`. Don't pass

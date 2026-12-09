@@ -1,6 +1,6 @@
 # The building blocks of the quick start, the same ones that the portal, Azure CLI, and Bicep tracks create:
 # a gateway, a Foundry model deployment, a model provider that signs in with the gateway's managed identity,
-# an alias that apps send in the "model" field, and a runtime API key. The labs reuse this module.
+# an alias that apps send in the "model" field, and an optional API key for key-specific labs.
 terraform {
   required_providers {
     azapi = {
@@ -152,9 +152,10 @@ resource "azapi_resource" "alias" {
   schema_validation_enabled = false
 }
 
-# 5. A runtime API key for your first app. Read its value with az aigateway api-key list-secrets; it's never an
+# 5. Optional API-key clients: read the named key with az aigateway api-key list-secrets; it's never an
 #    output, so it stays out of the Terraform state.
 resource "azapi_resource" "api_key" {
+  count     = var.create_api_key ? 1 : 0
   type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
   name      = var.api_key_name
   parent_id = azapi_resource.gateway.id
@@ -166,4 +167,9 @@ resource "azapi_resource" "api_key" {
   }
 
   schema_validation_enabled = false
+}
+
+moved {
+  from = azapi_resource.api_key
+  to   = azapi_resource.api_key[0]
 }

@@ -1,6 +1,6 @@
 // The building blocks of the quick start, the same ones that the portal and Azure CLI tracks create:
 // a gateway, a Foundry model deployment, a model provider that signs in with the gateway's managed identity,
-// an alias that apps send in the "model" field, and a runtime API key.
+// an alias that apps send in the "model" field, and an optional API key for key-specific labs.
 targetScope = 'resourceGroup'
 
 param location string
@@ -21,6 +21,9 @@ param capacity int = 10
 
 param providerName string = 'foundry-models'
 param apiKeyName string = 'app-first-call'
+
+@description('Create a named key after an Owner enables key-based access. Does not enable key-based access. The quick start defaults this to false.')
+param createApiKey bool = true
 
 var foundryUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 
@@ -145,10 +148,10 @@ resource alias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01
   }
 }
 
-// 5. A runtime API key for your first app. Read its value with az aigateway api-key list-secrets; it's never a
+// 5. Optional API-key clients: read the named key with az aigateway api-key list-secrets; it's never a
 //    deployment output.
 #disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
+resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = if (createApiKey) {
   parent: gateway
   name: apiKeyName
   properties: {
@@ -170,4 +173,4 @@ output modelId string = model.id
 output modelVersion string = deployment.properties.model.version
 output foundryId string = foundry.id
 output foundryEndpoint string = foundry.properties.endpoint
-output apiKeyName string = apiKey.name
+output apiKeyName string = createApiKey ? apiKey!.name : ''
