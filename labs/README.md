@@ -7,7 +7,7 @@
   <a href="https://azure.github.io/aigateway/"><img alt="labs site: azure.github.io/aigateway" src="https://img.shields.io/badge/labs_site-azure.github.io%2Faigateway-0078D4"></a>
   <img alt="labs: 36" src="https://img.shields.io/badge/labs-36-5C2D91">
   <img alt="learning paths: 5" src="https://img.shields.io/badge/learning_paths-5-107C10">
-  <img alt="notebooks: 16" src="https://img.shields.io/badge/notebooks-16-F37626?logo=jupyter&amp;logoColor=white">
+  <img alt="notebooks: 17" src="https://img.shields.io/badge/notebooks-17-F37626?logo=jupyter&amp;logoColor=white">
   <img alt="tracks: Portal · CLI · REST · Bicep · Terraform · Code" src="https://img.shields.io/badge/tracks-Portal_%C2%B7_CLI_%C2%B7_REST_%C2%B7_Bicep_%C2%B7_Terraform_%C2%B7_Code-505050">
 </p>
 <!-- gh:end -->
@@ -111,7 +111,7 @@ Federate MCP servers, APIs, and connectors behind one endpoint.
 | 05 | [Control which tools agents can call](05-mcp-tool-controls/README.md) | Intermediate | 20 min | Portal · CLI · Bicep · Terraform |  |
 | 30 | [Govern MCP tool calls with agent hooks](30-agent-hooks/README.md) | Advanced | 40 min | Portal · CLI · Bicep · Terraform |  |
 | 33 | [Connect Microsoft 365 Copilot to MCP tools as the signed-in user](33-copilot-obo-mcp/README.md) | Advanced | 60 min | Portal · CLI · Bicep · Terraform |  |
-| 34 | [Send email as the signed-in user with Connector Namespace MCP tools](34-connector-namespace-obo/README.md) | Advanced | 45 min | Portal · CLI · Bicep · Terraform |  |
+| 34 | [Send email as the signed-in user with Connector Namespace MCP tools](34-connector-namespace-obo/README.md) | Advanced | 45 min | Portal · CLI · Bicep · Terraform | [📓](34-connector-namespace-obo/34-connector-namespace-obo.ipynb) |
 
 ### Governance & cost
 
@@ -194,6 +194,7 @@ every cell stays short.
 | 📓 [`17-coding-agent-plugin.ipynb`](17-coding-agent-plugin/17-coding-agent-plugin.ipynb) | [17 · Coding-agent plugin](17-coding-agent-plugin/README.md) | 45 min |
 | 📓 [`24-github-copilot-byok.ipynb`](24-github-copilot-byok/24-github-copilot-byok.ipynb) | [24 · GitHub Copilot BYOK](24-github-copilot-byok/README.md) | 40 min |
 | 📓 [`25-claude-code.ipynb`](25-claude-code/25-claude-code.ipynb) | [25 · Claude Code](25-claude-code/README.md) | 40 min |
+| 📓 [`34-connector-namespace-obo.ipynb`](34-connector-namespace-obo/34-connector-namespace-obo.ipynb) | [34 · Connector Namespace on-behalf-of](34-connector-namespace-obo/README.md) | 45 min |
 <!-- gh:end -->
 
 1. Install [Python](https://www.python.org/downloads/) 3.10 or later, the

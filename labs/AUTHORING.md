@@ -323,7 +323,9 @@ az aigateway model policy set-token-limit -g "$RG" --gateway-name "$GATEWAY" --p
 ````
 
 - Consecutive `<!-- track: id | Label -->` markers form one tab group; `<!-- /tracks -->` closes it.
-- Track ids: `portal`, `cli`, `iac`, `code`, `rest`. The reader's choice is remembered across labs.
+- Track ids: `portal`, `cli`, `iac`, `code`, `rest`, `notebook`. The reader's choice is remembered across labs.
+- A `notebook` track (📓 **Notebook**) tells the reader which notebook cells replace a step, such as a deployment.
+  The front matter `tracks` doesn't list it: the lab's notebook adds the **Notebook** chip.
 - Each `###` inside a track is a step. Keep steps small: one screen or one command block.
 - Use `<!-- steps -->` … `<!-- /steps -->` to number `###` steps outside track tabs.
 
@@ -446,7 +448,8 @@ Kinds: `NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`. A blockquote starting w
   `jev-01…15-*.webp` (lab 31), `foundry-conn-01…14-*.webp` (lab 32, in the Microsoft Foundry portal),
   `agent-365-01…07-*.webp` (lab 20, in the Microsoft 365 admin center and the AI Gateway portal), and
   `copilot-obo-01…12-*.webp` (lab 33, in the AI Gateway portal, the Teams Developer Portal, the Microsoft 365 admin
-  center, and Copilot Cowork), and `connector-obo-01…03-*.webp` (lab 34).
+  center, and Copilot Cowork), and `connector-obo-01…12-*.webp` (lab 34, in the AI Gateway portal, the Microsoft
+  Entra admin center, and connectors.azure.com).
 - New screenshots: crop to the relevant area, replace real names, emails, and IDs with Contoso placeholders, mask
   every key, highlight the controls to select with magenta (`#e3008c`) boxes, and save as WebP, 1600 px wide at most.
 - Diagrams in `assets/diagrams/`: `architecture.svg`, `request-lifecycle.svg`, `aliases.svg`,
@@ -600,7 +603,8 @@ Keep the video optional: every step it shows must also be written in the lab.
 Every lab with a `code` track ships a Jupyter notebook, `NN-slug/NN-slug.ipynb`, that runs the lab's code end to
 end, so readers run the code from one place instead of copying it into files. Other labs may ship one too. The
 build finds it automatically: the lab page gets a **Notebook** button and a **Notebook** track chip, the catalog
-gets a **Notebook** filter, and the GitHub header and the **Run the notebooks** table link to it.
+gets a **Notebook** filter, and the GitHub header and the **Run the notebooks** table link to it. When a step has
+tracks, add a `notebook` track that names the cells to run, as lab 34 does for its deployment and clean-up.
 
 A notebook deploys the lab's own Bicep files, or runs the lab's own `azd` project, so the notebook and the other
 tracks can't drift apart. It keeps its cells short by importing [`shared/utils.py`](shared/utils.py):

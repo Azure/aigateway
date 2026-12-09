@@ -33,6 +33,8 @@ from mcp.types import CallToolResult, TextContent
 AI_GATEWAY_SCOPE = "https://ai.gateway.azure.com/.default"
 CONSENT_REQUIRED = -32001
 SERVER = "outlook"
+# The read-only tool that checks consent: the lab's tool name, or the default name when the portal creates the connector.
+READ_TOOLS = ("list_my_emails", "GetEmailsV3")
 REQUEST = (
     "Send me an email with the subject 'Hello from Azure AI Gateway'. In two short sentences, say that a LangChain "
     "agent sent it from my own mailbox through Azure AI Gateway, on my behalf."
@@ -131,7 +133,7 @@ async def main() -> None:
     tools = await client.get_tools()
     print(f"👤 {user}: model {model_name} and MCP server {server} ({len(tools)} tools) through {gateway_url}\n")
 
-    read_tool = next((t.name for t in tools if t.name.endswith("list_my_emails")), None)
+    read_tool = next((t.name for t in tools if t.name.endswith(READ_TOOLS)), None)
     if read_tool:
         await ensure_consent(client, read_tool)
 

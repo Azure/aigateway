@@ -12,7 +12,7 @@ tags: [on-behalf-of, OBO, MCP, Connector Namespace, connectors.azure.com, Office
 objectives:
   - Explain each token of the on-behalf-of chain from an agent through AI Gateway to a Connector Namespace MCP server
   - Deploy a Connector Namespace with a per-user Office 365 Outlook MCP server and the access policies that admit the gateway and the user
-  - Register the Outlook MCP server on the gateway with an on-behalf-of backend in the Azure CLI, with Bicep and azd, or with Terraform, and check it in the AI Gateway portal
+  - Register the Outlook MCP server on the gateway with an on-behalf-of backend in the AI Gateway portal, in the Azure CLI, with Bicep and azd, with Terraform, or in a Jupyter notebook
   - Run a LangChain agent that sends email from your own mailbox with your Microsoft Entra token, and give Outlook your consent on first use
   - Prove that only the token that the gateway exchanges reaches the Outlook MCP server
 prereqs:
@@ -30,17 +30,17 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 45 min | Advanced | Portal · Azure CLI · Bicep + azd · Terraform | [04 · Federate MCP tools](../04-federate-mcp-tools/README.md)<br>[11 · Entra ID & RBAC](../11-entra-rbac/README.md) |
+| 45 min | Advanced | Portal · Azure CLI · Bicep + azd · Terraform · Notebook | [04 · Federate MCP tools](../04-federate-mcp-tools/README.md)<br>[11 · Entra ID & RBAC](../11-entra-rbac/README.md) |
 
 **You'll learn to**
 
 - Explain each token of the on-behalf-of chain from an agent through AI Gateway to a Connector Namespace MCP server
 - Deploy a Connector Namespace with a per-user Office 365 Outlook MCP server and the access policies that admit the gateway and the user
-- Register the Outlook MCP server on the gateway with an on-behalf-of backend in the Azure CLI, with Bicep and azd, or with Terraform, and check it in the AI Gateway portal
+- Register the Outlook MCP server on the gateway with an on-behalf-of backend in the AI Gateway portal, in the Azure CLI, with Bicep and azd, with Terraform, or in a Jupyter notebook
 - Run a LangChain agent that sends email from your own mailbox with your Microsoft Entra token, and give Outlook your consent on first use
 - Prove that only the token that the gateway exchanges reaches the Outlook MCP server
 
-**Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/34-connector-namespace-obo/) with your own values filled in · 📁 [Lab files](infra/)
+**Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/34-connector-namespace-obo/) with your own values filled in · 📓 [Jupyter notebook](34-connector-namespace-obo.ipynb) · 📁 [Lab files](infra/)
 
 **On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Review the agent](#review-the-agent) · [Deploy the Connector Namespace and register the MCP server](#deploy-the-connector-namespace-and-register-the-mcp-server) · [Check the on-behalf-of settings](#check-the-on-behalf-of-settings) · [Send an email as yourself](#send-an-email-as-yourself) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
 <!-- gh:end -->
@@ -83,8 +83,19 @@ identity, so no secret exists anywhere in the chain.
   on it. The first on-behalf-of setup retrieves secrets even when the backend stores none.
 - The `Microsoft.Web` resource provider, which hosts Connector Namespaces, registered in the subscription:
   `az provider register --namespace Microsoft.Web --wait`.
-- A recent Bicep CLI, which `az bicep upgrade` installs. The templates register the app with the Microsoft Graph
-  Bicep extension.
+- On the **Azure CLI** track, Azure CLI 2.75.0 or later, and the
+  [Connector Namespace CLI](https://github.com/Azure/Connectors/blob/main/public-preview/connector-namespace-cli/README.md)
+  extension, `connector-namespace`, version `1.0.0b33` or later. Install it with
+  `curl -fsSL https://aka.ms/connector-namespace-cli-install | sh` in Bash, or
+  `irm https://aka.ms/connector-namespace-cli-install-ps | iex` in PowerShell, then check it with
+  `az extension show --name connector-namespace --query version -o tsv`.
+- On the **Bicep + azd** track, a recent Bicep CLI, which `az bicep upgrade` installs. The templates register the
+  app with the Microsoft Graph Bicep extension.
+- On the **Portal** track, permission to register apps and grant tenant-wide admin consent in the
+  [Microsoft Entra admin center](https://entra.microsoft.com), and access to
+  [connectors.azure.com](https://connectors.azure.com).
+- On the **Notebook** track, Jupyter with a Python 3.10 or later kernel, for example Visual Studio Code with the
+  Jupyter extension, and the gateway and `gpt-5-mini` model alias of the notebooks of labs 01 and 02.
 - `jq`, for the Bash commands, and Python 3.10 or later, for the agent.
 - Run the scripts from the lab's folder, `~/aigateway/labs/34-connector-namespace-obo`.
 
@@ -140,14 +151,16 @@ A Connector Namespace hosts managed connectors, such as Office 365 Outlook, as M
 namespace either calls the connector with one shared connection, or with **per-user authentication**
 (`OnBehalfOfUser`) with a connection for each user. A per-user server accepts only a delegated token for Azure API
 Connections, issued to a confidential client app. That app can't be your agent, which would then need a secret. It's
-an app that the gateway signs in as. The lab names the pieces after a suffix such as `k3v7qz`:
+an app that the gateway signs in as. The **Bicep + azd**, **Terraform**, and **Notebook** tracks name the pieces after
+a suffix such as `k3v7qz`. The **Portal** and **Azure CLI** tracks name them after your gateway instead:
+`id-<gateway>-obo`, `aigw-lab34-<gateway>-token-exchange`, and `cn-<gateway>`.
 
 | Piece | What it is | Its job |
 |---|---|---|
 | Gateway identity, `id-aigw-<suffix>-gateway` | A user-assigned managed identity on the gateway | Proves to Microsoft Entra ID that the gateway is the token exchange app |
 | Token exchange app, `aigw-lab34-<suffix>-token-exchange` | An app registration with no secret, whose federated credential trusts the gateway identity, and which holds tenant-wide consent to `Runtime.All` of Azure API Connections | The gateway signs in as this app to exchange the user's token |
 | Connector Namespace, `cn-aigw-<suffix>` | A `Microsoft.Web/connectorGateways` resource on connectors.azure.com | Hosts the connectors and their MCP servers |
-| Outlook MCP server, `outlook-mail` | A per-user MCP server of the namespace with two Office 365 Outlook tools, `send_email` and `list_my_emails`, and no API keys | Calls Outlook as the user in the token |
+| Outlook MCP server, `outlook-mail` | A per-user MCP server of the namespace with two Office 365 Outlook tools, `send_email` and `list_my_emails`, and no API keys. On the **Portal** track, the tools keep their operation names, `SendEmailV2` and `GetEmailsV3` | Calls Outlook as the user in the token |
 | Access policies, `app-<client ID>` and `user-<object ID>` | Two policies on the Outlook MCP server | Admit a call only when both the calling app and the user, or a group of the user, match |
 | Your Outlook connection | A connection that the namespace creates the first time you consent | Signs in to your own mailbox. The namespace holds no shared credential |
 
@@ -176,7 +189,7 @@ LangGraph. It uses the same token for the model and the tools, and needs nothing
 | Sign-in | `AzureCliCredential` gets a token for `https://ai.gateway.azure.com/.default` as you. The script refuses to run as a service principal, because the on-behalf-of flow needs a user |
 | Model | `ChatOpenAI` with `use_responses_api=True` calls `<gateway-url>/default/models/openai/v1`, with the token provider as its API key |
 | Tools | `MultiServerMCPClient` loads the tools from `<gateway-url>/default/toolservers/<server>/mcp`, with a fresh token on each request |
-| Consent | Before the agent runs, the script calls `list_my_emails` once. If it gets `-32001`, it prints the consent link and waits while you sign in |
+| Consent | Before the agent runs, the script calls the read tool, `list_my_emails` or `GetEmailsV3`, once. If it gets `-32001`, it prints the consent link and waits while you sign in |
 | Empty results | `send_email` returns no content when it succeeds. The `report_empty_success` interceptor tells the model that the call succeeded, so that it doesn't send the email twice |
 | Agent | `create_agent` with a system prompt that names you, so that "me" means your address. The script prints each tool call and its status |
 
@@ -184,7 +197,7 @@ LangGraph. It uses the same token for the model and the tools, and needs nothing
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/send_email_agent.py`](infra/send_email_agent.py)
 
-<details><summary>Show all 157 lines</summary>
+<details><summary>Show all 159 lines</summary>
 
 ```py
 """A LangChain agent that sends email as the signed-in user through Azure AI Gateway.
@@ -222,6 +235,8 @@ from mcp.types import CallToolResult, TextContent
 AI_GATEWAY_SCOPE = "https://ai.gateway.azure.com/.default"
 CONSENT_REQUIRED = -32001
 SERVER = "outlook"
+# The read-only tool that checks consent: the lab's tool name, or the default name when the portal creates the connector.
+READ_TOOLS = ("list_my_emails", "GetEmailsV3")
 REQUEST = (
     "Send me an email with the subject 'Hello from Azure AI Gateway'. In two short sentences, say that a LangChain "
     "agent sent it from my own mailbox through Azure AI Gateway, on my behalf."
@@ -320,7 +335,7 @@ async def main() -> None:
     tools = await client.get_tools()
     print(f"👤 {user}: model {model_name} and MCP server {server} ({len(tools)} tools) through {gateway_url}\n")
 
-    read_tool = next((t.name for t in tools if t.name.endswith("list_my_emails")), None)
+    read_tool = next((t.name for t in tools if t.name.endswith(READ_TOOLS)), None)
     if read_tool:
         await ensure_consent(client, read_tool)
 
@@ -353,82 +368,193 @@ On GitHub, open [infra/send_email_agent.py](infra/send_email_agent.py).
 
 The Connector Namespace prefixes each tool with its connector, `office365`, and the gateway adds the backend's
 namespace, `outlook`, so the agent sees the tools as `outlook_office365_send_email` and
-`outlook_office365_list_my_emails`.
+`outlook_office365_list_my_emails`. The connectors.azure.com portal doesn't rename the tools, so a server that you
+create there keeps the operation names: `outlook_office365_SendEmailV2` and `outlook_office365_GetEmailsV3`. The
+agent finds the read tool by either name.
 
 ## Deploy the Connector Namespace and register the MCP server
 
-The AI Gateway portal doesn't create app registrations or Connector Namespaces, so on the **Portal** track, follow
-the **Azure CLI** steps here, then check the on-behalf-of settings in the portal.
+Pick one track. Each track ends by setting the variables that the next sections use.
 
-<!-- track: cli | Azure CLI -->
-<details open><summary><b>⌨️ Azure CLI</b></summary> <!-- gh -->
+<!-- track: portal | Portal -->
+<details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
 
-### Deploy the Connector Namespace
+This track uses three portals: the [AI Gateway portal](https://ai.gateway.azure.com) for the gateway, the
+[Microsoft Entra admin center](https://entra.microsoft.com) for the token exchange app, and
+[connectors.azure.com](https://connectors.azure.com) for the Connector Namespace. It names each piece after your
+gateway.
 
-[`infra/backend.bicep`](infra/backend.bicep) creates the gateway identity, the token exchange app, and the Connector
-Namespace with its per-user Outlook MCP server. The server's user access policy admits you, the user who deploys.
-It takes about a minute.
+### Create the gateway identity
+
+Open the [AI Gateway portal](https://ai.gateway.azure.com) and select your gateway. Select **Managed identities** ›
+**Configure identities**. Under **User-assigned identities**, select **Add identity** › **Create new**, which creates
+a user-assigned managed identity in the gateway's subscription, resource group, and region, then attaches it.
+**Name** starts with the gateway's name. Set it to `id-<gateway>-obo`, and select **Add identity**. It takes about
+30 seconds.
+
+The identity appears in the table with its **Name**, **Principal**, **Client ID**, and **Subscription**. The gateway
+keeps its system-assigned identity.
+
+### Register the token exchange app
+
+Open the [Microsoft Entra admin center](https://entra.microsoft.com), and select **App registrations** ›
+**New registration**. Set **Name** to `aigw-lab34-<gateway>-token-exchange`, keep the single tenant
+**Supported account types**, and select **Register**. Copy the **Application (client) ID** from the **Overview**: you
+need it in the next steps.
+
+Let AI Gateway ask this app for a federation token. Select **Expose an API**:
+
+1. Next to **Application ID URI**, select **Add**, keep `api://<client ID>`, and select **Save**.
+2. Select **Add a scope**, set these fields, and select **Add scope**:
+
+   | Field | Value |
+   |---|---|
+   | **Scope name** | `FederationApp.Access` |
+   | **Who can consent?** | **Admins and users** |
+   | **Admin consent display name** | `Exchange user tokens through Azure AI Gateway` |
+   | **Admin consent description** | `Allows Azure AI Gateway to exchange the signed-in user's token through this app.` |
+   | **User consent display name** | `Let Azure AI Gateway act on your behalf` |
+   | **User consent description** | `Allows Azure AI Gateway to call connector tools on your behalf.` |
+   | **State** | **Enabled** |
+
+3. Select **Add a client application**, set **Client ID** to AI Gateway's app ID,
+   `18550318-e177-4205-a743-6816d6fcdc3f`, check the `FederationApp.Access` scope under **Authorized scopes**, and
+   select **Add application**.
+
+Let the app call the connectors as the user. Select **API permissions** › **Add a permission** ›
+**APIs my organization uses**, search for **Azure API Connections**, and select it. Select
+**Delegated permissions**, check `Runtime.All`, and select **Add permissions**. Then select
+**Grant admin consent for <tenant>**, and confirm with **Yes**.
+
+Let the gateway sign in as the app without a secret. Select **Certificates & secrets** › **Federated credentials** ›
+**Add credential**, and set **Federated credential scenario** to **Managed Identity**. Select
+**Select a managed identity**, pick the user-assigned identity `id-<gateway>-obo`, and select **Select**. Keep the
+**Audience**, `api://AzureADTokenExchange`, set **Name** to `ai-gateway` and **Description** to
+`Azure AI Gateway user-assigned managed identity`, and select **Add**.
+
+![The Add a credential page of the token exchange app, with the gateway identity, the name ai-gateway, and the audience api://AzureADTokenExchange](../assets/screens/connector-obo-04-federated-credential.webp "The federated credential lets the gateway identity sign in as the token exchange app, so the app needs no secret.")
+
+### Create the Connector Namespace
+
+Open [connectors.azure.com](https://connectors.azure.com), and select **Connector Namespaces** › **Create**. On
+**Create Connector Namespace (Early Access)**, set:
+
+| Field | Value |
+|---|---|
+| **Name** | `cn-<gateway>` |
+| **Subscription** | Your subscription |
+| **Resource Group** | **Create new**: `rg-aigw-lab34-connectors` |
+| **Region** | The gateway's region |
+| **System assigned** | **On** |
+
+Select **Create**, check the summary, and select **Create** again. It takes a few seconds. Select
+**Go to resource**.
+
+![The Create Connector Namespace page with the namespace name, a new resource group, the region, and the system-assigned identity on](../assets/screens/connector-obo-05-create-namespace.webp "Put the namespace in the gateway's region, in a resource group of its own for this lab.")
+
+### Create the Outlook MCP server
+
+On the namespace, select **MCP Connectors**. Open the menu next to **Create MCP Connector (Quick)**, and select
+**Create MCP Connector (Standard)**: the quick option picks a random name and publishes all 45 Outlook tools. The
+wizard has three steps: **Connectors**, **Authentication**, and **Tools**.
+
+1. On **Connectors**, search for `Office 365 Outlook`, and select **Office 365 Outlook**.
+2. On **Authentication**:
+   - Select the pencil next to **MCP connector name**, and set it to `outlook-mail`. Set **Description** to
+     `Send and read email as the signed-in user`.
+   - Under **Connection**, keep the new connection's name, keep the authentication type
+     **Office 365 (sign in as user)**, and select **Create Connection**. Sign in with your account, and wait for
+     **Connected**. The authentication modes stay unavailable until the connection is connected.
+   - Under **Authentication mode**, select **Per-user authentication**. In **Calling applications**, search for and
+     add the token exchange app, `aigw-lab34-<gateway>-token-exchange`. In **Allowed users or groups**, add
+     yourself.
+   - Select **Next**.
+
+   ![The Authentication step with the connected Outlook connection, Per-user authentication, the token exchange app as the calling application, and the signed-in user as the allowed user](../assets/screens/connector-obo-06-mcp-authentication.webp "Per-user authentication calls Outlook with each allowed user's own connection. The connection of this step only lets you finish the wizard.")
+
+3. On **Tools**, select **Deselect all**, then select **Get emails** and **Send an email**: the counter shows
+   **2 / 45**. On **Configure Inputs**, the inputs of **Send an email (V2)** are already **Agent**: the agent
+   supplies them. Under **Get emails (V3)**, select **Add optional inputs**, check **Folder**, **Subject Filter**,
+   **Fetch Only Unread Messages**, and **Top**, and select **Add (4)**. Switch **Folder** from **User** to
+   **Agent**, so that the agent picks the folder. Select **Create**.
+
+   ![The Tools step on Configure Inputs, with two of 45 tools selected and the four optional inputs of Get emails (V3) set to Agent](../assets/screens/connector-obo-07-mcp-tools.webp "User sets a fixed value now; Agent lets the agent supply the value at run time.")
+
+The MCP connector opens. Select **Access Policies**, and copy the **MCP ENDPOINT**. The wizard added the two access
+policies: `app-<client ID>` for the token exchange app, with the **Application** type, and `user-<object ID>` for
+you, with the **User** type. A third, **Connection (Inherited)** policy comes from the connection that you created
+in the wizard.
+
+![The outlook-mail MCP connector on Access Policies, with its MCP endpoint and the application and user policies](../assets/screens/connector-obo-08-mcp-endpoint.webp "A call gets in only when both the calling app and the user match a policy.")
+
+### Register the MCP server on the gateway
+
+In the AI Gateway portal, select **MCP servers** › **Add MCP server**. On **Basic info**, set:
+
+| Field | Value |
+|---|---|
+| **Name** | `outlook-mail` |
+| **Display name** | `Outlook mail` |
+| **Description** | `Office 365 Outlook tools of a Connector Namespace, called as the signed-in user with Microsoft Entra ID on-behalf-of.` |
+
+Select **Next**. On **Backends**, select **Add backend** › **MCP server**. In **Add MCP backend**, set:
+
+| Field | Value |
+|---|---|
+| **Endpoint URL** | The **MCP ENDPOINT** that you copied |
+| **Authentication** | **OAuth 2.0**, with the **OAuth profile** **On behalf of** |
+| **Token exchange application (client) ID** | The token exchange app's client ID |
+| **Managed identity for token exchange** | `id-<gateway>-obo` |
+| **Backend API scope to request** | `https://apihub.azure.com/Runtime.All` |
+| **Namespace** | `outlook` |
+
+Select **Validate**. The portal shows **Directory checks successful. Runtime verification pending.** Under
+**Information**, **Backend preauthorization couldn't be checked** is expected: Azure API Connections has no app
+registration in your tenant. Select **Add**.
+
+![The Add MCP backend panel with the On behalf of OAuth profile, the token exchange app, the gateway identity, and successful directory checks](../assets/screens/connector-obo-09-obo-backend.webp "Validate checks the app, the identity, and the federated credential in Microsoft Entra ID. The first tool call verifies the rest.")
+
+The backend's **MCP Versions** column shows **Not detected**, and the portal warns that
+**MCP version compatibility isn't confirmed for all backends**. Under **MCP version**, clear
+**Use all MCP versions**, and set **Supported MCP versions** to `2025-06-18` only. Select **Next**, which saves the
+server. On **Tools**, keep **Allow all tools**, and select **Create**. The server's **Overview** shows it as
+**Active**.
+
+![The Backends step with the on-behalf-of backend and the supported MCP version set to 2025-06-18](../assets/screens/connector-obo-10-mcp-version.webp "The Connector Namespace doesn't advertise its MCP versions, so pick the one it supports.")
+
+### Grant yourself the runtime roles
+
+Select **Access** › **Entra ID** › **Add role assignment**. In the **Add role assignments** wizard:
+
+1. On **Identities**, search for yourself, check your account, and select **Next**.
+2. On **Access**, select **Invoke gateway assets only**, and select **Next**.
+3. On **Scope**, select **Specific assets**. Under **Resources**, check your model alias and the **Outlook mail** MCP
+   server, and select **Next**.
+4. On **Review**, **Role assignments to create** lists **AI Gateway Models User** on the model alias and
+   **AI Gateway Tools User** on the MCP server. Select **Assign**.
+
+![The Review step of the Add role assignments wizard, with AI Gateway Models User on the model alias and AI Gateway Tools User on the Outlook mail MCP server](../assets/screens/connector-obo-11-role-assignments.webp "Tools User on the server lets you call its tools. Models User on the alias lets the agent call the model.")
+
+If you already have **AI Gateway Models User**, the extra assignment does no harm. Role assignments can take a few
+minutes to apply.
+
+### Set the variables
+
+Set the variables that the next sections use, and call the Outlook MCP server without a token.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Move into the lab's folder, which holds the templates and the agent
-cd ~/aigateway/labs/34-connector-namespace-obo &&
-  echo "📂 Lab folder: $(pwd)"
+# Go to the lab folder
+cd ~/aigateway/labs/34-connector-namespace-obo
 
-# Name the Connector Namespace's resource group, in the gateway's region
+# Find the Connector Namespace, and read the URL of its Outlook MCP server
 export BACKEND_RG="rg-aigw-lab34-connectors"
-export LOCATION="$(az aigateway show -g "$RG" -n "$GATEWAY" --query location -o tsv)"
-echo "📝 Connector Namespace in $BACKEND_RG, in $LOCATION"
-
-# Create the resource group
-az group create -n "$BACKEND_RG" -l "$LOCATION" -o none &&
-  echo "📦 Resource group $BACKEND_RG is ready in $LOCATION"
-
-# Deploy the identity, the token exchange app, and the Connector Namespace with its Outlook MCP server
-az deployment group create -g "$BACKEND_RG" -n lab34-backend -f infra/backend.bicep -o none &&
-  echo "🚀 The Connector Namespace is deployed to $BACKEND_RG"
-```
-</details> <!-- gh -->
-
-<details><summary>PowerShell</summary> <!-- gh -->
-
-```powershell title="PowerShell"
-# Move into the lab's folder, which holds the templates and the agent
-Set-Location ~/aigateway/labs/34-connector-namespace-obo
-if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
-
-# Name the Connector Namespace's resource group, in the gateway's region
-$BACKEND_RG = "rg-aigw-lab34-connectors"
-$LOCATION   = az aigateway show -g $RG -n $GATEWAY --query location -o tsv
-Write-Host "📝 Connector Namespace in $BACKEND_RG, in $LOCATION"
-
-# Create the resource group
-az group create -n $BACKEND_RG -l $LOCATION -o none
-if ($?) { Write-Host "📦 Resource group $BACKEND_RG is ready in $LOCATION" }
-
-# Deploy the identity, the token exchange app, and the Connector Namespace with its Outlook MCP server
-az deployment group create -g $BACKEND_RG -n lab34-backend -f infra/backend.bicep -o none
-if ($?) { Write-Host "🚀 The Connector Namespace is deployed to $BACKEND_RG" }
-```
-</details> <!-- gh -->
-
-### Read the outputs
-
-Read the IDs that the next steps need from the deployment's outputs, then call the Outlook MCP server without a
-token.
-
-<details open><summary>Bash</summary> <!-- gh -->
-
-```bash title="Bash"
-# Read the deployment's outputs
-OUTPUTS="$(az deployment group show -g "$BACKEND_RG" -n lab34-backend --query properties.outputs -o json)"
-export IDENTITY_ID="$(echo "$OUTPUTS" | jq -r .gatewayIdentityId.value)"
-export IDENTITY_CLIENT_ID="$(echo "$OUTPUTS" | jq -r .gatewayIdentityClientId.value)"
-export TOKEN_EXCHANGE_APP_ID="$(echo "$OUTPUTS" | jq -r .tokenExchangeAppId.value)"
-export NAMESPACE="$(echo "$OUTPUTS" | jq -r .namespaceName.value)"
-export CONNECTOR_MCP_URL="$(echo "$OUTPUTS" | jq -r .connectorMcpUrl.value)"
-echo "🔐 Token exchange app: $TOKEN_EXCHANGE_APP_ID"
+export NAMESPACE="$(az resource list -g "$BACKEND_RG" --resource-type Microsoft.Web/connectorGateways --query "[0].name" -o tsv)"
+NAMESPACE_ID="$(az resource show -g "$BACKEND_RG" -n "$NAMESPACE" --resource-type Microsoft.Web/connectorGateways \
+  --api-version 2026-05-01-preview --query id -o tsv)"
+export CONNECTOR_MCP_URL="$(az rest --method get --query properties.mcpEndpointUrl -o tsv \
+  --url "https://management.azure.com$NAMESPACE_ID/mcpServerConfigs/$MCP_SERVER?api-version=2026-05-01-preview")"
 echo "🌐 Outlook MCP server of $NAMESPACE: $CONNECTOR_MCP_URL"
 
 # Call the Outlook MCP server without a token: the Connector Namespace answers 401
@@ -439,14 +565,390 @@ echo "🔐 Anonymous call to the Outlook MCP server: HTTP $(curl -s -o /dev/null
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Read the deployment's outputs
-$OUTPUTS = az deployment group show -g $BACKEND_RG -n lab34-backend --query properties.outputs -o json | ConvertFrom-Json
-$IDENTITY_ID           = $OUTPUTS.gatewayIdentityId.value
-$IDENTITY_CLIENT_ID    = $OUTPUTS.gatewayIdentityClientId.value
-$TOKEN_EXCHANGE_APP_ID = $OUTPUTS.tokenExchangeAppId.value
-$NAMESPACE             = $OUTPUTS.namespaceName.value
-$CONNECTOR_MCP_URL     = $OUTPUTS.connectorMcpUrl.value
-Write-Host "🔐 Token exchange app: $TOKEN_EXCHANGE_APP_ID"
+# Go to the lab folder
+Set-Location ~/aigateway/labs/34-connector-namespace-obo
+
+# Find the Connector Namespace, and read the URL of its Outlook MCP server
+$BACKEND_RG   = "rg-aigw-lab34-connectors"
+$NAMESPACE    = az resource list -g $BACKEND_RG --resource-type Microsoft.Web/connectorGateways --query "[0].name" -o tsv
+$NAMESPACE_ID = az resource show -g $BACKEND_RG -n $NAMESPACE --resource-type Microsoft.Web/connectorGateways `
+  --api-version 2026-05-01-preview --query id -o tsv
+$CONNECTOR_MCP_URL = az rest --method get --query properties.mcpEndpointUrl -o tsv `
+  --url "https://management.azure.com$NAMESPACE_ID/mcpServerConfigs/${MCP_SERVER}?api-version=2026-05-01-preview"
+Write-Host "🌐 Outlook MCP server of ${NAMESPACE}: $CONNECTOR_MCP_URL"
+
+# Call the Outlook MCP server without a token: the Connector Namespace answers 401
+$anonymous = Invoke-WebRequest -Method Post -Uri $CONNECTOR_MCP_URL -ContentType 'application/json' -Body '{}' -SkipHttpErrorCheck
+Write-Host "🔐 Anonymous call to the Outlook MCP server: HTTP $($anonymous.StatusCode)"
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> The **Outlook mail** MCP server is **Active** in the AI Gateway portal, **Access** › **Entra ID** lists your two
+> roles, the Outlook MCP server's URL looks like
+> `https://app-<NN>.<region>.logic.azure.com/api/connectorGateways/<ID>/mcpServerConfigs/outlook-mail/mcp`, and the
+> anonymous call prints `HTTP 401`.
+
+</details> <!-- gh -->
+<!-- track: cli | Azure CLI -->
+<details><summary><b>⌨️ Azure CLI</b></summary> <!-- gh -->
+
+This track builds the backend with the Azure CLI, Microsoft Graph, and the
+[Connector Namespace CLI](https://github.com/Azure/Connectors/blob/main/public-preview/connector-namespace-cli/README.md),
+the `az connector-namespace` extension. It names each piece after your gateway, and each step reuses what already
+exists, so you can run the steps again.
+
+### Create the gateway identity
+
+The gateway signs in as the token exchange app with a user-assigned managed identity instead of a secret. Create the
+identity in a new resource group, which also holds the Connector Namespace.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Move into the lab's folder, which holds the agent and the MCP server's tools
+cd ~/aigateway/labs/34-connector-namespace-obo &&
+  echo "📂 Lab folder: $(pwd)"
+
+# Name the resource group of the Connector Namespace, in the gateway's region
+export BACKEND_RG="rg-aigw-lab34-connectors"
+export LOCATION="$(az aigateway show -g "$RG" -n "$GATEWAY" --query location -o tsv)"
+echo "📝 Connector Namespace in $BACKEND_RG, in $LOCATION"
+
+# Create the resource group
+az group create -n "$BACKEND_RG" -l "$LOCATION" -o none &&
+  echo "📦 Resource group $BACKEND_RG is ready in $LOCATION"
+
+# Create the user-assigned identity that the gateway signs in with, and read its IDs
+IDENTITY="$(az identity create -g "$BACKEND_RG" -n "id-$GATEWAY-obo" -o json)"
+export IDENTITY_ID="$(echo "$IDENTITY" | jq -r .id)"
+export IDENTITY_CLIENT_ID="$(echo "$IDENTITY" | jq -r .clientId)"
+export IDENTITY_PRINCIPAL_ID="$(echo "$IDENTITY" | jq -r .principalId)"
+echo "👤 Gateway identity id-$GATEWAY-obo: client ID $IDENTITY_CLIENT_ID, principal ID $IDENTITY_PRINCIPAL_ID"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Move into the lab's folder, which holds the agent and the MCP server's tools
+Set-Location ~/aigateway/labs/34-connector-namespace-obo
+if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
+
+# Name the resource group of the Connector Namespace, in the gateway's region
+$BACKEND_RG = "rg-aigw-lab34-connectors"
+$LOCATION   = az aigateway show -g $RG -n $GATEWAY --query location -o tsv
+Write-Host "📝 Connector Namespace in $BACKEND_RG, in $LOCATION"
+
+# Create the resource group
+az group create -n $BACKEND_RG -l $LOCATION -o none
+if ($?) { Write-Host "📦 Resource group $BACKEND_RG is ready in $LOCATION" }
+
+# Create the user-assigned identity that the gateway signs in with, and read its IDs
+$IDENTITY = az identity create -g $BACKEND_RG -n "id-$GATEWAY-obo" -o json | ConvertFrom-Json
+$IDENTITY_ID           = $IDENTITY.id
+$IDENTITY_CLIENT_ID    = $IDENTITY.clientId
+$IDENTITY_PRINCIPAL_ID = $IDENTITY.principalId
+Write-Host "👤 Gateway identity id-$GATEWAY-obo: client ID $IDENTITY_CLIENT_ID, principal ID $IDENTITY_PRINCIPAL_ID"
+```
+</details> <!-- gh -->
+
+### Register the token exchange app
+
+Register the app that the gateway signs in as. It exposes the `FederationApp.Access` scope at `api://<client ID>`,
+and pre-authorizes Azure AI Gateway for that scope, so the gateway gets the federation token on behalf of each user
+without asking them to consent. Microsoft Graph pre-authorizes only a scope that already exists, so the step updates
+the app twice.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Read your tenant, and the app IDs of Azure AI Gateway and of Azure API Connections, the API of Connector Namespaces
+export TENANT_ID="$(az account show --query tenantId -o tsv)"
+AI_GATEWAY_APP="18550318-e177-4205-a743-6816d6fcdc3f"
+API_CONNECTIONS_APP="fe053c5f-3692-4f14-aef2-ee34fc081cae"
+
+# Create their service principals in your tenant, when they're missing
+for app in "$AI_GATEWAY_APP" "$API_CONNECTIONS_APP"; do
+  az ad sp show --id "$app" -o none 2>/dev/null || az ad sp create --id "$app" -o none
+done &&
+  echo "👤 Azure AI Gateway and Azure API Connections have service principals in tenant $TENANT_ID"
+
+# Create the token exchange app, or reuse it when you run this step again
+APP_NAME="aigw-lab34-$GATEWAY-token-exchange"
+export TOKEN_EXCHANGE_APP_ID="$(az ad app list --display-name "$APP_NAME" --query "[0].appId" -o tsv)"
+[ -n "$TOKEN_EXCHANGE_APP_ID" ] ||
+  TOKEN_EXCHANGE_APP_ID="$(az ad app create --display-name "$APP_NAME" --sign-in-audience AzureADMyOrg --query appId -o tsv)"
+APP_OBJECT_ID="$(az ad app show --id "$TOKEN_EXCHANGE_APP_ID" --query id -o tsv)"
+echo "🔐 Token exchange app $APP_NAME: $TOKEN_EXCHANGE_APP_ID"
+
+# Expose FederationApp.Access at api://<client ID>, with v2 access tokens
+SCOPE_ID="$(az ad app show --id "$TOKEN_EXCHANGE_APP_ID" \
+  --query "api.oauth2PermissionScopes[?value=='FederationApp.Access'].id" -o tsv)"
+[ -n "$SCOPE_ID" ] || SCOPE_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+APP_API="$(jq -n --arg uri "api://$TOKEN_EXCHANGE_APP_ID" --arg scope "$SCOPE_ID" \
+  --arg adminTitle "Exchange user tokens through Azure AI Gateway" \
+  --arg adminText "Allows Azure AI Gateway to exchange the signed-in user's token through this app." \
+  --arg userTitle "Let Azure AI Gateway act on your behalf" \
+  --arg userText "Allows Azure AI Gateway to call connector tools on your behalf." '{
+    identifierUris: [$uri],
+    api: {requestedAccessTokenVersion: 2,
+      oauth2PermissionScopes: [{id: $scope, value: "FederationApp.Access", type: "User", isEnabled: true,
+        adminConsentDisplayName: $adminTitle, adminConsentDescription: $adminText,
+        userConsentDisplayName: $userTitle, userConsentDescription: $userText}]}}')"
+az rest --method patch --url "https://graph.microsoft.com/v1.0/applications/$APP_OBJECT_ID" \
+  --headers Content-Type=application/json --body "$APP_API" &&
+  echo "🔑 api://$TOKEN_EXCHANGE_APP_ID exposes FederationApp.Access"
+
+# Pre-authorize Azure AI Gateway for the scope, so users don't consent to the gateway
+az rest --method patch --url "https://graph.microsoft.com/v1.0/applications/$APP_OBJECT_ID" \
+  --headers Content-Type=application/json --body "$(jq -n --arg gateway "$AI_GATEWAY_APP" --arg scope "$SCOPE_ID" \
+    '{api: {preAuthorizedApplications: [{appId: $gateway, delegatedPermissionIds: [$scope]}]}}')" &&
+  echo "✅ Azure AI Gateway is pre-authorized for FederationApp.Access"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read your tenant, and the app IDs of Azure AI Gateway and of Azure API Connections, the API of Connector Namespaces
+$TENANT_ID           = az account show --query tenantId -o tsv
+$AI_GATEWAY_APP      = "18550318-e177-4205-a743-6816d6fcdc3f"
+$API_CONNECTIONS_APP = "fe053c5f-3692-4f14-aef2-ee34fc081cae"
+
+# Create their service principals in your tenant, when they're missing
+foreach ($app in $AI_GATEWAY_APP, $API_CONNECTIONS_APP) {
+  az ad sp show --id $app -o none 2>$null
+  if ($LASTEXITCODE -ne 0) { az ad sp create --id $app -o none }
+}
+Write-Host "👤 Azure AI Gateway and Azure API Connections have service principals in tenant $TENANT_ID"
+
+# Create the token exchange app, or reuse it when you run this step again
+$APP_NAME              = "aigw-lab34-$GATEWAY-token-exchange"
+$TOKEN_EXCHANGE_APP_ID = az ad app list --display-name $APP_NAME --query "[0].appId" -o tsv
+if (-not $TOKEN_EXCHANGE_APP_ID) {
+  $TOKEN_EXCHANGE_APP_ID = az ad app create --display-name $APP_NAME --sign-in-audience AzureADMyOrg --query appId -o tsv
+}
+$APP_OBJECT_ID = az ad app show --id $TOKEN_EXCHANGE_APP_ID --query id -o tsv
+Write-Host "🔐 Token exchange app ${APP_NAME}: $TOKEN_EXCHANGE_APP_ID"
+
+# Expose FederationApp.Access at api://<client ID>, with v2 access tokens
+$SCOPE_ID = az ad app show --id $TOKEN_EXCHANGE_APP_ID `
+  --query "api.oauth2PermissionScopes[?value=='FederationApp.Access'].id" -o tsv
+if (-not $SCOPE_ID) { $SCOPE_ID = [guid]::NewGuid().ToString() }
+ConvertTo-Json -Depth 10 -InputObject @{
+  identifierUris = @("api://$TOKEN_EXCHANGE_APP_ID")
+  api            = @{
+    requestedAccessTokenVersion = 2
+    oauth2PermissionScopes      = @(@{
+      id                      = $SCOPE_ID; value = "FederationApp.Access"; type = "User"; isEnabled = $true
+      adminConsentDisplayName = "Exchange user tokens through Azure AI Gateway"
+      adminConsentDescription = "Allows Azure AI Gateway to exchange the signed-in user's token through this app."
+      userConsentDisplayName  = "Let Azure AI Gateway act on your behalf"
+      userConsentDescription  = "Allows Azure AI Gateway to call connector tools on your behalf."
+    })
+  }
+} | Set-Content app-api.json
+az rest --method patch --url "https://graph.microsoft.com/v1.0/applications/$APP_OBJECT_ID" `
+  --headers Content-Type=application/json --body "@app-api.json"
+if ($?) { Write-Host "🔑 api://$TOKEN_EXCHANGE_APP_ID exposes FederationApp.Access" }
+
+# Pre-authorize Azure AI Gateway for the scope, so users don't consent to the gateway
+ConvertTo-Json -Depth 10 -InputObject @{ api = @{ preAuthorizedApplications = @(@{
+  appId = $AI_GATEWAY_APP; delegatedPermissionIds = @($SCOPE_ID) }) } } | Set-Content app-api.json
+az rest --method patch --url "https://graph.microsoft.com/v1.0/applications/$APP_OBJECT_ID" `
+  --headers Content-Type=application/json --body "@app-api.json"
+if ($?) { Write-Host "✅ Azure AI Gateway is pre-authorized for FederationApp.Access" }
+Remove-Item app-api.json
+```
+</details> <!-- gh -->
+
+### Grant the app access to connectors and trust the gateway
+
+The app calls Azure API Connections on behalf of every user of the agent, so grant its delegated `Runtime.All`
+permission for the whole tenant. Then add a federated credential that trusts the gateway identity, so the gateway
+signs in as the app with no secret.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Ask for the delegated Runtime.All permission of Azure API Connections, and grant it for the whole tenant
+RUNTIME_ALL_ID="$(az ad sp show --id "$API_CONNECTIONS_APP" \
+  --query "oauth2PermissionScopes[?value=='Runtime.All'].id" -o tsv)"
+az ad app permission add --id "$TOKEN_EXCHANGE_APP_ID" --api "$API_CONNECTIONS_APP" \
+  --api-permissions "$RUNTIME_ALL_ID=Scope" -o none 2>/dev/null
+az ad sp show --id "$TOKEN_EXCHANGE_APP_ID" -o none 2>/dev/null || az ad sp create --id "$TOKEN_EXCHANGE_APP_ID" -o none
+az ad app permission grant --id "$TOKEN_EXCHANGE_APP_ID" --api "$API_CONNECTIONS_APP" --scope Runtime.All -o none &&
+  echo "🔐 The app holds tenant-wide consent for Azure API Connections › Runtime.All"
+
+# Let the gateway identity sign in as the app, with a federated credential instead of a secret
+[ -n "$(az ad app federated-credential list --id "$TOKEN_EXCHANGE_APP_ID" --query "[?name=='ai-gateway'].name" -o tsv)" ] ||
+  az ad app federated-credential create --id "$TOKEN_EXCHANGE_APP_ID" -o none --parameters "$(jq -nc \
+    --arg issuer "https://login.microsoftonline.com/$TENANT_ID/v2.0" --arg subject "$IDENTITY_PRINCIPAL_ID" \
+    --arg audience "api://AzureADTokenExchange" '{
+      name: "ai-gateway", issuer: $issuer, subject: $subject, audiences: [$audience],
+      description: "Azure AI Gateway user-assigned managed identity"}')"
+echo "👤 Identity id-$GATEWAY-obo signs in as the app with the federated credential ai-gateway"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Ask for the delegated Runtime.All permission of Azure API Connections, and grant it for the whole tenant
+$RUNTIME_ALL_ID = az ad sp show --id $API_CONNECTIONS_APP `
+  --query "oauth2PermissionScopes[?value=='Runtime.All'].id" -o tsv
+az ad app permission add --id $TOKEN_EXCHANGE_APP_ID --api $API_CONNECTIONS_APP `
+  --api-permissions "$RUNTIME_ALL_ID=Scope" -o none 2>$null
+az ad sp show --id $TOKEN_EXCHANGE_APP_ID -o none 2>$null
+if ($LASTEXITCODE -ne 0) { az ad sp create --id $TOKEN_EXCHANGE_APP_ID -o none }
+az ad app permission grant --id $TOKEN_EXCHANGE_APP_ID --api $API_CONNECTIONS_APP --scope Runtime.All -o none
+if ($?) { Write-Host "🔐 The app holds tenant-wide consent for Azure API Connections › Runtime.All" }
+
+# Let the gateway identity sign in as the app, with a federated credential instead of a secret
+if (-not (az ad app federated-credential list --id $TOKEN_EXCHANGE_APP_ID --query "[?name=='ai-gateway'].name" -o tsv)) {
+  ConvertTo-Json -InputObject @{
+    name        = "ai-gateway"; issuer = "https://login.microsoftonline.com/$TENANT_ID/v2.0"
+    subject     = $IDENTITY_PRINCIPAL_ID; audiences = @("api://AzureADTokenExchange")
+    description = "Azure AI Gateway user-assigned managed identity"
+  } | Set-Content credential.json
+  az ad app federated-credential create --id $TOKEN_EXCHANGE_APP_ID --parameters credential.json -o none
+  Remove-Item credential.json
+}
+Write-Host "👤 Identity id-$GATEWAY-obo signs in as the app with the federated credential ai-gateway"
+```
+</details> <!-- gh -->
+
+`az ad app permission add` warns that you must grant the permission afterward. The next command grants it, so the
+step hides that warning.
+
+### Create the Connector Namespace and its MCP server
+
+Create the namespace, then its Outlook MCP server with **per-user authentication** (`OnBehalfOfUser`) and no API
+keys. [`infra/outlook-mcp-connectors.json`](infra/outlook-mcp-connectors.json) picks two operations of the Office 365
+Outlook connector, `office365`, and exposes them as the tools `send_email` (`SendEmailV2`) and `list_my_emails`
+(`GetEmailsV3`), with the parameters that the agent fills in. Creating the namespace takes about two minutes.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Name the Connector Namespace after your gateway
+export NAMESPACE="cn-$GATEWAY"
+
+# Create the Connector Namespace
+az connector-namespace create -g "$BACKEND_RG" -n "$NAMESPACE" -l "$LOCATION" -o none &&
+  echo "📦 Connector Namespace $NAMESPACE is ready in $LOCATION"
+
+# Create the per-user Outlook MCP server, with the two tools in infra/outlook-mcp-connectors.json
+az connector-namespace mcp-connector create -g "$BACKEND_RG" --namespace "$NAMESPACE" -n "$MCP_SERVER" \
+  --description "Send and read email as the signed-in user" \
+  --authentication-mode OnBehalfOfUser --disable-api-key-auth true --state Enabled \
+  --no-auto-tools --connectors @infra/outlook-mcp-connectors.json -o none &&
+  echo "🔌 MCP server $MCP_SERVER signs in to Outlook as each user"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Name the Connector Namespace after your gateway
+$NAMESPACE = "cn-$GATEWAY"
+
+# Create the Connector Namespace
+az connector-namespace create -g $BACKEND_RG -n $NAMESPACE -l $LOCATION -o none
+if ($?) { Write-Host "📦 Connector Namespace $NAMESPACE is ready in $LOCATION" }
+
+# Create the per-user Outlook MCP server, with the two tools in infra/outlook-mcp-connectors.json
+az connector-namespace mcp-connector create -g $BACKEND_RG --namespace $NAMESPACE -n $MCP_SERVER `
+  --description "Send and read email as the signed-in user" `
+  --authentication-mode OnBehalfOfUser --disable-api-key-auth true --state Enabled `
+  --no-auto-tools --connectors "@infra/outlook-mcp-connectors.json" -o none
+if ($?) { Write-Host "🔌 MCP server $MCP_SERVER signs in to Outlook as each user" }
+```
+</details> <!-- gh -->
+
+### Allow the app and yourself
+
+A per-user MCP server admits a call only when one access policy matches the calling app and another one matches the
+user. Add a policy for the token exchange app, and one for you. To let other people use the agent, add a `User`
+policy for each of them.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Read the namespace's resource ID, and your own object ID
+NAMESPACE_ID="$(az connector-namespace show -g "$BACKEND_RG" -n "$NAMESPACE" --query id -o tsv)"
+ME="$(az ad signed-in-user show --query id -o tsv)"
+POLICIES="https://management.azure.com$NAMESPACE_ID/mcpServerConfigs/$MCP_SERVER/accessPolicies"
+
+# Allow the token exchange app, which the gateway signs in as, to call the MCP server
+az rest --method put -o none --url "$POLICIES/app-$TOKEN_EXCHANGE_APP_ID?api-version=2026-05-01-preview" \
+  --body "$(jq -n --arg app "$TOKEN_EXCHANGE_APP_ID" --arg tenant "$TENANT_ID" '{properties: {principalType: "Application",
+    principal: {type: "ActiveDirectory", identity: {clientId: $app, tenantId: $tenant}}}}')" &&
+  echo "🔐 The token exchange app can call $MCP_SERVER"
+
+# Allow yourself to call the tools
+az rest --method put -o none --url "$POLICIES/user-$ME?api-version=2026-05-01-preview" \
+  --body "$(jq -n --arg me "$ME" --arg tenant "$TENANT_ID" '{properties: {principalType: "User",
+    principal: {type: "ActiveDirectory", identity: {objectId: $me, tenantId: $tenant}}}}')" &&
+  echo "🔐 You ($ME) can call the tools of $MCP_SERVER"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the namespace's resource ID, and your own object ID
+$NAMESPACE_ID = az connector-namespace show -g $BACKEND_RG -n $NAMESPACE --query id -o tsv
+$ME           = az ad signed-in-user show --query id -o tsv
+$POLICIES     = "https://management.azure.com$NAMESPACE_ID/mcpServerConfigs/$MCP_SERVER/accessPolicies"
+
+# Allow the token exchange app, which the gateway signs in as, to call the MCP server
+ConvertTo-Json -Depth 10 -InputObject @{ properties = @{ principalType = "Application"; principal = @{
+  type = "ActiveDirectory"; identity = @{ clientId = $TOKEN_EXCHANGE_APP_ID; tenantId = $TENANT_ID } } } } |
+  Set-Content policy.json
+az rest --method put -o none --url "$POLICIES/app-${TOKEN_EXCHANGE_APP_ID}?api-version=2026-05-01-preview" --body "@policy.json"
+if ($?) { Write-Host "🔐 The token exchange app can call $MCP_SERVER" }
+
+# Allow yourself to call the tools
+ConvertTo-Json -Depth 10 -InputObject @{ properties = @{ principalType = "User"; principal = @{
+  type = "ActiveDirectory"; identity = @{ objectId = $ME; tenantId = $TENANT_ID } } } } |
+  Set-Content policy.json
+az rest --method put -o none --url "$POLICIES/user-${ME}?api-version=2026-05-01-preview" --body "@policy.json"
+if ($?) { Write-Host "🔐 You ($ME) can call the tools of $MCP_SERVER" }
+Remove-Item policy.json
+```
+</details> <!-- gh -->
+
+> [!NOTE]
+> The extension also has an `az connector-namespace mcp-connector access-policy create` command, but in version
+> `1.0.0b33` it can't create these two policies: it has no `Application` principal type, and the service rejects
+> its `User` policies with `Could not find member 'objectId' on object of type 'AccessPolicyPrincipal'`. So the step
+> calls the Azure Resource Manager API with `az rest`.
+
+### Read the MCP server's URL
+
+Read the URL of the Outlook MCP server, then call it without a token.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Read the URL of the Outlook MCP server
+export CONNECTOR_MCP_URL="$(az connector-namespace mcp-connector show -g "$BACKEND_RG" --namespace "$NAMESPACE" \
+  -n "$MCP_SERVER" --query properties.mcpEndpointUrl -o tsv)"
+echo "🌐 Outlook MCP server of $NAMESPACE: $CONNECTOR_MCP_URL"
+
+# Call the Outlook MCP server without a token: the Connector Namespace answers 401
+echo "🔐 Anonymous call to the Outlook MCP server: HTTP $(curl -s -o /dev/null -w '%{http_code}' -X POST "$CONNECTOR_MCP_URL" -H 'Content-Type: application/json' -d '{}')"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the URL of the Outlook MCP server
+$CONNECTOR_MCP_URL = az connector-namespace mcp-connector show -g $BACKEND_RG --namespace $NAMESPACE `
+  -n $MCP_SERVER --query properties.mcpEndpointUrl -o tsv
 Write-Host "🌐 Outlook MCP server of ${NAMESPACE}: $CONNECTOR_MCP_URL"
 
 # Call the Outlook MCP server without a token: the Connector Namespace answers 401
@@ -2189,6 +2691,71 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 > server's URL ends with `/mcpServerConfigs/outlook-mail/mcp`, and the anonymous call prints `HTTP 401`.
 
 </details> <!-- gh -->
+<!-- track: notebook | Notebook -->
+<details><summary><b>📓 Notebook</b></summary> <!-- gh -->
+
+### Run the notebook
+
+Open [`34-connector-namespace-obo.ipynb`](34-connector-namespace-obo.ipynb) from the lab folder in Jupyter or in
+Visual Studio Code, and select a Python 3.10 or later kernel. The notebook uses the gateway of the notebooks of labs
+01 and 02, `aigw-labs-<suffix>` in `rg-ai-gateway-labs`, and its `gpt-5-mini` model alias. To use another gateway,
+set the environment variables `AIGW_RESOURCE_GROUP` and `AIGW_GATEWAY_NAME` before you start Jupyter.
+
+The notebook deploys the same Bicep files as the **Bicep + azd** track, and runs the same agent:
+
+| Step | What it does |
+|---|---|
+| **0. Initialize the lab** | Installs the packages, finds the gateway, and checks that you signed in to the Azure CLI as a user |
+| **1. Deploy the Connector Namespace** | Deploys [`infra/backend.bicep`](infra/backend.bicep) into `rg-aigw-lab34-connectors`, in the gateway's region: the gateway identity, the token exchange app, and the Connector Namespace with the Outlook MCP server and its access policies. It takes about two minutes. Then it calls the Outlook MCP server without a token, which must answer `401` |
+| **2. Attach the gateway identity** | Adds the user-assigned identity to the gateway, and keeps the system-assigned one |
+| **3. Register the MCP server** | Deploys [`infra/obo-tool-server.bicep`](infra/obo-tool-server.bicep): the `outlook-mail` MCP server with the on-behalf-of backend, and your **AI Gateway Tools User** role on it |
+| **4. Grant yourself AI Gateway Models User** | Reuses the role if you have it, or assigns it on the default workspace |
+| **5 to 9** | Check the settings, connect Outlook, send the email, read it back, and call the gateway with a token for another API, as in the next sections |
+| **10. Clean up** | Deletes only what the notebook created |
+
+Run every cell to do the whole lab in the notebook. To follow the next sections in a terminal instead, run steps 0
+to 4, set the variables of [Before you begin](#before-you-begin) to the notebook's gateway, with
+`AI_GATEWAY_MODEL="gpt-5-mini"`, then set these variables.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Go to the lab folder
+cd ~/aigateway/labs/34-connector-namespace-obo
+
+# Find the Connector Namespace, and read the URL of its Outlook MCP server
+export BACKEND_RG="rg-aigw-lab34-connectors"
+export NAMESPACE="$(az resource list -g "$BACKEND_RG" --resource-type Microsoft.Web/connectorGateways --query "[0].name" -o tsv)"
+NAMESPACE_ID="$(az resource show -g "$BACKEND_RG" -n "$NAMESPACE" --resource-type Microsoft.Web/connectorGateways \
+  --api-version 2026-05-01-preview --query id -o tsv)"
+export CONNECTOR_MCP_URL="$(az rest --method get --query properties.mcpEndpointUrl -o tsv \
+  --url "https://management.azure.com$NAMESPACE_ID/mcpServerConfigs/$MCP_SERVER?api-version=2026-05-01-preview")"
+echo "🌐 Outlook MCP server of $NAMESPACE: $CONNECTOR_MCP_URL"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Go to the lab folder
+Set-Location ~/aigateway/labs/34-connector-namespace-obo
+
+# Find the Connector Namespace, and read the URL of its Outlook MCP server
+$BACKEND_RG   = "rg-aigw-lab34-connectors"
+$NAMESPACE    = az resource list -g $BACKEND_RG --resource-type Microsoft.Web/connectorGateways --query "[0].name" -o tsv
+$NAMESPACE_ID = az resource show -g $BACKEND_RG -n $NAMESPACE --resource-type Microsoft.Web/connectorGateways `
+  --api-version 2026-05-01-preview --query id -o tsv
+$CONNECTOR_MCP_URL = az rest --method get --query properties.mcpEndpointUrl -o tsv `
+  --url "https://management.azure.com$NAMESPACE_ID/mcpServerConfigs/${MCP_SERVER}?api-version=2026-05-01-preview"
+Write-Host "🌐 Outlook MCP server of ${NAMESPACE}: $CONNECTOR_MCP_URL"
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Step 1 shows that the Outlook MCP server answers `401` without a token, step 3 deploys the MCP server, and the
+> Outlook MCP server's URL ends with `/mcpServerConfigs/outlook-mail/mcp`.
+
+</details> <!-- gh -->
 <!-- /tracks -->
 
 ## Check the on-behalf-of settings
@@ -2212,12 +2779,12 @@ namespace `outlook`. The **Tools** card allows all tools and blocks none.
 
 1. In the **Backends** table, on the backend's row, select **More actions** (**⋯**) › **Edit**. The **Edit MCP
    backend** panel shows **Authentication** **OAuth 2.0** with the OAuth profile **On behalf of**, and the values
-   that you deployed:
+   that you set or deployed:
 
    | Field | Value |
    |---|---|
    | **Token exchange application (client) ID** | The token exchange app's client ID |
-   | **Managed identity for token exchange** | `id-aigw-<suffix>-gateway` |
+   | **Managed identity for token exchange** | `id-aigw-<suffix>-gateway`, or `id-<gateway>-obo` on the **Portal** and **Azure CLI** tracks |
    | **Backend API scope to request** | `https://apihub.azure.com/Runtime.All` |
    | **Namespace** | `outlook` |
 
@@ -2381,6 +2948,17 @@ az aigateway mcp show -g $RG --gateway-name $GATEWAY -n $MCP_SERVER `
 > the `userAssignedManagedIdentity` credential and the `Runtime.All` scope.
 
 </details> <!-- gh -->
+<!-- track: notebook | Notebook -->
+<details><summary><b>📓 Notebook</b></summary> <!-- gh -->
+
+### Check the settings in the notebook
+
+Run step **5. Check the on-behalf-of settings**. It reads the MCP server's backend from the gateway, with its
+`entraOnBehalfOf` profile, the token exchange app, the managed identity, and the `Runtime.All` scope. Then it reads
+the Outlook MCP server from the Connector Namespace, with the `OnBehalfOfUser` authentication mode, its tools, and
+its two access policies. To read the settings from a terminal, use the **Azure CLI** tab.
+
+</details> <!-- gh -->
 <!-- /tracks -->
 
 ### Read the Outlook MCP server's settings
@@ -2450,6 +3028,10 @@ user-<your object ID>                     User
 > **Checkpoint**
 > The Outlook MCP server signs users in with `OnBehalfOfUser` and accepts no API key, and its access policies admit
 > the token exchange app and you.
+
+A server that you created in the connectors.azure.com portal shows `"tools": []`: it publishes the operations with
+their own names. On its **Access Policies** tab, the portal also lists a **Connection (Inherited)** policy, which
+comes from the connection that you created in the wizard.
 
 ## Send an email as yourself
 
@@ -2534,7 +3116,8 @@ The first time, the script prints a consent link and waits:
    Completed Successfully. You can now close this window.**
 2. Return to the terminal and press **Enter**. The script checks your connection again, then runs the agent.
 
-The link expires after about ten minutes. If it expired, press **Enter**: the script prints a new one.
+The link's host depends on the namespace's region, for example `logic-apis-eastus2.consent.azure-apim.net`. The link
+expires after about ten minutes. If it expired, press **Enter**: the script prints a new one.
 
 ```text title="Expected output"
 👤 <you>@contoso.onmicrosoft.com: model gpt-5-mini and MCP server outlook-mail (2 tools) through https://<gateway-host>
@@ -2542,7 +3125,7 @@ The link expires after about ten minutes. If it expired, press **Enter**: the sc
 Outlook needs your consent before the agent can use your mailbox. Open this link in a browser,
 sign in with the same account, and allow access:
 
-  https://logic-<region>-001.consent.azure-apihub.net/login?data=<…>
+  https://<consent-host>/login?data=<…>
 
 Press Enter when you're done...
 ✅ Outlook is connected for you.
@@ -2554,24 +3137,32 @@ Email sent to <you>@contoso.onmicrosoft.com with subject "Hello from Azure AI Ga
 ```
 
 The last line is the model's answer, so its wording varies. On the next runs, the script skips the consent and goes
-straight to `✅ Outlook is connected for you.`
+straight to `✅ Outlook is connected for you.` On a server from the **Portal** track, the tool is
+`outlook_office365_SendEmailV2(...)`, with the operation's own parameters.
 
 ### Read your mail in the catalog
 
 1. In the AI Gateway portal, on the **Outlook mail** server's **Overview** tab, select **Test in catalog**.
-2. Keep the method **Microsoft Entra ID** and the MCP version `2025-06-18`, then select **Connect**. The panel lists
-   the tools **Office365 list my emails** and **Office365 send email**. If the first **Connect** times out, select
-   **Retry**.
-3. Select **Office365 list my emails** › **Run**. The **Output** shows **Success** and your latest emails, with
-   their subjects and body previews.
+2. Set the method to **Microsoft Entra ID** and keep the MCP version `2025-06-18`, then select **Connect**. The panel
+   lists the tools **Office365 list my emails** and **Office365 send email**, or **Office365 get emails V3** and
+   **Office365 send email V2** on a server from the **Portal** track. If the first **Connect** times out, select
+   **Retry**. If a permission warning keeps **Connect** disabled after you got your roles, reload the page.
+3. Select **Office365 list my emails** (or **Office365 get emails V3**) › **Run**. The **Output** shows **Success**
+   and your latest emails, with their subjects and body previews.
 
 ![The catalog page of Outlook mail, connected with Microsoft Entra ID, with the Office365 list my emails tool's output: Success, and the user's latest emails with their subjects and body previews](../assets/screens/connector-obo-03-test-catalog.webp "The catalog calls the tools with your token too, so it reads your own mailbox through the same on-behalf-of chain.")
+
+If you test in the catalog before the agent's first run, the **Output** shows **Failed** with the code `-32001` and
+**User consent is required for connector 'office365'**. Its **Url** is cut short, so you can't use it to consent: run
+the agent once, then select **Run** again.
+
+![The catalog's Output for Office365 get emails V3 before consent: Failed with the code -32001, the message User consent is required for connector office365, and Data with a short consent Url, the connector name office365, and the connection ID](../assets/screens/connector-obo-12-test-in-catalog.webp "Before your first consent, the Outlook MCP server refuses your calls with -32001.")
 
 <!-- /steps -->
 
 > **Checkpoint**
-> The agent printed `↳ success` for `outlook_office365_send_email`, the email **Hello from Azure AI Gateway** is in
-> your inbox, and the catalog lists your emails.
+> The agent printed `↳ success` for `outlook_office365_send_email` (or `outlook_office365_SendEmailV2`), the email
+> **Hello from Azure AI Gateway** is in your inbox, and the catalog lists your emails.
 
 ## Verify
 
@@ -2614,8 +3205,9 @@ python send_email_agent.py "Read my latest email with the subject 'Hello from Az
 ```
 </details> <!-- gh -->
 
-The model picks the tool's arguments and words the answer, so they vary. The sender is you, and the
-`x-ms-mail-application` header names the Outlook connector and the AI Gateway runtime that called it.
+The model picks the tool's arguments and words the answer, so they vary. On a server from the **Portal** track, the
+agent calls `outlook_office365_GetEmailsV3` instead. The sender is you, and the `x-ms-mail-application` header names
+the Outlook connector and the AI Gateway runtime that called it.
 
 ### Call the gateway with a token for another API
 
@@ -2750,9 +3342,24 @@ token exchange app, which only the gateway can sign in as.
 
 ### Delete the MCP server and the Connector Namespace
 
-In the AI Gateway portal, select **MCP servers**. On the **Outlook mail** row, select **More actions** (**⋯**) ›
-**Delete**, and confirm. Then delete the rest with the **Azure CLI** track's commands below, from the gateway
-identity on: the **Azure CLI** steps of **Deploy the Connector Namespace and register the MCP server** created them.
+Keep your **AI Gateway Models User** role: the labs that use Microsoft Entra ID need it.
+
+1. In the AI Gateway portal, select **MCP servers**. On the **Outlook mail** row, select **More actions** (**⋯**) ›
+   **Delete**, and confirm.
+2. Select **Access** › **Entra ID**, and find your row with the **AI Gateway Tools User** role on the MCP server.
+   Select **More actions**, then **Remove role assignment**, and confirm with **Remove**.
+3. Select **Managed identities**. In **User-assigned identities**, select the checkbox of `id-<gateway>-obo`, select
+   the trash icon in the selection bar, then **Detach**. The gateway keeps its system-assigned identity.
+4. In the [Azure portal](https://portal.azure.com), open the gateway's resource group, and select the
+   `id-<gateway>-obo` managed identity. Select **Delete**, select the checkbox **I have read and understand that
+   deleting this managed identity is irreversible…**, and select **Delete**.
+5. Open the resource group `rg-aigw-lab34-connectors`, and select **Delete resource group**. Enter its name in
+   **Enter resource group name to confirm deletion**, select **Delete**, and confirm. It deletes the Connector
+   Namespace and every user's Outlook connection.
+6. In the [Microsoft Entra admin center](https://entra.microsoft.com), select **App registrations** ›
+   **All applications** › `aigw-lab34-<gateway>-token-exchange` › **Delete**. Select the checkbox **I understand the
+   implications of deleting this app registration.**, and select **Delete**. Then select **Deleted applications**,
+   select the app's checkbox, select **Delete permanently**, and confirm.
 
 </details> <!-- gh -->
 <!-- track: cli | Azure CLI -->
@@ -2887,6 +3494,17 @@ az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/delete
 if ($?) { Write-Host "🚮 App registration $TOKEN_EXCHANGE_OBJECT_ID is purged" }
 ```
 </details> <!-- gh -->
+
+</details> <!-- gh -->
+<!-- track: notebook | Notebook -->
+<details><summary><b>📓 Notebook</b></summary> <!-- gh -->
+
+### Run the clean-up step
+
+Run step **10. Clean up**. It deletes only what the notebook created: your **AI Gateway Tools User** role on the
+server, the `outlook-mail` MCP server, the identity on the gateway, the resource group `rg-aigw-lab34-connectors`,
+and the token exchange app, which it also purges from the deleted items. If the notebook gave you
+**AI Gateway Models User**, it removes that role too.
 
 </details> <!-- gh -->
 <!-- /tracks -->
