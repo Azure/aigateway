@@ -1,24 +1,25 @@
 """Calls a model through AI Gateway with the OpenAI Python SDK: once with the Responses API and once with
-Chat Completions. The SDK sends the gateway key as a bearer token, which the model endpoint accepts.
+Chat Completions. A Microsoft Entra token provider refreshes the caller's credential before it expires.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="<model-name>"
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
   python first-call.py
 """
 
 import os
 
 from openai import OpenAI
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 model = os.environ["AI_GATEWAY_MODEL"]
 
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=get_bearer_token_provider(DefaultAzureCredential(), "https://ai.gateway.azure.com/.default"),
 )
 
 response = client.responses.create(

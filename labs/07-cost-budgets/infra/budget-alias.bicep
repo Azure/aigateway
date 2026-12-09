@@ -1,8 +1,4 @@
-// Publishes an alias with a cost limit for an existing AI Gateway model, creates the app-dev and support-bot runtime
-// API keys, and gives support-bot, and optionally one Microsoft Entra identity, a budget of its own with overrides.
-// main.bicep calls it after the quick start's template, and you can also deploy it on its own to a gateway you
-// already have. The alias points at the same backend model as your default alias, so only callers that send the
-// new alias name are budgeted. Key values are never outputs.
+// Publishes an alias with an identity-counted cost limit and an optional Entra claims override.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
 param gatewayName string
@@ -22,15 +18,6 @@ param budgetAmount string = '5'
 @description('Renewal period. Budgets renew in fixed calendar windows.')
 @allowed([ 'hour', 'day', 'week', 'month', 'year' ])
 param period string = 'day'
-
-@description('Runtime API key that gets the default budget. The template creates it if it doesn\'t exist.')
-param defaultKeyName string = 'app-dev'
-
-@description('Runtime API key that gets its own budget. The template creates it if it doesn\'t exist.')
-param overrideKeyName string = 'support-bot'
-
-@description('Budget for the override key, in US dollars.')
-param overrideAmount string = '50'
 
 @description('Optional object ID of a Microsoft Entra user or service principal that gets its own budget. Empty adds no Entra override.')
 param entraObjectId string = ''
@@ -61,34 +48,7 @@ resource model 'Microsoft.ApiManagement/aigateways/workspaces/modelProviders/mod
   name: modelName
 }
 
-// Each key is a separate caller identity, so each one gets its own budget counter.
-#disable-next-line BCP081
-resource defaultKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: defaultKeyName
-  properties: {
-    displayName: defaultKeyName
-  }
-}
-
-#disable-next-line BCP081
-resource overrideKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: overrideKeyName
-  properties: {
-    displayName: overrideKeyName
-  }
-}
-
-// Overrides are evaluated in order, and the first match wins. An API key override matches the key's resource ID.
-// An Entra override matches validated token claims, as name and value pairs that must all match: here the tenant ID
-// and the object ID of one identity.
-var keyOverrides = [
-  {
-    apiKeyResourceId: overrideKey.id
-    amount: json(overrideAmount)
-  }
-]
+// Claims in each override must all match the authenticated principal.
 var entraOverrides = empty(entraObjectId) ? [] : [
   {
     claims: [
@@ -103,7 +63,6 @@ var entraOverrides = empty(entraObjectId) ? [] : [
 resource budgetAlias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01' = {
   parent: workspace
   name: aliasName
-  dependsOn: [ defaultKey ]
   properties: {
     aliasName: aliasName
     backendModels: [
@@ -118,13 +77,11 @@ resource budgetAlias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026
         period: period
         // Overrides need per-caller counters, so the template always counts by caller identity.
         counterKey: [ 'identity' ]
-        overrides: concat(keyOverrides, entraOverrides)
+        overrides: entraOverrides
       }
     ]
   }
 }
 
 output aliasName string = budgetAlias.name
-output defaultKeyName string = defaultKey.name
-output overrideKeyName string = overrideKey.name
 output chatCompletionsUrl string = 'https://${gateway.properties.frontend.defaultHostname}/default/models/openai/v1/chat/completions'

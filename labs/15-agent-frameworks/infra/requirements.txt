@@ -1,13 +1,16 @@
 # Tested together on Python 3.13 (Python 3.10 or later is required).
 #   python -m venv .venv
 #   source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
-#   pip install -r requirements.txt
+#   uv pip install -r requirements.txt
+#   python -m pip install -r requirements.txt  # alternate
 # Pick only the framework you need if you prefer: each group below is independent, except the shared lines.
 
 # Shared
 mcp==1.30.0
 openai==3.46.0
 python-dotenv==1.2.4
+azure-identity>=1.24.0,<2
+httpx>=0.28.1,<1
 
 # Microsoft Agent Framework. Versions 1.23.0 and later need mcp 2, which langchain-mcp-adapters doesn't support yet:
 # in a venv without LangChain, you can use the latest agent-framework-core and agent-framework-openai with mcp 2.

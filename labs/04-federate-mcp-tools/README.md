@@ -3,17 +3,17 @@ title: Federate MCP tools behind one endpoint
 summary: Register a remote MCP server in Azure AI Gateway, add a second backend under its own namespace, and connect curl, VS Code, and Python to one governed MCP endpoint.
 category: tools
 level: Beginner
-duration: 30
+duration: 35
 tracks: [portal, cli, iac, terraform, code]
 order: 4
 illustration: diagrams/mcp-federation.svg
-tags: [MCP, tools, federation, toolServers, Streamable HTTP, namespace, protocol versions, VS Code, Terraform]
+tags: [Microsoft Entra ID, RBAC, MCP, tools, federation, toolServers, Streamable HTTP, namespace, protocol versions, VS Code, Terraform]
 objectives:
   - Explain the four tool source types and how AI Gateway namespaces the tools of each backend
   - Register the public Microsoft Learn MCP server in the portal, with the Azure CLI, with Bicep and azd, or with Terraform
   - Federate a second backend into the same MCP server and mark it optional
   - Choose the MCP protocol versions the server supports and check what clients negotiate
-  - Connect curl, VS Code, and a Python MCP client to the governed endpoint with a runtime key
+  - Authorize the caller with AI Gateway Tools User on the tool server and connect clients with Microsoft Entra ID
 prereqs:
   - 01-provision-gateway
 -->
@@ -28,7 +28,7 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 30 min | Beginner | Portal · Azure CLI · Bicep + azd · Terraform · Code · Notebook | [01 · Provision a gateway](../01-provision-gateway/README.md) |
+| 35 min | Beginner | Portal · Azure CLI · Bicep + azd · Terraform · Code · Notebook | [01 · Provision a gateway](../01-provision-gateway/README.md) |
 
 **You'll learn to**
 
@@ -36,7 +36,7 @@ prereqs:
 - Register the public Microsoft Learn MCP server in the portal, with the Azure CLI, with Bicep and azd, or with Terraform
 - Federate a second backend into the same MCP server and mark it optional
 - Choose the MCP protocol versions the server supports and check what clients negotiate
-- Connect curl, VS Code, and a Python MCP client to the governed endpoint with a runtime key
+- Authorize the caller with AI Gateway Tools User on the tool server and connect clients with Microsoft Entra ID
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/04-federate-mcp-tools/) with your own values filled in · 📓 [Jupyter notebook](04-federate-mcp-tools.ipynb) · 📁 [Lab files](infra/)
 
@@ -63,17 +63,12 @@ Learn MCP server, so agents get tools through the same front door they already u
 
 > [!TIP]
 > On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the `learn`
-> MCP server, and a key, so you can skip this section. You need only the one-time setup above.
+> MCP server, so you can skip these variables. Authorize the caller after deployment. You need only the one-time setup above.
 
 - Complete [Provision your AI Gateway](../01-provision-gateway/README.md).
-- A runtime API key, for example `app-first-call` from [lab 02](../02-first-model-call/README.md). If you don't have
-  one yet, create it in the portal under **Access** › **API keys**, or, after
-  you set the variables below, run
-  `az aigateway api-key create -g "$RG" --gateway-name "$GATEWAY" -n app-first-call`
-  and read its value with
-  `az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n app-first-call --query primaryKey -o tsv`.
 - For the Code track: Python 3.10 or later and, optionally, VS Code.
-- Permission to change the gateway, for example **Contributor** on the resource group.
+- Permission to change the gateway, for example **Contributor** on the resource group, and Owner, User Access
+  Administrator, or Role Based Access Control Administrator to grant the server-scoped runtime role.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/04-federate-mcp-tools`.
 
 Set these variables once. Every track and the **Verify** section reuse them.
@@ -90,9 +85,10 @@ echo "📝 Gateway $GATEWAY in $RG"
 export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --query properties.frontend.defaultHostname -o tsv)"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Paste the runtime key you created in Access › API keys. Don't commit it or write it to a file.
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 ```
 </details> <!-- gh -->
 
@@ -108,9 +104,10 @@ Write-Host "📝 Gateway $GATEWAY in $RG"
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Paste the runtime key you created in Access › API keys. Don't commit it or write it to a file.
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 ```
 </details> <!-- gh -->
 
@@ -136,7 +133,8 @@ the namespace and its connections in place.
 Each backend can have a **namespace**. The gateway prefixes that backend's tools with it, as in
 `learn_microsoft_docs_search`, so two backends can expose tools with the same name without conflict.
 
-The gateway authenticates **clients**. In this lab they send a runtime key as `Authorization: Bearer <key>`.
+The gateway authenticates **clients** with Microsoft Entra tokens in `Authorization: Bearer <token>` and
+**AI Gateway Tools User** scoped to the tool server.
 It authenticates to each **backend** separately, with **None**, **API Key** (one or more header names and
 values), **OAuth 2.0** (a **Single shared application**, or **On behalf of** each caller with their Microsoft
 Entra permissions), or **Managed identity**. Backend credentials are stored securely, are never exposed to
@@ -256,7 +254,9 @@ commands, as in the next section.
 
 The commands are the same in Bash and PowerShell.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # List the MCP servers on your gateway
 echo "🔌 MCP servers on your gateway:"
 az aigateway mcp list -g "$RG" --gateway-name "$GATEWAY" -o table
@@ -265,6 +265,20 @@ az aigateway mcp list -g "$RG" --gateway-name "$GATEWAY" -o table
 echo "🔌 Backends and endpoint of learn:"
 az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn --query "properties.{endpoints:endpoints,url:gatewayEndpoints[0].url}"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# List the MCP servers on your gateway
+Write-Host "🔌 MCP servers on your gateway:"
+az aigateway mcp list -g $RG --gateway-name $GATEWAY -o table
+
+# Show the backends and the endpoint URL of learn
+Write-Host "🔌 Backends and endpoint of learn:"
+az aigateway mcp show -g $RG --gateway-name $GATEWAY -n learn --query "properties.{endpoints:endpoints,url:gatewayEndpoints[0].url}"
+```
+</details> <!-- gh -->
 
 > **Checkpoint**
 > The table shows `learn` with `Microsoft Learn` in the **DisplayName** column, `failClosed` in the
@@ -282,14 +296,14 @@ az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn --query "prope
 <!-- track: iac | Bicep + azd -->
 <details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
 
-**What you need:** only the one-time setup from **Before you begin**. This track doesn't use your gateway from lab 01:
+**What you need:** the one-time setup and role-assignment permission from **Before you begin**. This track doesn't use your gateway from lab 01:
 `azd up` creates a new one, so it works on its own.
 
 ### Review the templates
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls lab 01's
 [gateway.bicep](../01-provision-gateway/infra/gateway.bicep) for a gateway with no model. Then it calls
-`infra/tool-server.bicep` for the `learn` MCP server and the `app-first-call` key. azd fills the `secondNamespace`
+`infra/tool-server.bicep` for the `learn` MCP server. azd fills the `secondNamespace`
 and `supportedVersions` parameters from the environment values `MCP_SECOND_NAMESPACE` and `MCP_SUPPORTED_VERSIONS`,
 which the next sections set. Empty, they register one backend and keep the legacy MCP versions.
 
@@ -297,12 +311,11 @@ which the next sections set. Empty, they register one backend and keep the legac
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 58 lines</summary>
+<details><summary>Show all 56 lines</summary>
 
 ```bicep
 // Lab 04 with azd: "azd up" creates the resource group rg-<environment name>, a gateway with lab 01's template, then
-// the learn MCP server that federates the public Microsoft Learn MCP server, and the runtime API key app-first-call.
-// The runtime API key is never an output.
+// the learn MCP server that federates the public Microsoft Learn MCP server.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -349,7 +362,6 @@ module toolServer 'tool-server.bicep' = {
     namespace: 'learn'
     secondNamespace: secondNamespace
     supportedVersions: supportedVersions
-    apiKeyName: 'app-first-call'
   }
 }
 
@@ -364,14 +376,14 @@ output MCP_ENDPOINT string = toolServer.outputs.mcpEndpoint
 <!-- gh:end -->
 
 `infra/tool-server.bicep` references the gateway and its `default` workspace, then declares one `toolServers`
-resource and, when `apiKeyName` is set, the runtime key. The key's value is never an output. You can also deploy
+resource. It creates no runtime credential. Authorize the caller on the server after deployment. You can also deploy
 the module on its own to a gateway you already have, with `az deployment group create`, as lab 24 does.
 
 <!-- include: infra/tool-server.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/tool-server.bicep`](infra/tool-server.bicep)
 
-<details><summary>Show all 101 lines</summary>
+<details><summary>Show all 88 lines</summary>
 
 ```bicep
 // Registers the public Microsoft Learn MCP server as a federated MCP server in an existing AI Gateway. main.bicep calls
@@ -382,7 +394,6 @@ the module on its own to a gateway you already have, with `az deployment group c
 // A required backend has mode failClosed: tool discovery fails if it fails. An optional one has mode failOpen: the
 // gateway skips it. displayName must be unique among the MCP servers of the gateway.
 // Set supportedVersions to pin the MCP protocol versions that clients can negotiate.
-// Set apiKeyName to also create a runtime API key for your clients. Its value is never an output.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
 param gatewayName string
@@ -410,9 +421,6 @@ param secondMcpUrl string = 'https://learn.microsoft.com/api/mcp'
 
 @description('Comma-separated MCP protocol versions the server supports, for example 2025-06-18 or 2026-07-28,2025-06-18. Every MCP backend must support every version you list. Leave empty to keep the server\'s current list, or the legacy defaults on a new server: 2025-06-18, 2025-03-26, and 2024-11-05.')
 param supportedVersions string = ''
-
-@description('Optional runtime API key to create for the MCP clients, for example app-first-call. Leave empty to create none.')
-param apiKeyName string = ''
 
 var versions = empty(supportedVersions) ? {} : { versions: split(replace(supportedVersions, ' ', ''), ',') }
 
@@ -463,15 +471,6 @@ resource toolServer 'Microsoft.ApiManagement/aigateways/workspaces/toolServers@2
   }, versions)
 }
 
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = if (!empty(apiKeyName)) {
-  parent: gateway
-  name: apiKeyName
-  properties: {
-    displayName: apiKeyName
-  }
-}
-
 output toolServerId string = toolServer.id
 output supportedVersions array = toolServer.properties.?versions ?? []
 output mcpEndpoint string = 'https://${gateway.properties.frontend.defaultHostname}/default/toolservers/${serverName}/mcp'
@@ -501,7 +500,7 @@ cd ~/aigateway/labs/04-federate-mcp-tools &&
 azd env new aigw-lab04 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab04 deploys to eastus2"
 
-# Provision the gateway, the learn MCP server, and the app-first-call key
+# Provision the gateway and the learn MCP server
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -518,7 +517,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab04 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab04 deploys to eastus2" }
 
-# Provision the gateway, the learn MCP server, and the app-first-call key
+# Provision the gateway and the learn MCP server
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -527,10 +526,9 @@ if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)
 For another region, use its name from [Find the available
 regions](../SETUP.md#find-the-available-regions).
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from azd's environment values, and read the key from
-the gateway, so that it never shows on screen.
+Read the variables that the next sections and **Verify** use from azd's environment values. Authorize the caller before making runtime calls.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -542,10 +540,10 @@ export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 
 # Print the endpoint of the learn MCP server, which MCP clients call
 echo "🌐 MCP endpoint: $(azd env get-value MCP_ENDPOINT)"
@@ -563,10 +561,10 @@ $GATEWAY_ID             = azd env get-value AI_GATEWAY_ID
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 
 # Print the endpoint of the learn MCP server, which MCP clients call
 Write-Host "🌐 MCP endpoint: $(azd env get-value MCP_ENDPOINT)"
@@ -581,7 +579,7 @@ Write-Host "🌐 MCP endpoint: $(azd env get-value MCP_ENDPOINT)"
 <!-- track: terraform | Terraform -->
 <details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
 
-**What you need:** only the one-time setup from **Before you begin**, plus Terraform 1.9 or later, as in
+**What you need:** the one-time setup and role-assignment permission from **Before you begin**, plus Terraform 1.9 or later, as in
 [Deploy a lab with Terraform](../SETUP.md#deploy-a-lab-with-terraform). This track doesn't use your gateway from
 lab 01: `terraform apply` creates a new one, so it works on its own.
 
@@ -596,8 +594,7 @@ lab 01: `terraform apply` creates a new one, so it works on its own.
 
 ```tf
 # Lab 04 with Terraform: creates the resource group rg-<environment_name>, a gateway with lab 01's module, then the
-# learn MCP server that federates the public Microsoft Learn MCP server, and the runtime API key app-first-call
-# (tool-server.tf). The runtime API key is never an output.
+# learn MCP server that federates the public Microsoft Learn MCP server (tool-server.tf).
 data "azapi_client_config" "current" {}
 
 locals {
@@ -623,7 +620,7 @@ module "gateway" {
 ```
 <!-- gh:end -->
 
-`terraform/tool-server.tf` registers the `learn` MCP server and creates the `app-first-call` key with the `azapi`
+`terraform/tool-server.tf` registers the `learn` MCP server with the `azapi`
 provider, which sends the AI Gateway API version, `2026-11-01`, as is. The `second_namespace` and
 `supported_versions` variables in `terraform/variables.tf`, which the next sections set, are empty by default: one
 backend, and the legacy MCP versions.
@@ -632,7 +629,7 @@ backend, and the legacy MCP versions.
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/tool-server.tf`](terraform/tool-server.tf)
 
-<details><summary>Show all 62 lines</summary>
+<details><summary>Show all 47 lines</summary>
 
 ```tf
 # Registers the public Microsoft Learn MCP server as the federated MCP server learn. Clients call one governed
@@ -682,21 +679,6 @@ resource "azapi_resource" "tool_server" {
 
   schema_validation_enabled = false
 }
-
-# A runtime API key for the MCP clients. Read its value with az aigateway api-key list-secrets.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "app-first-call"
-    }
-  }
-
-  schema_validation_enabled = false
-}
 ```
 
 </details>
@@ -723,7 +705,7 @@ cd ~/aigateway/labs/04-federate-mcp-tools/terraform &&
 export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
-# Download the providers, then plan and apply the gateway, the learn MCP server, and the app-first-call key
+# Download the providers, then plan and apply the gateway and the learn MCP server
 terraform init &&
   terraform plan -out tfplan &&
   terraform apply tfplan &&
@@ -742,7 +724,7 @@ if ($?) { Write-Host "📂 Terraform folder: $(Get-Location)" }
 $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
-# Download the providers, then plan and apply the gateway, the learn MCP server, and the app-first-call key
+# Download the providers, then plan and apply the gateway and the learn MCP server
 terraform init
 if ($?) { terraform plan -out tfplan }
 if ($?) { terraform apply tfplan }
@@ -754,11 +736,10 @@ The configuration deploys to `eastus2`. For another region, use its name from [F
 regions](../SETUP.md#find-the-available-regions): run `export TF_VAR_location=<region>` (PowerShell:
 `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from the Terraform outputs. The outputs never contain
-the key value, so read it from the gateway straight into a variable, where it never shows on screen or lands in the
-Terraform state.
+Read the variables that the next sections and **Verify** use from the Terraform outputs. Authorize the caller
+on the tool server after deployment. Runtime tokens never enter Terraform state.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -771,10 +752,10 @@ export GATEWAY_ID="$(terraform output -raw ai_gateway_id)"
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 
 # Print the endpoint of the learn MCP server, which MCP clients call
 echo "🌐 MCP endpoint: $(terraform output -raw mcp_endpoint)"
@@ -795,10 +776,10 @@ $GATEWAY_ID             = terraform output -raw ai_gateway_id
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 
 # Print the endpoint of the learn MCP server, which MCP clients call
 Write-Host "🌐 MCP endpoint: $(terraform output -raw mcp_endpoint)"
@@ -810,7 +791,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 4 added, 0 changed, 0 destroyed.`, and the last line is
+> `terraform apply` finished successfully, and the last line is
 > `🌐 MCP endpoint:` with a URL that ends in `/default/toolservers/learn/mcp`. In the portal, select the new gateway
 > in the gateway switcher: **MCP servers** lists `learn` with one backend, `learn`.
 
@@ -818,6 +799,67 @@ The next sections run from the lab's folder, with `-chdir=terraform` for the `te
 
 </details> <!-- gh -->
 <!-- /tracks -->
+
+<!-- steps -->
+
+### Authorize the MCP caller
+
+All tracks use this step after creating the `learn` server. Grant your identity **AI Gateway Tools User** on
+this tool server only. Gateway management permissions do not authorize tool calls. You need Owner, User Access
+Administrator, or Role Based Access Control Administrator to assign the role.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+TOOL_SERVER_ID="${GATEWAY_ID:?Read the gateway ID first}/workspaces/default/toolServers/learn"
+PRINCIPAL_ID="$(az ad signed-in-user show --query id -o tsv)"
+EXISTING_ASSIGNMENT="$(az role assignment list --assignee "$PRINCIPAL_ID" --scope "$TOOL_SERVER_ID" \
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --query '[0].id' -o tsv)"
+if [ -z "$EXISTING_ASSIGNMENT" ]; then
+  LAB04_TOOL_ASSIGNMENT_CREATED="$(az role assignment create --assignee-object-id "$PRINCIPAL_ID" \
+    --assignee-principal-type User --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 \
+    --scope "$TOOL_SERVER_ID" --query id -o tsv)"
+fi
+echo "🔐 Your identity has Tools User on learn"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+if (-not $? -or -not $GATEWAY_ID) { throw "Gateway lookup failed" }
+$TOOL_SERVER_ID = "$GATEWAY_ID/workspaces/default/toolServers/learn"
+$PRINCIPAL_ID = az ad signed-in-user show --query id -o tsv
+if (-not $? -or -not $PRINCIPAL_ID) { throw "Principal lookup failed" }
+$existing = az role assignment list --assignee $PRINCIPAL_ID --scope $TOOL_SERVER_ID `
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --query '[0].id' -o tsv
+if (-not $?) { throw "Role lookup failed" }
+if (-not $existing) {
+  $LAB04_TOOL_ASSIGNMENT_CREATED = az role assignment create --assignee-object-id $PRINCIPAL_ID `
+    --assignee-principal-type User --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 `
+    --scope $TOOL_SERVER_ID --query id -o tsv
+  if (-not $?) { throw "Runtime role assignment failed" }
+}
+Write-Host "🔐 Your identity has Tools User on learn"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
+```
+</details> <!-- gh -->
+
+Allow a few minutes for a new assignment to take effect. An allowed tool call succeeds after propagation.
+A missing or invalid token returns `401`; an authenticated identity without Tools User on this server gets `403`.
+Rerun token acquisition when a shell token expires. Applications use their own managed identity or service principal,
+the same server-scoped role, and the `https://ai.gateway.azure.com/.default` scope with a refreshing credential.
+
+<!-- /steps -->
 
 ## Federate a second backend
 
@@ -1139,10 +1181,10 @@ list. Ask for an older version. The gateway answers with the version it will use
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Send an initialize request that asks for 2025-03-26, with your runtime key as a bearer token
+# Send an initialize request that asks for 2025-03-26, with your Microsoft Entra token as a bearer token
 echo "🔌 initialize response from learn:"
 curl -sS "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26",
        "capabilities":{},"clientInfo":{"name":"curl","version":"1.0"}}}'
@@ -1152,9 +1194,9 @@ curl -sS "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Build an initialize request that asks for 2025-03-26, with your runtime key as a bearer token
+# Build an initialize request that asks for 2025-03-26, with your Microsoft Entra token as a bearer token
 $mcp     = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/learn/mcp"
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY"; Accept = 'application/json, text/event-stream' }
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN"; Accept = 'application/json, text/event-stream' }
 $body    = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26",
              "capabilities":{},"clientInfo":{"name":"pwsh","version":"1.0"}}}'
 
@@ -1172,7 +1214,7 @@ The result includes `"protocolVersion":"2025-06-18"`. Now send a request that na
 # Send tools/list with MCP version 2026-07-28, which isn't in the list
 echo "🚦 Expect 400 Bad Request for MCP version 2026-07-28:"
 curl -sS -w "\n🚦 HTTP %{http_code}\n" "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" -H "MCP-Protocol-Version: 2026-07-28" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
@@ -1197,8 +1239,8 @@ The gateway rejects it with `🚦 HTTP 400` and `Unsupported MCP-Protocol-Versio
 
 ## Connect a client
 
-Any MCP-compatible client or agent framework can use the endpoint. Store the runtime key in the client's
-secret store, never in a file that you commit.
+Use a client with a refreshing Microsoft Entra credential. The manual editor configuration below accepts a
+short-lived delegated token for this exercise; refresh the prompt when it expires. Never commit tokens.
 
 <!-- track: portal | Portal -->
 <details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
@@ -1208,8 +1250,9 @@ secret store, never in a file that you commit.
 On the `learn` details page, select **Test in catalog**, then **Continue in code**. The panel shows the
 **Endpoint URL** and offers **Quick install** for **VS Code** and **Cursor** (install through a deep link), and
 **Manual configuration** for **mcp.json** (any MCP-aware client), **Claude Desktop**, **Microsoft Foundry**, and
-**Microsoft 365 Agents**. The `mcp.json` sample sends `Authorization: Bearer <your-api-key>`. Replace the
-placeholder with your runtime key in the client's secret prompt, not in a committed file.
+**Microsoft 365 Agents**. Use **Endpoint URL** with a refreshing Entra credential. For the manual editor exercise below,
+replace generated authentication settings with `Authorization: Bearer <token>` and supply a short-lived delegated
+token through the client's secret prompt. Do not copy runtime-key settings.
 
 </details> <!-- gh -->
 <!-- track: code | Code -->
@@ -1218,7 +1261,7 @@ placeholder with your runtime key in the client's secret prompt, not in a commit
 ### Add the server to VS Code
 
 Create `.vscode/mcp.json` in a project, paste this configuration, and replace `<gateway>` with your gateway
-name. The `inputs` entry makes VS Code prompt for the key instead of storing it in the file.
+name. The `inputs` entry makes VS Code prompt for a short-lived delegated Entra token instead of storing it in the file.
 
 <!-- include: infra/mcp.json -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
@@ -1229,8 +1272,8 @@ name. The `inputs` entry makes VS Code prompt for the key instead of storing it 
   "inputs": [
     {
       "type": "promptString",
-      "id": "aigw-key",
-      "description": "AI Gateway runtime key (Access > API keys)",
+      "id": "aigw-token",
+      "description": "Short-lived Entra token: az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv",
       "password": true
     }
   ],
@@ -1239,7 +1282,7 @@ name. The `inputs` entry makes VS Code prompt for the key instead of storing it 
       "type": "http",
       "url": "<gateway-url>/default/toolservers/learn/mcp",
       "headers": {
-        "Authorization": "Bearer ${input:aigw-key}"
+        "Authorization": "Bearer ${input:aigw-token}"
       }
     }
   }
@@ -1249,27 +1292,30 @@ name. The `inputs` entry makes VS Code prompt for the key instead of storing it 
 
 On GitHub, open [infra/mcp.json](infra/mcp.json).
 
-Start the `ai-gateway-learn` server from the `mcp.json` editor and paste your runtime key when prompted. In
+Start the `ai-gateway-learn` server from the `mcp.json` editor and paste your Microsoft Entra token when prompted. In
 Copilot Chat agent mode, the gateway's namespaced tools are now available, for example
 `learn_microsoft_docs_search`.
 
 ### Call the tools from Python
 
-This client uses the official [MCP Python SDK](https://pypi.org/project/mcp/) and sends the runtime key as a
-bearer token.
+This client uses the official [MCP Python SDK](https://pypi.org/project/mcp/) and a refreshing
+`DefaultAzureCredential` provider for `https://ai.gateway.azure.com/.default`. In local development, sign in
+with Azure CLI and ensure the identity selected by the credential has Tools User on this server. Hosted apps use
+their own managed identity or service principal with the same server-scoped grant. The SDK does not read
+`AI_GATEWAY_TOKEN`, which is only for the shell scripts.
 
 <!-- include: infra/list_tools.py -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/list_tools.py`](infra/list_tools.py)
 
-<details><summary>Show all 73 lines</summary>
+<details><summary>Show all 84 lines</summary>
 
 ```py
 """List, and optionally call, the tools that an AI Gateway MCP server publishes.
 
 Usage:
     export AI_GATEWAY_URL="<gateway-url>"
-    export AI_GATEWAY_API_KEY="..."      # never commit this value
+    # Sign in with az login; DefaultAzureCredential refreshes gateway tokens.
     python list_tools.py [server-name] [tool-name] [query]
 
 Examples:
@@ -1284,9 +1330,19 @@ import os
 import sys
 
 import httpx
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
+
+
+class GatewayAuth(httpx.Auth):
+    def __init__(self, token_provider):
+        self.token_provider = token_provider
+
+    def auth_flow(self, request):
+        request.headers["Authorization"] = f"Bearer {self.token_provider()}"
+        yield request
 
 
 def endpoint(server: str) -> str:
@@ -1302,15 +1358,16 @@ async def main() -> None:
     server = sys.argv[1] if len(sys.argv) > 1 else "learn"
     tool = sys.argv[2] if len(sys.argv) > 2 else None
     query = sys.argv[3] if len(sys.argv) > 3 else "What is Azure AI Gateway?"
-    api_key = os.environ.get("AI_GATEWAY_API_KEY")
-    if not api_key:
-        sys.exit("Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys")
-
     url = endpoint(server)
     print(f"MCP endpoint: {url}")
 
-    # The gateway authenticates the client with the runtime key, sent as a bearer token.
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {api_key}"}, timeout=60) as http_client:
+    with DefaultAzureCredential() as credential:
+        token_provider = get_bearer_token_provider(credential, "https://ai.gateway.azure.com/.default")
+        await list_tools(url, tool, query, token_provider)
+
+
+async def list_tools(url, tool, query, token_provider):
+    async with httpx.AsyncClient(auth=GatewayAuth(token_provider), timeout=60) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (read, write, _):
             async with ClientSession(read, write) as session:
                 init = await session.initialize()
@@ -1352,9 +1409,10 @@ On GitHub, open [infra/list_tools.py](infra/list_tools.py).
 python -m venv .venv && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
-# Install the MCP Python SDK and httpx, which the script uses
-pip install -r infra/requirements.txt &&
+# Install the MCP Python SDK, httpx, and Azure Identity
+uv pip install -r infra/requirements.txt &&
   echo "📦 The packages in infra/requirements.txt are installed"
+# Alternate: python -m pip install -r infra/requirements.txt
 
 # List the tools on learn through your gateway, then call learn_microsoft_docs_search
 echo "🔧 Tools on learn, and a call to learn_microsoft_docs_search:"
@@ -1369,8 +1427,9 @@ python infra/list_tools.py learn learn_microsoft_docs_search "How do I add a tok
 python -m venv .venv; .venv/Scripts/Activate.ps1
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
-# Install the MCP Python SDK and httpx, which the script uses
-pip install -r infra/requirements.txt
+# Install the MCP Python SDK, httpx, and Azure Identity
+uv pip install -r infra/requirements.txt
+# Alternate: python -m pip install -r infra/requirements.txt
 if ($?) { Write-Host "📦 The packages in infra/requirements.txt are installed" }
 
 # List the tools on learn through your gateway, then call learn_microsoft_docs_search
@@ -1434,6 +1493,8 @@ Each tool carries its backend's namespace. With MCP version `2025-06-18` pinned,
 name. With the legacy defaults, it lists them backend by backend, `learn` first. Use the exact names that your output
 shows in the next steps.
 
+#
+
 ### Call a tool through the gateway
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -1462,38 +1523,101 @@ your gateway.
 The docs show the smallest possible request: a single JSON-RPC `tools/list` call. Streamable HTTP clients
 should also accept both JSON and SSE responses.
 
-```bash
-# Send a single tools/list request, with your runtime key as a bearer token
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Send a single tools/list request, with your Microsoft Entra token as a bearer token
 echo "🔧 tools/list response from learn:"
 curl -sS "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$headers = @{ Accept = "application/json, text/event-stream"; Authorization = "Bearer $env:AI_GATEWAY_TOKEN" }
+$r = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/learn/mcp" `
+  -Headers $headers -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' -SkipHttpErrorCheck
+$r.Content
+```
+</details> <!-- gh -->
 
 The answer is JSON or an SSE `data:` line with a `result.tools` array. If the server answers with a JSON-RPC
 `error` instead, it requires the full handshake. Use the script, which runs it for you.
 
 ### Prove that the gateway checks the caller
 
-Send the same request without the key:
+Send the same request without a credential:
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Send the same request without the Authorization header
-echo "🚦 Expect 401 Unauthorized without a key:"
+echo "🚦 Expect 401 Unauthorized without a credential:"
 curl -sS -o /dev/null -w "🚦 HTTP %{http_code}\n" "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
   -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$headers = @{ Accept = "application/json, text/event-stream" }
+$r = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/learn/mcp" `
+  -Headers $headers -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' -SkipHttpErrorCheck
+Write-Host "HTTP $($r.StatusCode) (expected 401)"
+```
+</details> <!-- gh -->
 
 The gateway rejects the request, typically with `🚦 HTTP 401`, and no backend is called. Microsoft Learn is public,
 but your MCP endpoint isn't.
 
-<!-- /steps -->
-
 > **Checkpoint**
 > The script lists namespaced tools from both backends, a tool call returns Microsoft Learn content, and a
-> request without a key is rejected.
+> request without a credential is rejected.
+
+### Deny an identity without the server role
+
+In an isolated Azure CLI sign-in profile for an identity without any runtime grant on this server (including
+inherited grants), set `AI_GATEWAY_URL` to the same gateway URL and run the matching block below. It captures the
+second identity's token without printing it. Keep your working identity's role and token unchanged.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+AI_GATEWAY_UNAUTHORIZED_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+: "${AI_GATEWAY_UNAUTHORIZED_TOKEN:?Acquire a gateway token for the second identity first}"
+curl -sS -o /dev/null -w "HTTP %{http_code} (expected 403)\n" \
+  "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
+  -H "Authorization: Bearer $AI_GATEWAY_UNAUTHORIZED_TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+unset AI_GATEWAY_UNAUTHORIZED_TOKEN
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$env:AI_GATEWAY_UNAUTHORIZED_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $? -or -not $env:AI_GATEWAY_UNAUTHORIZED_TOKEN) { throw "Gateway token acquisition failed" }
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_UNAUTHORIZED_TOKEN"; Accept = "application/json, text/event-stream" }
+$r = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/learn/mcp" `
+  -Headers $headers -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' -SkipHttpErrorCheck
+Write-Host "HTTP $($r.StatusCode) (expected 403)"
+Remove-Item Env:AI_GATEWAY_UNAUTHORIZED_TOKEN
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your authorized identity can list and call tools. A missing or invalid token gets `401`; a valid gateway token
+> from an identity without Tools User on this server gets `403`, before any backend call.
+
+<!-- /steps -->
 
 ## Go further
 
@@ -1501,8 +1625,8 @@ but your MCP endpoint isn't.
   [Control which tools agents can call](../05-mcp-tool-controls/README.md).
 - **Screen tool traffic.** Content safety also screens tool inputs and responses on MCP servers. See
   [Screen prompts and responses with content safety](../08-content-safety/README.md).
-- **Go keyless.** Grant callers the **AI Gateway User** role and send a Microsoft Entra token instead of a
-  runtime key. See [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md).
+- **Use an application identity.** Keep **AI Gateway Tools User** scoped to the tool server and use a managed
+  identity with a refreshing token provider. See [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md).
 - **Watch tool traffic.** When Application Insights is configured, tool executions appear in **Monitoring** ›
   **Tools**. See [Monitor usage, cost, and traces](../13-monitoring/README.md).
 - **Onboard GitHub.** Add the GitHub MCP server, `https://api.githubcopilot.com/mcp/`, as an **MCP server**
@@ -1517,6 +1641,34 @@ but your MCP endpoint isn't.
 - **Give tools to an agent.** Point an agent framework at the endpoint in [Connect agent frameworks to models and tools](../15-agent-frameworks/README.md).
 
 ## Clean up
+
+### Remove the access created by this lab
+
+Before deleting resources, remove only the scoped runtime assignments created in this terminal by the authorization
+steps. Existing assignments are kept. If you are continuing to the next lab with this gateway, keep the assignment
+and clear only the token. If you closed the terminal, identify this exercise's new assignments before deleting them;
+do not remove grants that existed before the lab.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+if [ -n "${LAB04_TOOL_ASSIGNMENT_CREATED:-}" ]; then
+  az role assignment delete --ids "$LAB04_TOOL_ASSIGNMENT_CREATED"
+fi
+unset AI_GATEWAY_TOKEN LAB04_TOOL_ASSIGNMENT_CREATED
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+if ($LAB04_TOOL_ASSIGNMENT_CREATED) {
+  az role assignment delete --ids $LAB04_TOOL_ASSIGNMENT_CREATED
+}
+$LAB04_TOOL_ASSIGNMENT_CREATED = $null
+Remove-Item Env:AI_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
+</details> <!-- gh -->
 
 MCP servers don't add charges beyond the gateway itself. Keep `learn` if you continue with
 [Control which tools agents can call](../05-mcp-tool-controls/README.md), which builds on it.
@@ -1571,14 +1723,26 @@ refuses to remove the last one with "Cannot remove the last source." Delete the 
 ### Delete everything azd created
 
 In the `aigateway/labs/04-federate-mcp-tools` folder, delete the resource group with the gateway, the `learn` MCP
-server, and the key. [`--purge`](../SETUP.md#delete-what-azd-created) also purges soft-deleted resources. It takes
+server, and its scoped role assignment. [`--purge`](../SETUP.md#delete-what-azd-created) also purges soft-deleted resources. It takes
 about three minutes.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Delete the resource group with everything that azd up created, and purge soft-deleted resources
 azd down --purge --force &&
   echo "🚮 Everything that azd up created is deleted"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Delete the resource group with everything that azd up created, and purge soft-deleted resources
+azd down --purge --force
+if ($?) { Write-Host "🚮 Everything that azd up created is deleted" }
+```
+</details> <!-- gh -->
 
 To keep this gateway instead, skip `azd down`. To go back to one backend, run
 `azd env set MCP_SECOND_NAMESPACE ""`, then `azd provision`.
@@ -1590,13 +1754,25 @@ To keep this gateway instead, skip `azd down`. To go back to one backend, run
 ### Delete everything Terraform created
 
 In the `aigateway/labs/04-federate-mcp-tools` folder, delete the resource group with the gateway, the `learn` MCP
-server, and the key. It takes about a minute.
+server, and its scoped role assignment. It takes about a minute.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Delete the resource group with everything that terraform apply created
 terraform -chdir=terraform destroy -auto-approve &&
   echo "🚮 Everything that terraform apply created is deleted"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Delete the resource group with everything that terraform apply created
+terraform -chdir=terraform destroy -auto-approve
+if ($?) { Write-Host "🚮 Everything that terraform apply created is deleted" }
+```
+</details> <!-- gh -->
 
 To keep this gateway instead, skip `terraform destroy`. To go back to one backend, run
 `terraform -chdir=terraform apply` without `-var second_namespace=docs`.

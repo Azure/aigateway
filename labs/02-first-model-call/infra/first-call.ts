@@ -1,12 +1,12 @@
 // Calls a model through AI Gateway with the OpenAI npm package: once with the Responses API and once with
-// Chat Completions. The SDK sends the gateway key as a bearer token, which the model endpoint accepts.
+// Chat Completions. A Microsoft Entra token provider refreshes the caller's credential before it expires.
 //
 // Usage (Node.js 22.18 or later runs TypeScript directly; on older versions use `npx tsx first-call.ts`):
 //   npm install
 //   export AI_GATEWAY_URL="<gateway-url>"
 //   export AI_GATEWAY_MODEL="<model-name>"
-//   export AI_GATEWAY_API_KEY="..."      // never commit this value
 //   node first-call.ts
+import { DefaultAzureCredential, getBearerTokenProvider } from "@azure/identity";
 import OpenAI from "openai";
 
 function required(name: string): string {
@@ -20,7 +20,7 @@ const model: string = required("AI_GATEWAY_MODEL");
 
 const client = new OpenAI({
   baseURL: `${gatewayUrl}/default/models/openai/v1`,
-  apiKey: required("AI_GATEWAY_API_KEY"),
+  apiKey: getBearerTokenProvider(new DefaultAzureCredential(), "https://ai.gateway.azure.com/.default"),
 });
 
 const response = await client.responses.create({
