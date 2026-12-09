@@ -993,7 +993,11 @@ mechanically retrievable; the plan describes work it cannot itself produce; a st
 nothing in the plan registers; an object the planner marked as not fully configurable would become a
 step; or a `Microsoft.ApiManagement/service` shares the target's name, which matters because several
 CLI commands dispatch by name without `--ids`. Manual prerequisites are raised as notes and
-acknowledged with `--acknowledge <id>`.
+acknowledged with `--acknowledge <id>`. Key opt-in also raises `keyAccessUnverified`: the current
+API/CLI cannot establish gateway-wide key-based access state. Earlier configuration phases can
+run, but execution of the entire `keys` phase is gated on Owner confirmation recorded through
+`prereq:key-based-access`. This is not a live check, and key metadata is not evidence that access
+is enabled. See the [key opt-in requirements](#what-the-last-two-phases-apply) before acknowledging.
 
 **The prerequisite note is the list as it stands**, not the list as it was planned: outstanding
 ones first, acknowledged ones kept below them so what the migration depended on stays on the
@@ -1042,6 +1046,28 @@ Phase policies -- EXECUTING
 
 A phase with nothing planned is not part of this migration and stays off the list, so no line ever
 reads `(0 steps)`.
+
+**A stop is handed back until it is settled, and names what else there is.** `--next-phase` returns
+the first phase that is not complete, and a phase stopped on a stuck step never is — so it comes
+back on every run. That is the answer it should give: re-running the phase is how a fix is
+confirmed, and passing over a stop would turn it into a shrug. But nothing said so, and the repeat
+read as the tool being out of moves — a lab worked the rest of its migration out by naming every
+later phase to `--phase` by hand. The stop now says where else `--phase` can go:
+
+```
+Stopped in providers. The source APIM is untouched; the gateway is partially built.
+--next-phase returns providers until it completes: a stopped phase is re-run to confirm a
+fix, not passed over. --phase can still name the phases after it that have steps: models,
+aliases, toolServers, policies. Each may name an object providers was to create, so whether
+it can run before this is settled depends on whether that object is already there.
+```
+
+It stops at what is reachable and recommends none of it. That `--phase` can name `models` is a fact
+about this tool; that `models` would succeed while the provider it registers against does not exist
+is a claim about the gateway, which nothing in the plan answers. Nothing is printed when no later
+phase has steps, because then the repeat is the whole truth.
+If you explicitly run a later phase, `--next-phase` still returns the earliest unfinished phase,
+not necessarily the one that just stopped.
 
 ### What the last two phases apply
 
@@ -1113,10 +1139,70 @@ one, and nothing else: it stopped doubling as the destination's carrier, because
 a logger and no such policy had nothing to settle at all, and two carriers for one fact is how
 they drift apart.
 
-**`keys` creates nothing unless asked.** `entra-rbac` — the proposal — creates no key at all, and
-only `gateway-key-per-consumer` shapes one gateway key per APIM subscription, carrying the name and
-not the value. No APIM key crosses: the service will not hand it over and the gateway will not take
-one, so every caller is re-keyed from `api-key list-secrets`, which only the operator runs.
+**Use Microsoft Entra ID for runtime callers.** The default migration creates no API keys.
+Accept `entra-rbac`, grant each caller the runtime roles it needs on specific models, aliases, or
+MCP servers, and switch the caller to Entra tokens. Key-based access is a gateway-wide setting,
+not a type of API key. Under the Phase 2 runtime access contract, new gateways default to
+`properties.disableLocalAuth: true` (key-based access off); pre-Phase 2 gateways initialize to
+`false` (on). Entra remains the migration default for both. The current API definition and pinned
+CLI do not expose this property; these are the Phase 2 contract defaults, not a state this tool
+has read or a claim that the rollout has completed. Migration does not change an existing
+gateway's key-based access setting.
+
+Supply each caller's Entra object ID (not application/client ID), principal type, and the full
+resource IDs of its required assets. `prereq:caller-rbac` gives the role commands; apply does not
+discover identities or create caller role assignments. Shared source credentials cannot identify
+their consumers, so the operator supplies that mapping. Use `User`, `Group`, or `ServicePrincipal`
+as the principal type, including `ServicePrincipal` for managed identities. Grant only the required
+assets, not gateway-wide access:
+
+```bash
+# Accept the entra-rbac proposal on the access decision, then regenerate the plan.
+migrate-apim summary plan.json --item access/subscriptions
+migrate-apim plan --inventory inventory.json -o plan.json
+migrate-apim apply --plan plan.json --inventory inventory.json --preflight
+
+# Repeat this rehearsal/execute pair for every configuration phase, in order.
+migrate-apim apply --plan plan.json --inventory inventory.json --next-phase
+migrate-apim apply --plan plan.json --inventory inventory.json --next-phase --execute
+
+# After the target assets exist, repeat only the applicable grants for each caller.
+az role assignment create --role 'AI Gateway Models User' \
+  --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> \
+  --scope <model-or-alias-resource-id>
+az role assignment create --role 'AI Gateway Tools User' \
+  --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> \
+  --scope <tool-server-resource-id>
+
+# Record this only after changing the callers to Entra tokens and verifying runtime access.
+migrate-apim apply --plan plan.json --inventory inventory.json \
+  --acknowledge prereq:caller-rbac
+```
+
+An alias scope is `<gateway-resource-id>/workspaces/default/aliases/<alias-name>`; an MCP scope is
+`<gateway-resource-id>/workspaces/default/toolServers/<server-name>`. Check both an allowed call
+and a call outside the assigned scope using the caller's own identity. See
+[caller authentication](https://ai.gateway.azure.com/docs/security/authenticate-entra) for tokens
+and supported identities. If caller identities are not yet known, keep those callers on APIM.
+Do not enable key-based access or skip a phase as a workaround for missing caller identities.
+
+**Configuration completion is not caller cutover.** Run each configuration phase normally,
+including `keys`, which creates no keys on the default path. No phase needs a skip or journal override.
+Configuration completion does not acknowledge `prereq:caller-rbac`. The closing report lists it until
+the operator records it; acknowledgement is an operator claim, not a runtime test by this tool.
+
+**Explicit opt-in: keys for non-Entra clients.** Entra RBAC is the default, and APIM's built-in
+`master` subscription is never migrated. For clients that cannot use Entra, choose
+`gateway-key-per-consumer` and regenerate the plan. Before executing `keys`, acknowledge
+`prereq:key-based-access` only after a gateway Owner confirms that key-based access is enabled.
+This tool cannot check that setting automatically. Distribute the new credentials separately:
+each migrated named key has one secret, sent with `Authorization: Bearer <key>` or
+`api-key: <key>`, not `x-api-key`.
+
+```bash
+migrate-apim apply --plan plan.json --inventory inventory.json \
+  --acknowledge prereq:key-based-access
+```
 
 **`--preflight` also asks for a list to be kept**, once, under the phases it just printed: one entry
 per phase, ticked from what a run prints. A migration runs one phase per invocation over as many

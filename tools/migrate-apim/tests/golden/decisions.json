@@ -2133,20 +2133,20 @@
     },
     "options": [
      {
-      "consequence": "",
-      "value": "gateway-key-per-consumer"
-     },
-     {
-      "consequence": "",
+      "consequence": "Default: use Microsoft Entra ID for runtime callers with least-privilege model/tool roles and scopes. Creates no keys; complete prereq:caller-rbac for caller cutover.",
       "value": "entra-rbac"
      },
      {
-      "consequence": "",
+      "consequence": "Explicit opt-in for non-Entra clients only. A gateway Owner must confirm key-based access is enabled with risk acknowledgment, subject to Azure Policy; complete prereq:key-based-access before executing keys. Creates fresh gateway-wide keys for ordinary APIM subscriptions, never master. Each named key has one secret, no secondary; clients send Authorization: Bearer or api-key, never x-api-key. Distribute new credentials separately; no APIM key value is imported.",
+      "value": "gateway-key-per-consumer"
+     },
+     {
+      "consequence": "Keep callers on APIM until they are ready for identity cutover.",
       "value": "retain-in-apim"
      }
     ],
     "proposal": "entra-rbac",
-    "rationale": "APIM subscription keys are scoped per product, per API, or service-wide. AI Gateway keys are gateway-wide and no key value can be imported, so every caller is re-keyed.",
+    "rationale": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with gateway-wide key-based access disabled. Supply caller object IDs and least-privilege model/tool scopes through prereq:caller-rbac, then switch callers to Entra tokens and verify runtime access.",
     "shapeDigest": "sha256:8f827c3aa469742d9e2aaba848f579dae5aa9daa81cb9de7c5f9d2fe6990b31d",
     "source": {
      "aspect": "subscriptions",
@@ -2322,15 +2322,20 @@
    {
     "commands": [
      {
-      "command": "az role assignment create --role 'AI Gateway Models User' --assignee <caller-principal> --scope <gateway-resource-id>",
-      "note": "Use 'AI Gateway Tools User' for MCP callers, or 'AI Gateway User' for both.",
+      "command": "az role assignment create --role 'AI Gateway Models User' --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> --scope <model-or-alias-resource-id>",
+      "note": "Use the caller's Entra object ID, not its application/client ID. principal-type is User, Group, or ServicePrincipal (including managed identities). Repeat only for the models or aliases this caller needs.",
       "roleDefinitionId": "a6b68e3d-a1f0-4c60-8678-237c050cf4ea"
+     },
+     {
+      "command": "az role assignment create --role 'AI Gateway Tools User' --assignee-object-id <caller-object-id> --assignee-principal-type <principal-type> --scope <tool-server-resource-id>",
+      "note": "Repeat only for the MCP tool servers this caller needs.",
+      "roleDefinitionId": "dce03f8d-857f-4e40-a90d-67770fa6ecd2"
      }
     ],
-    "detail": "A management role such as Contributor does not imply runtime invocation access.",
+    "detail": "Use Microsoft Entra ID for runtime callers. The default migration creates no API keys and works with gateway-wide key-based access disabled. Before caller cutover, supply each caller's Entra object ID, principal type, and required model/alias or tool-server resource IDs. APIM's shared credentials cannot identify their consumers; the operator must supply this mapping. Assign only those runtime roles and scopes, change the callers to Entra tokens, and verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. If identities cannot be supplied yet, keep those callers on APIM; do not enable key-based access as a workaround. A management role such as Contributor does not imply runtime invocation access. Configuration phases can complete before this prerequisite is acknowledged; their completion does not establish caller cutover.",
     "id": "prereq:caller-rbac",
     "owner": "azure-administrator",
-    "summary": "Assign callers AI Gateway Models User / Tools User at the right scope"
+    "summary": "Supply caller identities and least-privilege model/tool scopes for Entra RBAC"
    },
    {
     "detail": "Several CLI commands dispatch by name without --ids, and in a migration the source APIM and the target gateway plausibly share a name.",

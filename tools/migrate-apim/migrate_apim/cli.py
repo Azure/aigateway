@@ -359,7 +359,15 @@ def _plan(args: argparse.Namespace) -> int:
             print(f"error: existing plan at {args.output} is not valid JSON: {exc}", file=sys.stderr)
             return 1
 
-    document = build_plan(inventory, capabilities, previous=previous, target=args.target)
+    try:
+        document = build_plan(inventory, capabilities, previous=previous, target=args.target)
+    except CapabilityError as exc:
+        # The planner refuses rules it cannot execute -- a `partialWhen`
+        # condition it does not implement is the one case today. Reported like
+        # every other capability-data failure in this command rather than as a
+        # traceback, because `--rules` is how a file that never compiled gets here.
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     if not (document.get("target") or {}).get("resourceId"):
         # Said here rather than discovered at preflight: every phase needs it,
         # and the id is not something to guess at the point of writing.
@@ -617,6 +625,12 @@ def _apply(args: argparse.Namespace) -> int:
             print(line, file=sys.stderr)
         print(f"\nStopped in {phase}. The source APIM is untouched; the gateway is partially built.",
               file=sys.stderr)
+        # Said where the stop is reported rather than where `--next-phase`
+        # resolves, because this block is what a re-run prints too: the operator
+        # is told on the first stop and again every time the phase comes back,
+        # which is exactly when they are deciding whether the run is over.
+        for line in summary_mod.render_stopped(journal, steps_for(plan), phase):
+            print(line, file=sys.stderr)
         return 1
     if not args.execute:
         # A rehearsal changed nothing, so saying "complete" would overstate it.

@@ -592,6 +592,92 @@ class TestTheKnownPolicyVocabularyIsAnswered:
         assert "policy-terminal" not in codes(result)
 
 
+class TestEveryPartialWhenConditionDoesSomething:
+    """The vocabulary with two declarations and no join between them.
+
+    `$defs.partialWhen` in rules.schema.json said which condition names were
+    legal; `plan._PARTIAL_WHEN` says which ones do anything. Closing the schema
+    to a named set answered one direction only. The other -- adding a condition
+    to the schema and to a rule and forgetting the predicate -- passed every
+    gate and left the rule inert, so the element kept the stronger verdict while
+    the rule existed to say the mapping was lossy.
+
+    No test could have caught it. *Renaming* the one condition that existed
+    fails two tests in `test_plan.py`, because they pin its behaviour;
+    *adding* one that is never implemented has no behaviour to pin, and adding
+    conditions is how this vocabulary grows.
+    """
+
+    def _widened(self, name="inUnconditionalSection"):
+        """The schema with a condition nothing implements made legal."""
+        schema = copy.deepcopy(compile._rules_schema())
+        schema["$defs"]["partialWhen"]["properties"][name] = {
+            "const": True, "description": "A condition the planner never learned.",
+        }
+        return schema
+
+    def _demoting_on(self, rules, name):
+        """The issue's repro: a native rule given a condition and an overlay."""
+        edited = copy.deepcopy(rules)
+        rule = next(r for r in edited["policies"] if r.get("id") == "policies/ip-filter")
+        rule["partialWhen"] = {name: True}
+        rule["partial"] = {
+            "answer": "choose",
+            "options": ["accept", "retain-in-apim"],
+            "proposal": "retain-in-apim",
+            "rationale": "Expression-driven filter.",
+        }
+        return edited
+
+    def test_a_rule_demoting_on_a_condition_nothing_implements_is_caught(self, shipped):
+        """The whole repro, schema and rule together, planner untouched."""
+        _, rules, _ = shipped
+        out = compile.Compilation()
+        compile.check_partial_when_conditions(
+            self._demoting_on(rules, "inUnconditionalSection"), self._widened(), out)
+        messages = [d.message for d in out.errors if d.check == "partial-when-implemented"]
+        # Both halves named: the rule that would never fire, and the schema key
+        # that let it be written. Either alone leaves the reader guessing.
+        assert any("ip-filter" in m and "inUnconditionalSection" in m for m in messages)
+        assert any("rules.schema.json allows" in m for m in messages)
+
+    def test_the_rule_alone_is_enough_to_fail_the_shipped_compile(self, compile_with, shipped):
+        """Through `compile_contract`, the way CI runs it."""
+        _, rules, _ = shipped
+        result = compile_with(rules=self._demoting_on(rules, "inUnconditionalSection"))
+        assert "partial-when-implemented" in codes(result)
+
+    def test_widening_the_schema_alone_is_caught_before_any_rule_uses_it(self, shipped):
+        """Cheaper here than one rule later, and the edit that does it is this one."""
+        _, rules, _ = shipped
+        out = compile.Compilation()
+        compile.check_partial_when_conditions(rules, self._widened(), out)
+        [diagnostic] = [d for d in out.errors if d.check == "partial-when-implemented"]
+        assert "inUnconditionalSection" in diagnostic.message
+
+    def test_a_condition_the_schema_forbids_is_caught_too(self, shipped):
+        """The opposite mistake: a condition that works, rejected for its shape."""
+        _, rules, _ = shipped
+        narrowed = copy.deepcopy(compile._rules_schema())
+        narrowed["$defs"]["partialWhen"]["properties"].pop("hasExpression")
+        out = compile.Compilation()
+        compile.check_partial_when_conditions(rules, narrowed, out)
+        [diagnostic] = [d for d in out.errors if d.check == "partial-when-declared"]
+        assert "hasExpression" in diagnostic.message
+
+    def test_the_shipped_schema_and_planner_name_the_same_set(self):
+        declared = set(compile._rules_schema()["$defs"]["partialWhen"]["properties"])
+        assert declared == set(plan_mod.PARTIAL_WHEN_CONDITIONS)
+
+    def test_the_shipped_rules_demote_on_nothing_inert(self, compile_with):
+        assert "partial-when-implemented" not in codes(compile_with())
+        assert "partial-when-declared" not in codes(compile_with())
+
+    def test_the_declaration_is_the_predicates_and_not_a_list_beside_them(self):
+        """A list written out separately is the second declaration again."""
+        assert plan_mod.PARTIAL_WHEN_CONDITIONS == tuple(plan_mod._PARTIAL_WHEN)
+
+
 class TestACleanRunSaysWhatItChecked:
     """A compile that only speaks up on failure leaves the reader of a green
     run unable to tell thorough from vacuous -- and this contract shipped a
@@ -600,7 +686,7 @@ class TestACleanRunSaysWhatItChecked:
     def test_every_check_reports_what_it_covered(self, compile_with, shipped):
         documented = shipped[0]["cliEvidence"]["documentedVersion"]
         covered = compile_with(newest_release=f"cli-v{documented}").covered
-        assert len(covered) == 13, covered
+        assert len(covered) == 14, covered
 
     def test_the_counts_are_the_real_ones(self, compile_with, shipped):
         catalog, rules, surface = shipped

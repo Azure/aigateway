@@ -16,17 +16,18 @@ import datetime as _dt
 import hashlib
 import ipaddress
 import json
-from typing import Any
+from typing import Any, Callable
 
 from . import ids
 from . import policy as policy_mod
-from .capability import CapabilityMap
+from .capability import CapabilityError, CapabilityMap
 from .detect import MCP_PATTERNS, PROJECTED_CONTRACTS, dialect_target, projected_contracts
 from . import dispatch
 from .dispatch import selector
 
 SCHEMA_VERSION = "1.0"
 GENERATOR_VERSION = "0.1.0"
+KEY_ACCESS_PREREQUISITE = "prereq:key-based-access"
 
 # Every place the planner chooses a rule, declared where the choosing happens.
 # `migrate_apim.compile` reads these to decide whether a rule in rules.json can
@@ -1895,7 +1896,7 @@ class PlanBuilder:
                 # staying in APIM, this item is a decision with nothing to build,
                 # and objects shaped for it would be keys nobody asked for.
                 target=(
-                    {"capability": "key.create", "objects": _key_objects(subscriptions)}
+                    _objects_or_none("key.create", _key_objects(subscriptions))
                     if self._settled_value(ids.item("access", "subscriptions"))
                     == "gateway-key-per-consumer" else {}
                 ),
@@ -2136,6 +2137,32 @@ class PlanBuilder:
     def _manual_prerequisites(self) -> None:
         """Steps the tool cannot perform, surfaced before anything is executed."""
         assets = self.inventory.get("assets") or {}
+        if any(item.get("capabilityId") == "key.create"
+               and (item.get("target") or {}).get("objects") for item in self.items):
+            self.prerequisites.append({
+                "id": KEY_ACCESS_PREREQUISITE,
+                "owner": "azure-administrator",
+                "summary": "Stop before keys: have a gateway Owner confirm key-based access is enabled",
+                "detail": (
+                    "Key-based access is a gateway-wide setting, not a kind of API key. Under "
+                    "the Phase 2 contract, properties.disableLocalAuth defaults to true on new "
+                    "gateways; pre-Phase 2 gateways initialize to false. Only a gateway Owner "
+                    "can enable or disable key-based access, with static-key risk acknowledgment "
+                    "when enabling; Azure Policy can deny enablement. Stop before executing the "
+                    "keys phase until the Owner confirms that the target permits key-based "
+                    "access, then acknowledge prereq:key-based-access. If access is disabled or "
+                    "policy forbids it, use entra-rbac instead and re-plan. The current "
+                    "AIGateway API definition and pinned CLI do not expose disableLocalAuth, so "
+                    "this tool cannot detect or change that setting. Do not invent a property "
+                    "read, API version, or CLI flag. If no supported control can establish "
+                    "the state, stop the key opt-in and use Entra. Acknowledgement records an "
+                    "Owner confirmation, not a live check, and can become stale. While disabled, "
+                    "key metadata GET and DELETE remain available, but authorized create, "
+                    "update, regeneration, and listSecrets fail with 409 LocalAuthDisabled; "
+                    "runtime key requests fail with 401. Metadata read-back does not prove "
+                    "that keys work. Complete every configuration phase in order without skips."
+                ),
+            })
         providers = assets.get("modelProviders") or []
         if any((provider.get("auth") or {}).get("mode") == "managedIdentity" for provider in providers):
             identity = (self.inventory.get("service") or {}).get("identity") or {}
@@ -2278,14 +2305,43 @@ class PlanBuilder:
                 {
                     "command": (
                         "az role assignment create --role 'AI Gateway Models User' "
-                        "--assignee <caller-principal> --scope <gateway-resource-id>"
+                        "--assignee-object-id <caller-object-id> "
+                        "--assignee-principal-type <principal-type> "
+                        "--scope <model-or-alias-resource-id>"
                     ),
                     "roleDefinitionId": "a6b68e3d-a1f0-4c60-8678-237c050cf4ea",
-                    "note": "Use 'AI Gateway Tools User' for MCP callers, or 'AI Gateway User' for both.",
+                    "note": (
+                        "Use the caller's Entra object ID, not its application/client ID. "
+                        "principal-type is User, Group, or ServicePrincipal (including managed "
+                        "identities). Repeat only for the models or aliases this caller needs."
+                    ),
+                },
+                {
+                    "command": (
+                        "az role assignment create --role 'AI Gateway Tools User' "
+                        "--assignee-object-id <caller-object-id> "
+                        "--assignee-principal-type <principal-type> "
+                        "--scope <tool-server-resource-id>"
+                    ),
+                    "roleDefinitionId": "dce03f8d-857f-4e40-a90d-67770fa6ecd2",
+                    "note": "Repeat only for the MCP tool servers this caller needs.",
                 },
             ],
-            "summary": "Assign callers AI Gateway Models User / Tools User at the right scope",
-            "detail": "A management role such as Contributor does not imply runtime invocation access.",
+            "summary": "Supply caller identities and least-privilege model/tool scopes for Entra RBAC",
+            "detail": (
+                "Use Microsoft Entra ID for runtime callers. The default migration creates no "
+                "API keys and works with gateway-wide key-based access disabled. Before caller cutover, "
+                "supply each caller's Entra object ID, principal type, and required model/alias "
+                "or tool-server resource IDs. APIM's shared credentials cannot identify their "
+                "consumers; the operator must supply this mapping. Assign "
+                "only those runtime roles and scopes, change the callers to Entra tokens, and "
+                "verify allowed and denied runtime calls before acknowledging prereq:caller-rbac. "
+                "If identities cannot be supplied yet, keep those callers on APIM; do not "
+                "enable key-based access as a workaround. A management role "
+                "such as Contributor does not imply runtime invocation access. Configuration "
+                "phases can complete before this prerequisite is acknowledged; their completion "
+                "does not establish caller cutover."
+            ),
         })
         if assets.get("mcpServers"):
             if any(
@@ -3322,6 +3378,48 @@ def _name_of(document: dict[str, Any]) -> str | None:
     return (document.get("scope") or {}).get("name")
 
 
+def _is_expression(value: Any) -> bool:
+    """Whether an attribute holds APIM's `@(...)` rather than a literal."""
+    return isinstance(value, str) and value.lstrip().startswith("@")
+
+
+# Every condition `partialWhen` can name, each beside the test it runs. The
+# mapping *is* the declaration: a condition exists exactly when it has an entry
+# here, so there is no list to keep in step with the code -- the same reason
+# `dispatch.Selector` both performs a match and states what the match looks at.
+#
+# It has to be stated at all because this vocabulary had two declarations and no
+# join between them: `$defs.partialWhen` in rules.schema.json said what was
+# *legal*, this function said what *did* anything, and nothing compared the two.
+# Closing the schema to a named set only answered one direction. The other --
+# adding a condition to the schema and to a rule and forgetting the predicate --
+# compiled clean and left the rule inert, so an element kept the stronger
+# verdict while the rule existed to say the mapping was lossy. That is a failed
+# inference reading as a confident negative, which is the one way this tool must
+# not fail. `compile.check_partial_when_conditions` reads this and holds both
+# rules.json and the schema to it.
+_PARTIAL_WHEN: dict[str, Callable[[Any, dict[str, Any], bool], bool]] = {
+    # The only condition whose value carries information: it names the attribute
+    # whose value has to be an expression, rather than asking about the element
+    # as a whole.
+    "attributeIsExpression": lambda attribute, element, _conditional: _is_expression(
+        (element.get("attributes") or {}).get(attribute or "")
+    ),
+    "hasExpression": lambda _value, element, _conditional: bool(element.get("expressionIds")),
+    # The caller's branch counts as much as the element's own: a fragment pulled
+    # in under a `choose` runs conditionally however unconditionally its own body
+    # reads.
+    "underConditional": lambda _value, element, conditional: bool(
+        conditional or policy_mod.under_conditional(element)
+    ),
+}
+
+PARTIAL_WHEN_CONDITIONS: tuple[str, ...] = tuple(_PARTIAL_WHEN)
+"""The conditions the planner implements, derived from the predicates rather
+than written down beside them, for `compile` to check the rules and the schema
+against."""
+
+
 def _apply_partial_when(
     rule: dict[str, Any], element: dict[str, Any], *, under_conditional: bool = False
 ) -> dict[str, Any]:
@@ -3333,27 +3431,28 @@ def _apply_partial_when(
     source picked the backend with an expression or inside a ``choose``,
     because the pool holds the backends and not the rule that chose among them.
 
-    ``under_conditional`` is the caller's, not the element's, because a branch
-    can be at the site that included the element rather than around the element
-    itself: a fragment pulled in under a ``choose`` runs conditionally however
-    unconditionally its own body reads.
-
     Any one condition demotes. Requiring all of them would let an element that
     trips a single one read as cleanly mapped, which is the reading this exists
-    to prevent.
+    to prevent. Only the conditions the rule names are asked, so a rule says
+    nothing by leaving one out.
     """
     condition = rule.get("partialWhen")
     if not condition:
         return rule
-    attribute = condition.get("attributeIsExpression")
-    value = (element.get("attributes") or {}).get(attribute or "")
-    holds = (
-        (isinstance(value, str) and value.lstrip().startswith("@"))
-        or (condition.get("hasExpression") and bool(element.get("expressionIds")))
-        or (condition.get("underConditional")
-            and (under_conditional or policy_mod.under_conditional(element)))
-    )
-    if not holds:
+    unknown = sorted(set(condition) - set(_PARTIAL_WHEN))
+    if unknown:
+        # Loud rather than ignored. Skipping an unknown condition is precisely
+        # the inert rule this registry exists to make impossible, and silence
+        # would put it back one layer down. `compile` catches it offline for the
+        # bundled rules; `plan --rules` can still be pointed at a file that
+        # never compiled, and this is what that file gets.
+        raise CapabilityError(
+            f"a rule demotes on partialWhen {unknown}, which the planner does not implement, "
+            f"so the condition never holds and the element keeps the stronger verdict. "
+            f"It implements {list(_PARTIAL_WHEN)}. Run `migrate-apim compile` on these rules."
+        )
+    if not any(_PARTIAL_WHEN[name](value, element, under_conditional)
+               for name, value in condition.items()):
         return rule
     return {**rule, "verdict": "partial", **(rule.get("partial") or {})}
 
@@ -3385,8 +3484,18 @@ def _cidr_cover(start: Any, end: Any) -> list[str]:
         return []
 
 
+def is_master_subscription(entry: dict[str, Any]) -> bool:
+    """Identify APIM's built-in subscription, not a user-selected display name."""
+    identifier = (entry.get("id") or "").rstrip("/").casefold()
+    return (
+        (entry.get("name") or "").casefold() == "master"
+        or identifier == "subscription:master"
+        or identifier.endswith("/subscriptions/master")
+    )
+
+
 def _key_objects(subscriptions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One gateway key per APIM subscription that was carrying callers.
+    """One gateway key per ordinary APIM subscription that was carrying callers.
 
     The key *value* never crosses: APIM will not hand it over and the gateway
     will not take one. So these are new keys with the old names, and every
@@ -3394,6 +3503,8 @@ def _key_objects(subscriptions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     objects = []
     for entry in subscriptions:
+        if is_master_subscription(entry):
+            continue
         name = _slug(entry.get("name") or "")
         if not name:
             continue
