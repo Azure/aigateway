@@ -182,7 +182,7 @@ if ($?) { Write-Host "🔐 You're a Key Vault Secrets Officer on the vault (it c
 
 A named runtime API key has **one secret value**, not a secondary key. Clients send it as
 `Authorization: Bearer <key>`, which is how OpenAI SDKs send their API key, or in an `api-key` header, never
-`api-key`. Send only one authentication header. **Regenerate key** replaces the value through
+`x-api-key`. Send only one authentication header. **Regenerate key** replaces the value through
 `regeneratePrimaryKey` and invalidates the old value; update clients after regeneration.
 
 When key-based access is disabled, runtime key requests get the endpoint's standard, non-disclosing `401`.
