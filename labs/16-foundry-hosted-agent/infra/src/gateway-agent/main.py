@@ -11,12 +11,16 @@ To run it without azd, copy .env.example to .env, install requirements.txt in a 
 `python main.py`.
 """
 
+import json
 import os
+import shutil
+import subprocess
 
 import mcp
 from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
 from agent_framework_foundry_hosting import FoundryToolbox, ResponsesHostServer
+from azure.core.credentials import AccessToken
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from dotenv import load_dotenv
 
@@ -40,7 +44,31 @@ class HandshakeClient(mcp.Client):
 mcp.Client = HandshakeClient
 
 # The token scope for AI Gateway's runtime endpoints
-AI_GATEWAY_SCOPE = "https://ai.gateway.azure.com/.default"
+AI_GATEWAY_SCOPE = (
+    "https://ai.gateway.azure.com/.default"
+    if os.environ.get("FOUNDRY_HOSTING_ENVIRONMENT")
+    else "https://ai.gateway.azure.com/Data.All"
+)
+
+
+class DelegatedGatewayCredential:
+    """Request Data.All explicitly instead of AzureCliCredential's resource translation."""
+
+    def get_token(self, *scopes: str, **_: object) -> AccessToken:
+        if scopes != ("https://ai.gateway.azure.com/Data.All",):
+            raise ValueError("The local gateway credential requires the delegated Data.All scope.")
+        executable = shutil.which("az") or shutil.which("az.cmd")
+        if not executable:
+            raise RuntimeError("Azure CLI is required for the local gateway credential.")
+        result = subprocess.run(
+            [executable, "account", "get-access-token", "--scope", scopes[0], "-o", "json"],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        token = json.loads(result.stdout)
+        if not token["accessToken"]:
+            raise RuntimeError("Azure CLI returned no gateway token.")
+        return AccessToken(token["accessToken"], int(token["expires_on"]))
+
 
 INSTRUCTIONS = """
 You answer questions about Microsoft and Azure technologies.
@@ -69,7 +97,8 @@ credential = DefaultAzureCredential(
 def create_agent() -> Agent:
     gateway_url = required("AI_GATEWAY_URL").rstrip("/")
     model = required("AI_GATEWAY_MODEL")
-    get_gateway_token = get_bearer_token_provider(credential, AI_GATEWAY_SCOPE)
+    gateway_credential = credential if os.environ.get("FOUNDRY_HOSTING_ENVIRONMENT") else DelegatedGatewayCredential()
+    get_gateway_token = get_bearer_token_provider(gateway_credential, AI_GATEWAY_SCOPE)
 
     async def gateway_token() -> str:
         return get_gateway_token()

@@ -189,7 +189,7 @@ invoke.
 
 | In the product | Practice it in the labs | Status |
 |---|---|---|
-| A different budget for selected API keys | [07 · Give an API key a bigger budget](07-cost-budgets/README.md#give-an-api-key-a-bigger-budget) | ✅ Covered |
+| A different budget for selected API keys | [10 · Compare budgets per key and per Entra principal](10-api-keys/README.md#compare-budgets-per-key-and-per-entra-principal) | ✅ Covered |
 | Expose all, selected, or pattern-matched tools | [05 · Publish only approved tools](05-mcp-tool-controls/README.md#publish-only-approved-tools) | ✅ Covered |
 | Block individual tools or a whole MCP server | [05 · Take the whole server offline](05-mcp-tool-controls/README.md#take-the-whole-server-offline) | ✅ Covered |
 | Redesigned Home and first-run gateway setup | [01 · Provision your AI Gateway](01-provision-gateway/README.md) | ✅ Covered |

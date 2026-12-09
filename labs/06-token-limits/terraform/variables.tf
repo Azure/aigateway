@@ -33,7 +33,7 @@ variable "token_limit_period" {
 }
 
 variable "token_limit_counter_key" {
-  description = "Who gets a token counter: identity (each API key or Entra principal), ipAddress (each client IP address), or both."
+  description = "Who gets a token counter: identity (each authenticated Entra principal), ipAddress (each client IP address), or both."
   type        = list(string)
   default     = ["identity"]
 

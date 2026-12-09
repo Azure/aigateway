@@ -7,9 +7,9 @@ duration: 25
 tracks: [portal, cli, rest, iac, terraform]
 order: 6
 illustration: diagrams/token-limits.svg
-tags: [tokenLimit, TPM, quota, "429", Retry-After, noisy neighbor]
+tags: [tokenLimit, TPM, quota, "429", Retry-After, noisy neighbor, Entra ID, alias-scoped RBAC]
 objectives:
-  - Explain how a token limit counts tokens per caller and per time window
+  - Explain how a token limit counts tokens per authenticated Entra principal and per time window
   - Add a token rate limit to a model in the portal, with the Azure CLI, or with the REST API
   - Publish a separately limited alias with Bicep and azd, without touching existing clients
   - Trigger a 429 response, read Retry-After, and find the throttled calls in Monitoring
@@ -31,7 +31,7 @@ prereqs:
 
 **You'll learn to**
 
-- Explain how a token limit counts tokens per caller and per time window
+- Explain how a token limit counts tokens per authenticated Entra principal and per time window
 - Add a token rate limit to a model in the portal, with the Azure CLI, or with the REST API
 - Publish a separately limited alias with Bicep and azd, without touching existing clients
 - Trigger a 429 response, read Retry-After, and find the throttled calls in Monitoring
@@ -66,10 +66,10 @@ you give each caller its own token allowance at the gateway, so a noisy neighbor
 
 > [!TIP]
 > On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, model, and
-> key, so you can skip this section. You need only the one-time setup above.
+> alias-scoped role assignment, so you can skip this section. You need only the one-time setup above.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need a gateway, an imported
-  model, a callable alias, and a runtime API key from **Access** › **API keys**.
+  model, a callable alias, and a Microsoft Entra identity authorized on the alias.
 - Permission to change the gateway, for example **Contributor** on the resource group.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/06-token-limits`.
 
@@ -95,10 +95,8 @@ export AI_GATEWAY_MODEL="$(az aigateway model show -g "$RG" --gateway-name "$GAT
   -n "$MODEL" --query properties.deployment.modelName -o tsv)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 
-# Paste the runtime key that you created in Access › API keys, without showing it
-# Don't commit the key or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
@@ -122,10 +120,8 @@ $env:AI_GATEWAY_MODEL = az aigateway model show -g $RG --gateway-name $GATEWAY -
   -n $MODEL --query properties.deployment.modelName -o tsv
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 
-# Paste the runtime key that you created in Access › API keys, without showing it
-# Don't commit the key or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 ```
 </details> <!-- gh -->
 
@@ -144,7 +140,7 @@ gateway answers `429 Too Many Requests` with a `Retry-After` header and never ca
 |---|---|---|---|
 | Allowance | **Allowed tokens** | `count` | Positive integer |
 | Window | **Time period** | `period` | `minute` (TPM), `hour`, `day` (quota) |
-| Who gets a counter | **Counter dimensions** | `counterKey` | A required array: `["identity"]` (each API key, or each Entra tenant + object ID), `["ipAddress"]`, both, or `[]` for one allowance that all callers share |
+| Who gets a counter | **Counter dimensions** | `counterKey` | A required array: `["identity"]` (each authenticated Entra tenant + object ID), `["ipAddress"]`, both, or `[]` for one allowance that all callers share |
 
 You can attach a token limit to a **model** (applies to every alias that targets it), to an **alias** (only
 callers that use that name), or to the **gateway** (every compatible model and alias, including ones you add
@@ -280,6 +276,17 @@ echo "🔐 Policies on ${MODEL}:"
 az rest --method get --url "$URL" --query properties.policies
 ```
 
+```powershell title="PowerShell"
+# Read your subscription ID, and build the model's management URL, with the API version
+$SUB = az account show --query id -o tsv
+$URL = "https://management.azure.com/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.ApiManagement/aigateways/$GATEWAY/workspaces/default/modelProviders/$PROVIDER/models/$MODEL?api-version=2026-11-01"
+Write-Host "🆔 Subscription: $SUB"
+
+# Read the model's policies, so that you can keep the ones you don't change
+Write-Host "🔐 Policies on ${MODEL}:"
+az rest --method get --url "$URL" --query properties.policies
+```
+
 ### Replace the token limit and keep everything else
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -347,19 +354,18 @@ audience (for example `gpt-chat` for interactive apps and `gpt-batch` for offlin
 ### Review the templates
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
-[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key. Then it calls `infra/limited-alias.bicep` with the token limit:
+[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, and its default alias.
+It then calls `infra/limited-alias.bicep` with the token limit and grants Models User only on that limited alias:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 68 lines</summary>
+<details><summary>Show all 88 lines</summary>
 
 ```bicep
 // Lab 06 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then a second alias for the same model with its own token limit.
-// The runtime API key is never an output.
+// model, default alias, and Microsoft Entra runtime access, then a second alias for the same model with its own token limit.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -383,6 +389,12 @@ param period string = 'minute'
 @allowed([ 'identity', 'ipAddress' ])
 param counterKey array = [ 'identity' ]
 
+@description('Object ID of the runtime caller. azd supplies AZURE_PRINCIPAL_ID.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -392,7 +404,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -401,6 +413,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -425,6 +438,20 @@ output AI_GATEWAY_PROVIDER string = base.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = base.outputs.modelName
 output AI_GATEWAY_MODEL string = limitedAlias.outputs.aliasName
 output FOUNDRY_ACCOUNT_NAME string = base.outputs.foundryName
+
+module runtimeRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'aigw-runtime-role'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: limitedAlias.outputs.aliasName
+  }
+}
+output AI_GATEWAY_ROLE_ASSIGNMENT_ID string = runtimeRole.outputs.roleAssignmentId
 ```
 
 </details>
@@ -465,7 +492,7 @@ param allowedTokens int = 1000
 @allowed([ 'minute', 'hour', 'day' ])
 param period string = 'minute'
 
-@description('Who gets a token counter: identity (each API key or Entra principal), ipAddress (each client IP address), or both.')
+@description('Who gets a token counter: identity (each authenticated Entra principal), ipAddress (each client IP address), or both.')
 @allowed([ 'identity', 'ipAddress' ])
 param counterKey array = [ 'identity' ]
 
@@ -534,7 +561,7 @@ cd ~/aigateway/labs/06-token-limits &&
 azd env new aigw-lab06 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab06 deploys to eastus2"
 
-# Provision the gateway, the Foundry model, its default alias, the limited alias with its token limit, and the key
+# Provision the gateway, the Foundry model, its default alias, the limited alias with its token limit, and the alias-scoped role
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -551,7 +578,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab06 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab06 deploys to eastus2" }
 
-# Provision the gateway, the Foundry model, its default alias, the limited alias with its token limit, and the key
+# Provision the gateway, the Foundry model, its default alias, the limited alias with its token limit, and the alias-scoped role
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -560,9 +587,9 @@ if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)
 For another region, pick one where AI Gateway and the `gpt-5-mini` model are available, as in [Find the available
 regions](../SETUP.md#find-the-available-regions).
 
-### Read the outputs and the key
+### Read the outputs and get a token
 
-Set the variables that **Verify** uses from azd's environment values, and read the key from the gateway, so that it
+Set the variables that **Verify** uses from azd's environment values, and get a Microsoft Entra token. The token
 never shows on screen.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -579,10 +606,8 @@ export AI_GATEWAY_MODEL="$(azd env get-value AI_GATEWAY_MODEL)"
 echo "📝 Model $MODEL from $PROVIDER, on gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 ```
 </details> <!-- gh -->
@@ -602,10 +627,8 @@ $GATEWAY_ID             = azd env get-value AI_GATEWAY_ID
 Write-Host "📝 Model $MODEL from $PROVIDER, on gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 ```
 </details> <!-- gh -->
@@ -618,13 +641,13 @@ Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 ### Change the limit
 
 The parameters come from azd environment values, with the defaults in `infra/main.parameters.json`. To count tokens
-per client IP address instead of per key, set `TOKEN_LIMIT_COUNTER_KEY` to a JSON array and provision again. Only
+per client IP address instead of per authenticated principal, set `TOKEN_LIMIT_COUNTER_KEY` to a JSON array and provision again. Only
 the alias changes. `TOKEN_LIMIT` and `TOKEN_LIMIT_PERIOD` work the same way.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Count tokens per client IP address instead of per key, in the azd environment
+# Count tokens per client IP address instead of per authenticated principal, in the azd environment
 azd env set TOKEN_LIMIT_COUNTER_KEY '["ipAddress"]' &&
   echo "📝 TOKEN_LIMIT_COUNTER_KEY is set to ipAddress"
 
@@ -637,7 +660,7 @@ azd provision &&
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Count tokens per client IP address instead of per key, in the azd environment
+# Count tokens per client IP address instead of per authenticated principal, in the azd environment
 azd env set TOKEN_LIMIT_COUNTER_KEY '["ipAddress"]'
 if ($?) { Write-Host "📝 TOKEN_LIMIT_COUNTER_KEY is set to ipAddress" }
 
@@ -648,7 +671,7 @@ if ($?) { Write-Host "🔐 The token limit on the limited alias counts tokens pe
 </details> <!-- gh -->
 
 Use `'["identity","ipAddress"]'` for both. Set it back to `'["identity"]'` before **Verify**, which proves the
-counter is per key.
+counter is per authenticated principal.
 
 </details> <!-- gh -->
 <!-- track: terraform | Terraform -->
@@ -666,16 +689,18 @@ Existing clients keep calling the original alias, and callers that you move to t
 
 `terraform/main.tf` creates the resource group `rg-<environment_name>` and calls the quick start's
 [resources module](../quickstart/terraform/resources) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key:
+alias-scoped runtime role:
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
+<details><summary>Show all 35 lines</summary>
+
 ```tf
 # Lab 06 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then a second alias for the same model with its own token limit
-# (limited-alias.tf). The runtime API key is never an output.
+# default alias, and Microsoft Entra runtime access, then a second alias for the same model with its own token limit
+# (limited-alias.tf). Callers authenticate with Microsoft Entra ID.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -689,7 +714,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and no runtime key.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -700,8 +725,17 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
+}
+
+resource "azurerm_role_assignment" "runtime" {
+  scope                = azapi_resource.limited_alias.id
+  role_definition_name = "AI Gateway Models User"
+  principal_id         = data.azapi_client_config.current.object_id
 }
 ```
+
+</details>
 <!-- gh:end -->
 
 `terraform/limited-alias.tf` adds the alias with the `azapi` provider, which sends the AI Gateway API version,
@@ -758,7 +792,7 @@ export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
 # Download the providers, then plan and apply the gateway, the Foundry model, its default alias, the limited alias
-# with its token limit, and the key
+# with its token limit, and the alias-scoped role
 terraform init &&
   terraform plan -out tfplan &&
   terraform apply tfplan &&
@@ -778,7 +812,7 @@ $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
 # Download the providers, then plan and apply the gateway, the Foundry model, its default alias, the limited alias
-# with its token limit, and the key
+# with its token limit, and the alias-scoped role
 terraform init
 if ($?) { terraform plan -out tfplan }
 if ($?) { terraform apply tfplan }
@@ -790,9 +824,9 @@ The configuration deploys to `eastus2`. For another region where AI Gateway and 
 available, as in [Find the available regions](../SETUP.md#find-the-available-regions), run
 `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs and get a token
 
-Set the variables that **Verify** uses from the Terraform outputs, and read the key from the gateway, so that it
+Set the variables that **Verify** uses from the Terraform outputs, and get a Microsoft Entra token. The token
 never shows on screen or lands in the Terraform state.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -809,10 +843,8 @@ export AI_GATEWAY_MODEL="$(terraform output -raw ai_gateway_model)"
 echo "📝 Model $MODEL from $PROVIDER, on gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(terraform output -raw ai_gateway_id)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 
 # Move back to the lab's folder, which holds the scripts
@@ -835,10 +867,8 @@ $GATEWAY_ID             = terraform output -raw ai_gateway_id
 Write-Host "📝 Model $MODEL from $PROVIDER, on gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Get a delegated token for the signed-in Microsoft Entra identity; refresh before expiry.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 
 # Move back to the lab's folder, which holds the scripts
@@ -848,7 +878,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 10 added, 0 changed, 0 destroyed.`, and the output
+> `terraform apply` ended with `Apply complete!`, and the output
 > shows the limited alias, `🔖 Model alias: gpt-5-mini-limited`. In the portal, **Models** shows it next to
 > `gpt-5-mini`, and **Policies** lists a **Token rate limit** scoped to it.
 
@@ -857,13 +887,13 @@ The next sections run from the lab's folder, with `-chdir=terraform` for the `te
 ### Change the limit
 
 The settings are Terraform variables, with the defaults in `terraform/variables.tf`. To count tokens per client IP
-address instead of per key, pass `token_limit_counter_key` to `terraform plan` and apply the plan. Only the alias
+address instead of per authenticated principal, pass `token_limit_counter_key` to `terraform plan` and apply the plan. Only the alias
 changes. `token_limit` and `token_limit_period` work the same way.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Plan the change: count tokens per client IP address instead of per key
+# Plan the change: count tokens per client IP address instead of per authenticated principal
 terraform -chdir=terraform plan -var 'token_limit_counter_key=["ipAddress"]' -out tfplan &&
   echo "📝 The plan updates only the limited alias"
 
@@ -876,7 +906,7 @@ terraform -chdir=terraform apply tfplan &&
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Plan the change: count tokens per client IP address instead of per key
+# Plan the change: count tokens per client IP address instead of per authenticated principal
 terraform -chdir=terraform plan -var 'token_limit_counter_key=["ipAddress"]' -out tfplan
 if ($?) { Write-Host "📝 The plan updates only the limited alias" }
 
@@ -890,17 +920,60 @@ if ($?) { Write-Host "🔐 The token limit on the limited alias counts tokens pe
 > The plan ended with `Plan: 0 to add, 1 to change, 0 to destroy.`, for `azapi_resource.limited_alias`.
 
 Use `'token_limit_counter_key=["identity","ipAddress"]'` for both. Before **Verify**, which proves the counter is
-per key, plan and apply again without `-var`, to go back to the default, `["identity"]`.
+per authenticated principal, plan and apply again without `-var`, to go back to the default, `["identity"]`.
 
 </details> <!-- gh -->
 <!-- /tracks -->
 
 ## Verify
 
+<!-- steps -->
+
+### Authorize the called alias
+
+Call the model with your Microsoft Entra identity. An Owner, User Access Administrator, or Role Based Access
+Control Administrator grants **AI Gateway Models User** on this alias only. Contributor alone cannot grant it.
+Skip creation if your identity already has that exact role assignment; preserve pre-existing assignments.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIAS_SCOPE="$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL"
+LAB_ROLE_ID=""
+if [ "$(az role assignment list --scope "$ALIAS_SCOPE" --query "[?principalId=='$CALLER_ID' && roleDefinitionName=='AI Gateway Models User'] | length(@)" -o tsv)" = "0" ]; then
+  LAB_ROLE_ID="$(az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$ALIAS_SCOPE" --query id -o tsv)"
+fi
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+$ALIAS_SCOPE = "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL"
+$LAB_ROLE_ID = $null
+$existing = az role assignment list --scope $ALIAS_SCOPE --query "[?principalId=='$CALLER_ID' && roleDefinitionName=='AI Gateway Models User'] | length(@)" -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Could not check the alias role assignments." }
+if ($existing -eq "0") {
+  $LAB_ROLE_ID = az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope $ALIAS_SCOPE --query id -o tsv
+  if ($LASTEXITCODE -ne 0) { throw "Could not authorize the alias." }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Could not acquire the runtime token." }
+```
+</details> <!-- gh -->
+
+Allow a few minutes for a new grant to propagate. A valid token without the alias role returns `403`;
+a missing, invalid, or expired token returns `401`. Refresh `AI_GATEWAY_TOKEN` before expiry.
+
 Send a burst of requests that each use about 225 tokens. With a 1,000-token budget, the first few succeed, and
 then the gateway starts answering `429`.
-
-<!-- steps -->
 
 ### Run the burst
 
@@ -961,8 +1034,18 @@ Look at the full headers and body of a single throttled call:
 # Send one raw chat completion while you're throttled, and show its status line, headers, and body
 echo "🚦 Expect HTTP 429 with a Retry-After header:"
 curl -i "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}"
+```
+
+```powershell title="PowerShell"
+$body = @{ model = $env:AI_GATEWAY_MODEL; messages = @(@{ role = "user"; content = "ping" }) } | ConvertTo-Json -Depth 5
+$response = Invoke-WebRequest -Method Post `
+  -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions" `
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+$response.StatusCode
+$response.Headers
+$response.Content
 ```
 
 The status line is `HTTP/2 429`, and the body is
@@ -972,9 +1055,13 @@ The status line is `HTTP/2 429`, and the body is
 
 ### Prove the counter is per caller
 
-Create a second runtime key in **Access** › **API keys**, set it as `AI_GATEWAY_API_KEY` in a new terminal, and
-run the burst again while the first key is still throttled. The second key starts with a full allowance,
-because the **Identity** counter dimension gives every key its own counter.
+Use a second Microsoft Entra principal with **AI Gateway Models User** on the same alias. Sign in as that
+principal in a separate shell, acquire its delegated `AI_GATEWAY_TOKEN`, and run the burst while the first
+principal is still throttled. Its first call succeeds because `counterKey: ["identity"]` counts by validated
+tenant and object ID. A refreshed token for the first principal still shares the first counter.
+
+An authenticated principal without this alias's role receives `403`, not a fresh allowance. Use a test principal
+without inherited runtime access to distinguish authorization from quota isolation.
 
 ### Find the throttled calls in Monitoring
 
@@ -982,12 +1069,12 @@ If you configured Application Insights in [Monitor usage, cost, and traces](../1
 **Monitoring**. The dashboard shows `429` outcomes and policy impact next to token consumption, and the
 **Traces** tab shows the policy span that blocked each request.
 
-![The Monitoring overview showing requests, outcomes, and token consumption](../assets/screens/monitoring-overview.png "Monitoring shows throttled requests and token use per model and API key.")
+![The Monitoring overview showing requests, outcomes, and token consumption](../assets/screens/monitoring-overview.png "Monitoring shows throttled requests and token use per model and authenticated principal.")
 
 <!-- /steps -->
 
 > **Checkpoint**
-> You saw `200` responses until the allowance ran out, then `429` with `Retry-After`. A second key wasn't
+> You saw `200` responses until the allowance ran out, then `429` with `Retry-After`. A different authorized principal wasn't
 > affected, and the backend received no calls while the limit was active.
 
 ## Go further
@@ -997,12 +1084,31 @@ If you configured Application Insights in [Monitor usage, cost, and traces](../1
   the stricter model or alias limits on top. Each caller gets one allowance across all models and aliases.
 - **Add a daily quota.** Combine a per-minute limit (smooths bursts) with a **Per day** limit (caps total use).
   Both are checked on every request.
-- **Limit by IP address.** For a public demo with one shared key, use the **IP address** counter dimension so
+- **Limit by IP address.** For a public demo whose callers have separate Entra identities, use the **IP address** counter dimension so
   each visitor gets their own counter.
 - **Budget in dollars instead of tokens.** Token counts don't reflect model prices. To cap spend, continue
   with [Enforce cost budgets](../07-cost-budgets/README.md).
 
 ## Clean up
+
+Remove only a role assignment created by **Authorize the called alias**. Deployment-owned assignments are removed
+with their alias/resource group. Do not remove existing grants.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+if [ -n "${LAB_ROLE_ID:-}" ]; then az role assignment delete --ids "$LAB_ROLE_ID"; fi
+unset AI_GATEWAY_TOKEN
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+if ($LAB_ROLE_ID) { az role assignment delete --ids $LAB_ROLE_ID }
+Remove-Item Env:AI_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
+</details> <!-- gh -->
 
 The policy doesn't cost anything, but a 1,000-token limit will throttle real traffic. Remove it, or raise it
 to a production value, before you continue.
@@ -1013,8 +1119,7 @@ to a production value, before you continue.
 ### Remove the policy
 
 Select **Policies**. On the row of the **Token rate limit** you created, select **More actions** (⋮) ›
-**Delete**, then **Delete** again in **Delete this policy?**. If you created a second runtime key for testing,
-revoke it in **Access** › **API keys**.
+**Delete**, then **Delete** again in **Delete this policy?**. Remove only the alias-scoped assignment you created for the second test principal.
 
 </details> <!-- gh -->
 <!-- track: cli | Azure CLI -->
@@ -1061,6 +1166,14 @@ az rest --method patch --url "$URL" --body "{\"properties\":{\"policies\":$POLIC
   echo "🚮 Token limit is removed from $MODEL"
 ```
 
+```powershell title="PowerShell"
+$policies = @((az rest --method get --url $URL --query properties.policies -o json | ConvertFrom-Json) |
+  Where-Object { $_.type -ne "tokenLimit" })
+@{ properties = @{ policies = $policies } } | ConvertTo-Json -Depth 30 | Set-Content -Path policies.json
+az rest --method patch --url $URL --body "@policies.json" --output none
+Remove-Item policies.json
+```
+
 </details> <!-- gh -->
 <!-- track: iac | Bicep + azd -->
 <details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
@@ -1075,6 +1188,12 @@ takes about ten minutes.
 # Delete everything that azd up created, and purge the soft-deleted Foundry account
 azd down --purge --force &&
   echo "🚮 Everything that azd up created is deleted"
+```
+
+```powershell title="PowerShell"
+# Delete everything that azd up created, and purge the soft-deleted Foundry account
+azd down --purge --force
+  Write-Host "🚮 Everything that azd up created is deleted"
 ```
 
 To keep this gateway for other labs instead, skip `azd down` and raise the limit to a production value:
@@ -1096,18 +1215,24 @@ terraform -chdir=terraform destroy -auto-approve &&
   echo "🚮 Everything that terraform apply created is deleted"
 ```
 
+```powershell title="PowerShell"
+# Delete everything that terraform apply created, and purge the soft-deleted Foundry account
+terraform -chdir=terraform destroy -auto-approve
+  Write-Host "🚮 Everything that terraform apply created is deleted"
+```
+
 To keep this gateway for other labs instead, skip `terraform destroy` and raise the limit to a production value:
 `terraform -chdir=terraform apply -var token_limit=100000`.
 
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep the gateway, model, and key from lab 02: the next labs reuse them. `azd down` and `terraform destroy` don't
+Keep the gateway, model, and alias-scoped role from lab 02: the next labs reuse them. `azd down` and `terraform destroy` don't
 touch them, because the Bicep + azd and Terraform tracks created their own gateways.
 
 ## Next steps
 
-- [Enforce cost budgets with per-key overrides](../07-cost-budgets/README.md): cap spend in dollars per caller.
+- [Enforce cost budgets with per-principal overrides](../07-cost-budgets/README.md): cap spend in dollars per caller.
 - [Monitor usage, cost, and traces](../13-monitoring/README.md): see which callers hit their limits.
 - [Publish model aliases across providers](../03-multi-provider-aliases/README.md): give each audience its own alias and limit.
 - Docs: [Token rate limit](https://ai.gateway.azure.com/docs/policies/token-rate-limit),

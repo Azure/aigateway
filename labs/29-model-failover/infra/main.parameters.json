@@ -19,6 +19,12 @@
     },
     "excludeFor": {
       "value": "${FAILOVER_EXCLUDE_FOR=PT30S}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

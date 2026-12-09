@@ -19,6 +19,12 @@ variable "name" {
   type        = string
 }
 
+variable "principal_type" {
+  description = "Type of the optional developer principal."
+  type        = string
+  default     = "User"
+}
+
 variable "principal_id" {
   description = "Optional Microsoft Entra object ID of a developer who gets data-plane access to the account. Leave empty in production."
   type        = string

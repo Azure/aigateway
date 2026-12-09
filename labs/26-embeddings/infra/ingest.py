@@ -3,17 +3,22 @@ without retries, and prints the HTTP status, the tokens of each batch, and Retry
 token limit stop a runaway ingestion job before it uses up the embedding deployment's capacity.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python ingest.py [batches]
 """
 
 import os
 import sys
+from pathlib import Path
 
 from openai import OpenAI, RateLimitError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 model = os.environ.get("AI_GATEWAY_EMBEDDINGS_MODEL", "text-embedding-3-small")
@@ -22,7 +27,7 @@ batches = int(sys.argv[1]) if len(sys.argv) > 1 else 8
 # max_retries=0 shows every 429. In a real ingestion job, keep the SDK's retries: they wait for Retry-After.
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
     max_retries=0,
 )
 

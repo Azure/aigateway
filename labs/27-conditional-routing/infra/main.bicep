@@ -1,7 +1,7 @@
 // Lab 27 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then deploys a research model in the same Foundry account and publishes
+// model, default alias, and alias-scoped caller access, then deploys a research model in the same Foundry account and publishes
 // the chat alias, which routes by request header (conditions) or keeps each session on one backend model (affinity).
-// The runtime API key is never an output.
+// No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -26,6 +26,13 @@ param researchModelVersion string = '2026-09-29'
 ])
 param routingMode string = 'conditions'
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -35,7 +42,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -44,6 +51,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -70,6 +78,20 @@ module routing 'conditional-alias.bicep' = {
     researchModelVersion: researchModelVersion
     aliasName: 'chat'
     routingMode: routingMode
+  }
+}
+
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: routing.outputs.aliasName
   }
 }
 

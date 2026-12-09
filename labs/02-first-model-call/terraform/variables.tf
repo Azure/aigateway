@@ -10,6 +10,12 @@ variable "location" {
   default     = "eastus2"
 }
 
+variable "create_api_key" {
+  description = "Dedicated key-client exercise only: create a named key after an Owner enables key-based access. Existing key deployments must set this to true to retain their key."
+  type        = bool
+  default     = false
+}
+
 variable "tokens_per_minute" {
   description = "Tokens per minute that each caller identity can use on the model."
   type        = number

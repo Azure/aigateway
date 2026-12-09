@@ -1,7 +1,7 @@
 // Lab 26 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// account, gpt-5-mini model, default alias, and runtime API key, then deploys text-embedding-3-small in the same
+// account, gpt-5-mini model, default alias, and alias-scoped caller access, then deploys text-embedding-3-small in the same
 // Foundry account and publishes it through the gateway with its own alias and token limit.
-// The runtime API key is never an output.
+// No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -17,6 +17,13 @@ param location string
 @minValue(1)
 param embeddingsTokensPerMinute int = 2000
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -26,7 +33,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, gpt-5-mini behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, gpt-5-mini behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -35,6 +42,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -57,6 +65,33 @@ module embeddings 'publish-embeddings.bicep' = {
     deploymentModelName: embeddingsDeployment.outputs.deploymentName
     modelVersion: embeddingsDeployment.outputs.modelVersion
     tokensPerMinute: embeddingsTokensPerMinute
+  }
+}
+
+
+module runtimeCaller0 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-0'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: base.outputs.aliasName
+  }
+}
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: embeddings.outputs.aliasName
   }
 }
 

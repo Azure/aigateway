@@ -2,7 +2,7 @@
 
 Usage:
     export AI_GATEWAY_URL="<gateway-url>"
-    export AI_GATEWAY_API_KEY="..."      # never commit this value
+    # Sign in with az login; DefaultAzureCredential refreshes gateway tokens.
     python list_tools.py [server-name] [tool-name] [query]
 
 Examples:
@@ -17,9 +17,19 @@ import os
 import sys
 
 import httpx
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
+
+
+class GatewayAuth(httpx.Auth):
+    def __init__(self, token_provider):
+        self.token_provider = token_provider
+
+    def auth_flow(self, request):
+        request.headers["Authorization"] = f"Bearer {self.token_provider()}"
+        yield request
 
 
 def endpoint(server: str) -> str:
@@ -35,15 +45,16 @@ async def main() -> None:
     server = sys.argv[1] if len(sys.argv) > 1 else "learn"
     tool = sys.argv[2] if len(sys.argv) > 2 else None
     query = sys.argv[3] if len(sys.argv) > 3 else "What is Azure AI Gateway?"
-    api_key = os.environ.get("AI_GATEWAY_API_KEY")
-    if not api_key:
-        sys.exit("Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys")
-
     url = endpoint(server)
     print(f"MCP endpoint: {url}")
 
-    # The gateway authenticates the client with the runtime key, sent as a bearer token.
-    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {api_key}"}, timeout=60) as http_client:
+    with DefaultAzureCredential() as credential:
+        token_provider = get_bearer_token_provider(credential, "https://ai.gateway.azure.com/.default")
+        await list_tools(url, tool, query, token_provider)
+
+
+async def list_tools(url, tool, query, token_provider):
+    async with httpx.AsyncClient(auth=GatewayAuth(token_provider), timeout=60) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (read, write, _):
             async with ClientSession(read, write) as session:
                 init = await session.initialize()

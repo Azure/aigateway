@@ -26,7 +26,7 @@ OTelSpans
 | summarize Requests = count() by bin(TimeGenerated, 15m), Series = strcat(Asset, " ", Outcome)
 | render timechart
 
-// 2. Model calls by alias and API key: responding models, errors, and latency
+// 2. Model calls by alias and caller principal: responding models, errors, and latency
 //    The log of a request's last attempt gives its outcome.
 let requests = OTelSpans
 | where TimeGenerated > ago(24h)
@@ -39,23 +39,23 @@ OTelLogs
 | summarize arg_max(Attempt, Attributes) by TraceId, SpanId
 | extend Alias = tostring(Attributes["gen_ai.request.model"]),
          RespondingModel = tostring(Attributes["gen_ai.response.model"]),
-         ApiKeyId = tostring(Attributes["azure.ai_gateway.api_key_id"]),
+         CallerPrincipalId = tostring(Attributes["azure.ai_gateway.identity.claims.oid"]),
          Status = toint(Attributes["http.response.status_code"])
 | join kind=leftouter requests on TraceId, SpanId
 | summarize Calls = count(), Errors4xx = countif(Status between (400 .. 499)), Errors5xx = countif(Status >= 500),
             RespondingModels = make_set_if(RespondingModel, isnotempty(RespondingModel), 5),
             P95DurationMs = round(percentile(DurationMs, 95))
-    by Alias, ApiKeyId
+    by Alias, CallerPrincipalId
 | order by Calls desc
 
-// 3. Token usage and estimated cost reported for each alias and API key (from request logs)
+// 3. Token usage and estimated cost reported for each alias and caller principal (from request logs)
 //    Chat Completions reports prompt/completion tokens; the Responses API reports input/output tokens.
 //    Cached input tokens are part of the input tokens. Missing usage means "unknown", not zero.
 //    The estimated cost uses the gateway's model prices, in the currency the log reports.
 OTelLogs
 | where TimeGenerated > ago(24h)
 | extend Alias = tostring(Attributes["gen_ai.request.model"]),
-         ApiKeyId = tostring(Attributes["azure.ai_gateway.api_key_id"]),
+         CallerPrincipalId = tostring(Attributes["azure.ai_gateway.identity.claims.oid"]),
          InputTokens = coalesce(tolong(Attributes["azure.ai_gateway.client.usage.prompt_tokens"]), tolong(Attributes["azure.ai_gateway.client.usage.input_tokens"])),
          OutputTokens = coalesce(tolong(Attributes["azure.ai_gateway.client.usage.completion_tokens"]), tolong(Attributes["azure.ai_gateway.client.usage.output_tokens"])),
          CachedInputTokens = coalesce(tolong(Attributes["azure.ai_gateway.client.usage.prompt_tokens_details.cached_tokens"]), tolong(Attributes["azure.ai_gateway.client.usage.input_tokens_details.cached_tokens"])),
@@ -64,7 +64,7 @@ OTelLogs
 | where isnotnull(InputTokens) or isnotnull(OutputTokens)
 | summarize Requests = count(), InputTokens = sum(InputTokens), CachedInputTokens = sum(CachedInputTokens),
             OutputTokens = sum(OutputTokens), EstimatedCost = round(sum(Cost), 6)
-    by Alias, ApiKeyId, Currency
+    by Alias, CallerPrincipalId, Currency
 | extend TotalTokens = InputTokens + OutputTokens
 | order by TotalTokens desc
 

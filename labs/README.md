@@ -92,7 +92,7 @@ Publish models behind stable aliases, then route, fail over, and auto-select acr
 
 | # | Lab | Level | Time | Tracks | Notebook |
 | :-: | :-- | :-- | --: | :-- | :-: |
-| 03 | [Publish models from any provider behind stable aliases](03-multi-provider-aliases/README.md) | Intermediate | 30 min | Portal · CLI · Bicep · Terraform |  |
+| 03 | [Publish models from any provider behind stable aliases](03-multi-provider-aliases/README.md) | Intermediate | 35 min | Portal · CLI · Bicep · Terraform |  |
 | 22 | [Route an alias across models by priority and weight](22-model-routing/README.md) | Intermediate | 25 min | Portal · CLI · Bicep · Terraform |  |
 | 27 | [Route alias requests with conditions and session affinity](27-conditional-routing/README.md) | Intermediate | 30 min | Portal · CLI · Bicep · Terraform |  |
 | 28 | [Let the gateway choose the model for each request](28-auto-model-selection/README.md) | Intermediate | 25 min | Portal · CLI · Bicep · Terraform | [📓](28-auto-model-selection/28-auto-model-selection.ipynb) |
@@ -107,8 +107,8 @@ Federate MCP servers, APIs, and connectors behind one endpoint.
 
 | # | Lab | Level | Time | Tracks | Notebook |
 | :-: | :-- | :-- | --: | :-- | :-: |
-| 04 | [Federate MCP tools behind one endpoint](04-federate-mcp-tools/README.md) | Beginner | 30 min | Portal · CLI · Bicep · Terraform · Code | [📓](04-federate-mcp-tools/04-federate-mcp-tools.ipynb) |
-| 05 | [Control which tools agents can call](05-mcp-tool-controls/README.md) | Intermediate | 20 min | Portal · CLI · Bicep · Terraform |  |
+| 04 | [Federate MCP tools behind one endpoint](04-federate-mcp-tools/README.md) | Beginner | 35 min | Portal · CLI · Bicep · Terraform · Code | [📓](04-federate-mcp-tools/04-federate-mcp-tools.ipynb) |
+| 05 | [Control which tools agents can call](05-mcp-tool-controls/README.md) | Intermediate | 25 min | Portal · CLI · Bicep · Terraform |  |
 | 30 | [Govern MCP tool calls with agent hooks](30-agent-hooks/README.md) | Advanced | 40 min | Portal · CLI · Bicep · Terraform |  |
 | 33 | [Connect Microsoft 365 Copilot to MCP tools as the signed-in user](33-copilot-obo-mcp/README.md) | Advanced | 60 min | Portal · CLI · Bicep · Terraform |  |
 
@@ -129,9 +129,9 @@ API keys, Microsoft Entra ID, RBAC, and backend identities.
 
 | # | Lab | Level | Time | Tracks | Notebook |
 | :-: | :-- | :-- | --: | :-- | :-: |
-| 10 | [Issue and regenerate runtime API keys](10-api-keys/README.md) | Beginner | 15 min | Portal · CLI · Bicep · Terraform |  |
+| 10 | [Issue and regenerate runtime API keys](10-api-keys/README.md) | Beginner | 25 min | Portal · CLI · Bicep · Terraform |  |
 | 11 | [Go keyless with Microsoft Entra ID and RBAC](11-entra-rbac/README.md) | Intermediate | 45 min | Portal · CLI · Bicep · Code · Terraform | [📓](11-entra-rbac/11-entra-rbac.ipynb) |
-| 12 | [Call backends with managed identities](12-backend-identity/README.md) | Intermediate | 20 min | Portal · CLI · Bicep · Terraform |  |
+| 12 | [Call backends with managed identities](12-backend-identity/README.md) | Intermediate | 25 min | Portal · CLI · Bicep · Terraform |  |
 
 ### Observability & FinOps
 
@@ -139,7 +139,7 @@ Dashboards, traces, OpenTelemetry, and chargeback.
 
 | # | Lab | Level | Time | Tracks | Notebook |
 | :-: | :-- | :-- | --: | :-- | :-: |
-| 13 | [Monitor usage, cost, and traces](13-monitoring/README.md) | Beginner | 25 min | Portal · CLI · Bicep · Terraform |  |
+| 13 | [Monitor usage, cost, and traces](13-monitoring/README.md) | Beginner | 30 min | Portal · CLI · Bicep · Terraform |  |
 | 14 | [Attribute tokens and cost with OpenTelemetry](14-otel-chargeback/README.md) | Advanced | 35 min | Portal · CLI · Bicep · Terraform |  |
 
 ### Agents
@@ -148,7 +148,7 @@ Route agent frameworks, hosted agents, and coding agents through the gateway.
 
 | # | Lab | Level | Time | Tracks | Notebook |
 | :-: | :-- | :-- | --: | :-- | :-: |
-| 15 | [Connect agent frameworks to models and tools](15-agent-frameworks/README.md) | Intermediate | 30 min | Code | [📓](15-agent-frameworks/15-agent-frameworks.ipynb) |
+| 15 | [Connect agent frameworks to models and tools](15-agent-frameworks/README.md) | Intermediate | 40 min | Code | [📓](15-agent-frameworks/15-agent-frameworks.ipynb) |
 | 16 | [Deploy a Foundry hosted agent behind AI Gateway](16-foundry-hosted-agent/README.md) | Intermediate | 45 min | Portal · CLI · Code | [📓](16-foundry-hosted-agent/16-foundry-hosted-agent.ipynb) |
 | 32 | [Use gateway models in Microsoft Foundry projects](32-foundry-gateway-connection/README.md) | Intermediate | 35 min | Portal · CLI · Bicep · Terraform · Code | [📓](32-foundry-gateway-connection/32-foundry-gateway-connection.ipynb) |
 | 17 | [Build on your gateway with coding agents](17-coding-agent-plugin/README.md) | Intermediate | 45 min | Code · CLI · Bicep · Terraform | [📓](17-coding-agent-plugin/17-coding-agent-plugin.ipynb) |
@@ -183,11 +183,11 @@ every cell stays short.
 | 📓 [`23-streaming-responses.ipynb`](23-streaming-responses/23-streaming-responses.ipynb) | [23 · Streaming responses](23-streaming-responses/README.md) | 20 min |
 | 📓 [`26-embeddings.ipynb`](26-embeddings/26-embeddings.ipynb) | [26 · Embeddings](26-embeddings/README.md) | 30 min |
 | 📓 [`31-jev-decisions.ipynb`](31-jev-decisions/31-jev-decisions.ipynb) | [31 · Jev decisions](31-jev-decisions/README.md) | 25 min |
-| 📓 [`04-federate-mcp-tools.ipynb`](04-federate-mcp-tools/04-federate-mcp-tools.ipynb) | [04 · Federate MCP tools](04-federate-mcp-tools/README.md) | 30 min |
+| 📓 [`04-federate-mcp-tools.ipynb`](04-federate-mcp-tools/04-federate-mcp-tools.ipynb) | [04 · Federate MCP tools](04-federate-mcp-tools/README.md) | 35 min |
 | 📓 [`06-token-limits.ipynb`](06-token-limits/06-token-limits.ipynb) | [06 · Token limits](06-token-limits/README.md) | 25 min |
 | 📓 [`07-cost-budgets.ipynb`](07-cost-budgets/07-cost-budgets.ipynb) | [07 · Cost budgets](07-cost-budgets/README.md) | 30 min |
 | 📓 [`11-entra-rbac.ipynb`](11-entra-rbac/11-entra-rbac.ipynb) | [11 · Entra ID & RBAC](11-entra-rbac/README.md) | 45 min |
-| 📓 [`15-agent-frameworks.ipynb`](15-agent-frameworks/15-agent-frameworks.ipynb) | [15 · Agent frameworks](15-agent-frameworks/README.md) | 30 min |
+| 📓 [`15-agent-frameworks.ipynb`](15-agent-frameworks/15-agent-frameworks.ipynb) | [15 · Agent frameworks](15-agent-frameworks/README.md) | 40 min |
 | 📓 [`16-foundry-hosted-agent.ipynb`](16-foundry-hosted-agent/16-foundry-hosted-agent.ipynb) | [16 · Foundry hosted agent](16-foundry-hosted-agent/README.md) | 45 min |
 | 📓 [`32-foundry-gateway-connection.ipynb`](32-foundry-gateway-connection/32-foundry-gateway-connection.ipynb) | [32 · Foundry gateway connection](32-foundry-gateway-connection/README.md) | 35 min |
 | 📓 [`17-coding-agent-plugin.ipynb`](17-coding-agent-plugin/17-coding-agent-plugin.ipynb) | [17 · Coding-agent plugin](17-coding-agent-plugin/README.md) | 45 min |

@@ -16,7 +16,7 @@
 #   - That identity needs Contributor and Role Based Access Control Administrator on the target subscription,
 #     because the template creates resource groups and role assignments.
 #   - GitHub environments named dev and prod (add required reviewers to prod), each with the variables
-#     AZURE_CLIENT_ID, AZURE_TENANT_ID, and AZURE_SUBSCRIPTION_ID.
+#     AZURE_CLIENT_ID, AZURE_PRINCIPAL_ID, AZURE_TENANT_ID, and AZURE_SUBSCRIPTION_ID.
 name: Deploy AI Gateway
 
 on:
@@ -48,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment || 'dev' }}
     env:
+      AZURE_SMOKE_PRINCIPAL_ID: ${{ vars.AZURE_PRINCIPAL_ID }}
       DEPLOYMENT_LOCATION: eastus2
       PARAMETERS_FILE: ${{ (inputs.environment || 'dev') == 'prod' && 'infra/prod.bicepparam' || 'infra/main.bicepparam' }}
     steps:
@@ -106,7 +107,7 @@ jobs:
         env:
           RG: ${{ steps.deploy.outputs.resource-group }}
           GATEWAY: ${{ steps.deploy.outputs.gateway }}
-        run: bash infra/scripts/smoke-test.sh "${{ steps.deploy.outputs.alias }}" web-chat learn
+        run: bash infra/scripts/smoke-test.sh "${{ steps.deploy.outputs.alias }}" learn
 
       - name: Summary
         run: |

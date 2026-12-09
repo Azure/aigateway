@@ -13,6 +13,12 @@
     },
     "gatewayPrivateEndpoint": {
       "value": "${GATEWAY_PRIVATE_ENDPOINT=false}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

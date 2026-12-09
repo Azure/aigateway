@@ -45,18 +45,3 @@ resource "azapi_resource" "tool_server" {
 
   schema_validation_enabled = false
 }
-
-# A runtime API key for the MCP clients. Read its value with az aigateway api-key list-secrets.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "app-first-call"
-    }
-  }
-
-  schema_validation_enabled = false
-}

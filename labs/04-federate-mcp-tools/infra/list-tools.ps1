@@ -4,7 +4,7 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv      # never commit this value
 #   ./list-tools.ps1 [-Server learn] [-Tool <tool-name>] [-Query "..."]
 #
 # Examples:
@@ -18,13 +18,13 @@ param(
   [string]$Query = 'What is Azure AI Gateway?'
 )
 $ErrorActionPreference = 'Stop'
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a delegated Entra token for https://ai.gateway.azure.com/Data.All' }
 $uri = $env:AI_GATEWAY_MCP_ENDPOINT
 if (-not $uri) {
   if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
   $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/$Server/mcp"
 }
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY"; Accept = 'application/json, text/event-stream' }
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN"; Accept = 'application/json, text/event-stream' }
 
 # Sends one JSON-RPC message and returns the raw HTTP response.
 function Send-Mcp([hashtable]$Message, [string]$Step) {

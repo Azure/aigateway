@@ -30,6 +30,11 @@ Application Insights, are billed normally.
 | Create a gateway in the portal or with the Azure CLI | **Contributor** on the resource group, or on the subscription if you create a new resource group. The portal's subscription picker checks for Azure AI Gateway write access on the subscription, such as **Contributor**, and disables subscriptions without it. |
 | Change a gateway that already exists | **Contributor** on its resource group |
 | Give the gateway a role on a Foundry account, as most Bicep + azd tracks do | **Owner**, or **Contributor** plus **Role Based Access Control Administrator**, on the subscription. The templates create a resource group and role assignments, so that the gateway can call your models with its own identity. |
+| Call a model or an MCP tool through the gateway | **AI Gateway Models User** on the model alias, or **AI Gateway Tools User** on the MCP server. Management roles such as **Owner** and **Contributor** don't authorize runtime calls. To grant yourself these roles, you need **Owner** or **Role Based Access Control Administrator** on the gateway. |
+
+The labs call the gateway with your Microsoft Entra identity. Runtime API keys appear only in
+[lab 10](10-api-keys/README.md) and in key-client exercises that say so, and they need a gateway Owner to enable
+key-based access first.
 
 Each lab lists any other role that it needs under **Before you begin**. In the portal, a subscription where you
 can't create gateways shows as disabled in the subscription picker.
@@ -424,8 +429,8 @@ shell, because a plan in another region replaces every resource. To change a lab
 `terraform plan` with `-var "<name>=<value>"`, then apply the plan: Terraform changes only what differs.
 
 Terraform keeps its state, which maps the configuration to the resources it created, in `terraform.tfstate` in
-the lab's folder. The state never holds the runtime API keys, because the labs read them from the gateway with
-`az aigateway api-key list-secrets`. The repo's `.gitignore` keeps the state, the plan, and the downloaded
+the lab's folder. The state holds no runtime credentials: callers get Microsoft Entra tokens at run time, and
+lab 10 reads its key from the gateway with `az aigateway api-key list-secrets`. The repo's `.gitignore` keeps the state, the plan, and the downloaded
 providers out of Git.
 
 ### Delete what Terraform created

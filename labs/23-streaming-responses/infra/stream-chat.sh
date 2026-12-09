@@ -6,7 +6,7 @@
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
 #   export AI_GATEWAY_MODEL="<model-name>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   Sign in with az login; the script requests a delegated token.
 #   ./stream-chat.sh [--usage] [--raw] ["Your prompt"]
 #
 #   --usage  sets stream_options.include_usage to true, so the stream ends with a usage chunk
@@ -27,7 +27,12 @@ done
 PROMPT="${1:-Explain in three short sentences why streaming makes chat apps feel faster.}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
 : "${AI_GATEWAY_MODEL:?Set AI_GATEWAY_MODEL to the callable model alias}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+gateway_token() {
+  local token
+  token="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || return
+  [ -n "$token" ] || { echo "Azure CLI returned no gateway token." >&2; return 1; }
+  printf '%s' "$token"
+}
 
 # reasoning_effort none spends the budget on the reply instead of hidden reasoning, so the first token arrives sooner.
 BODY=$(jq -n --arg m "$AI_GATEWAY_MODEL" --arg p "$PROMPT" --argjson usage "$USAGE" '
@@ -39,8 +44,9 @@ headers=$(mktemp)
 trap 'rm -f "$headers"' EXIT
 
 # -N turns off curl's output buffering. jq reads the raw lines as they arrive and keeps running totals.
+TOKEN="$(gateway_token)"
 curl -sSN -D "$headers" "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$BODY" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY" \
 | jq -nRrj --unbuffered --argjson raw "$RAW" '
     def secs: (. * 100 | round) / 100 | tostring + " s";
     def summary:
