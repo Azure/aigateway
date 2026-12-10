@@ -2621,5 +2621,5 @@ and Terraform tracks created their own gateways.
 | :-- | :-: | --: |
 | [17 · Coding-agent plugin](../17-coding-agent-plugin/README.md) | [All labs](../README.md) | [25 · Claude Code](../25-claude-code/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (15 of 16)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (16 of 17)</sub>
 <!-- gh:end -->

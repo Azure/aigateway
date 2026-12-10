@@ -687,5 +687,5 @@ RBAC; [lab 10](../10-api-keys/README.md) covers their lifecycle.
 | :-- | :-: | --: |
 | [19 · Tool threat protection](../19-tool-threat-protection/README.md) | [All labs](../README.md) | [21 · Enterprise reference](../21-enterprise-reference/README.md) |
 
-<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (10 of 10)</sub>
+<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (11 of 11)</sub>
 <!-- gh:end -->

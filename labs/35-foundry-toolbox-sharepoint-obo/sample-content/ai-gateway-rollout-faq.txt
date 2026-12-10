@@ -1,0 +1,21 @@
+# AI Gateway rollout FAQ
+
+Owner: Platform engineering. Last review: April 2026.
+
+## Why do we route AI traffic through the gateway?
+
+One endpoint for every model and MCP server, with Microsoft Entra ID sign-in, token limits per team, and one place to
+see usage and cost.
+
+## How do I get access?
+
+Ask your team lead to add you to the AI Gateway users group. Access applies within 1 hour.
+
+## Which tools can agents call?
+
+Agents call the MCP servers registered on the gateway, like SharePoint documents and Outlook mail. Each call runs as
+the signed-in user, so an agent can only read the files and send the mail that the user could.
+
+## Who do I contact when something breaks?
+
+Open a ticket in the platform engineering queue, or post in the AI Gateway channel during business hours.

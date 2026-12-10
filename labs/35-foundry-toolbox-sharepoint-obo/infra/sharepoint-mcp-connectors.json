@@ -1,0 +1,143 @@
+[
+  {
+    "name": "sharepointonline",
+    "displayName": "SharePoint",
+    "description": "Find, read, and create documents in one SharePoint site as the signed-in user.",
+    "operations": [
+      {
+        "name": "GetFileItems",
+        "toolName": "list_documents",
+        "displayName": "Get files (properties only)",
+        "description": "Lists the files and folders of a document library in the site, with their names, paths, and who changed them last.",
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "agentParameters": [
+          {
+            "name": "table",
+            "isRequired": true,
+            "schema": {
+              "type": "string",
+              "description": "Display name of the document library, like Documents.",
+              "default": "Documents"
+            }
+          },
+          {
+            "name": "folderPath",
+            "schema": {
+              "type": "string",
+              "description": "Folder inside the library to list, like /Shared Documents/Policies. Leave empty to list the whole library."
+            }
+          },
+          {
+            "name": "viewScopeOption",
+            "schema": {
+              "type": "string",
+              "description": "Set to RecursiveAll to include the files in every subfolder. Leave empty for the current folder only."
+            }
+          }
+        ],
+        "userParameters": [
+          {
+            "name": "dataset",
+            "displayName": "Site Address",
+            "value": "{{SITE_URL}}",
+            "displayValue": "{{SITE_URL}}",
+            "isRequired": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "name": "GetFileContentByPath",
+        "toolName": "read_document",
+        "displayName": "Get file content using path",
+        "description": "Reads the content of a file in the site from its path.",
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": true
+        },
+        "agentParameters": [
+          {
+            "name": "path",
+            "isRequired": true,
+            "schema": {
+              "type": "string",
+              "description": "Site-relative path of the file, like /Shared Documents/travel-policy.txt. Text files (.txt) come back as text."
+            }
+          }
+        ],
+        "userParameters": [
+          {
+            "name": "dataset",
+            "displayName": "Site Address",
+            "value": "{{SITE_URL}}",
+            "displayValue": "{{SITE_URL}}",
+            "isRequired": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "name": "CreateFile",
+        "toolName": "create_document",
+        "displayName": "Create file",
+        "description": "Creates a file in a document library of the site, as the signed-in user.",
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "agentParameters": [
+          {
+            "name": "folderPath",
+            "isRequired": true,
+            "schema": {
+              "type": "string",
+              "description": "Library and folder of the new file, starting with the library, like Shared Documents.",
+              "default": "Shared Documents"
+            }
+          },
+          {
+            "name": "name",
+            "isRequired": true,
+            "schema": {
+              "type": "string",
+              "description": "File name with its extension, like trip-summary.txt. Use .txt for text so that read_document can return it as text."
+            }
+          },
+          {
+            "name": "body",
+            "isRequired": true,
+            "schema": {
+              "type": "string",
+              "description": "Content of the file, base64-encoded. Encode the text as UTF-8, then base64."
+            }
+          }
+        ],
+        "userParameters": [
+          {
+            "name": "dataset",
+            "displayName": "Site Address",
+            "value": "{{SITE_URL}}",
+            "displayValue": "{{SITE_URL}}",
+            "isRequired": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -113,6 +113,7 @@
         "32-foundry-gateway-connection",
         "33-copilot-obo-mcp",
         "34-connector-namespace-obo",
+        "35-foundry-toolbox-sharepoint-obo",
         "17-coding-agent-plugin",
         "24-github-copilot-byok",
         "25-claude-code"
@@ -134,6 +135,7 @@
         "30-agent-hooks",
         "33-copilot-obo-mcp",
         "34-connector-namespace-obo",
+        "35-foundry-toolbox-sharepoint-obo",
         "20-agent-365-governance"
       ]
     },
@@ -284,6 +286,12 @@
         "text": "Let a LangChain agent send email from each user's own Outlook, through a Connector Namespace MCP server and on-behalf-of at the gateway."
       },
       {
+        "title": "SharePoint as the signed-in user",
+        "lab": "35-foundry-toolbox-sharepoint-obo",
+        "icon": "doc",
+        "text": "Let a Foundry agent read and write each user's own SharePoint documents, through a toolbox with OAuth identity passthrough and on-behalf-of at the gateway."
+      },
+      {
         "title": "Agent 365 governance",
         "lab": "20-agent-365-governance",
         "icon": "building",
@@ -351,6 +359,7 @@
     "31-jev-decisions": "Jev decisions",
     "32-foundry-gateway-connection": "Foundry gateway connection",
     "33-copilot-obo-mcp": "Copilot on-behalf-of",
-    "34-connector-namespace-obo": "Connector Namespace on-behalf-of"
+    "34-connector-namespace-obo": "Connector Namespace on-behalf-of",
+    "35-foundry-toolbox-sharepoint-obo": "Foundry toolbox on-behalf-of"
   }
 }

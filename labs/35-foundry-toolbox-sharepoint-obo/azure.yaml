@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+# Lab 35: "azd up" creates a gateway, a Foundry project with a model, a user-assigned identity, the token exchange and
+# toolbox app registrations, and a Connector Namespace with a per-user SharePoint MCP server. Then it registers that
+# server on the gateway with an on-behalf-of endpoint, and its postprovision hook creates the Foundry toolbox and the
+# agent. The lab clones the repo's main branch from GitHub and runs azd up in this folder.
+name: aigw-lab35
+metadata:
+  template: aigw-lab35@1.0.0
+infra:
+  provider: bicep
+  path: infra
+hooks:
+  # After each deployment, create_agent.py wires the agent to the gateway: the project's OAuth 2.0 connection to the
+  # gateway's SharePoint MCP server, with a new client secret of the toolbox app that it never prints or saves; the
+  # toolbox sharepoint-tools; the connection that lets the agent call the toolbox; and a new version of the agent
+  # sharepoint-docs-agent. It needs Python 3.10 or later and no packages. When azd provision finds no changes to deploy,
+  # it skips this hook too: run "azd hooks run postprovision" to run it on its own. Running it again is harmless.
+  postprovision:
+    posix:
+      shell: sh
+      run: python3 ./infra/create_agent.py
+    windows:
+      shell: pwsh
+      run: python ./infra/create_agent.py
+  # The app registrations live in Microsoft Entra ID, not in the resource group, so deleting the resource group doesn't
+  # delete them. Before "azd down" deletes the resource group (and the outputs saved in the azd environment), this hook
+  # deletes each registration with the client ID that the deployment saved, then removes it from the deleted items so
+  # that the next "azd up" can register it again. It also deletes the agent identity blueprints that Foundry registered
+  # for the project and the agent, whose names start with "<Foundry resource>-sharepoint-agent-".
+  predown:
+    continueOnError: true
+    posix:
+      shell: sh
+      run: >-
+        for app in "$TOKEN_EXCHANGE_APP_ID" "$TOOLBOX_APP_ID"; do
+        if [ -n "$app" ]; then
+        id=$(az ad app show --id "$app" --query id --output tsv) &&
+        az ad app delete --id "$app" &&
+        az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$id" &&
+        echo "Deleted the app registration $app";
+        fi;
+        done;
+        if [ -n "$AZURE_AI_ACCOUNT_NAME" ]; then
+        for id in $(az ad app list --filter "startswith(displayName,'$AZURE_AI_ACCOUNT_NAME-sharepoint-agent-')" --query "[].id" --output tsv); do
+        az ad app delete --id "$id" &&
+        az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$id" &&
+        echo "Deleted the agent identity blueprint $id";
+        done;
+        fi
+    windows:
+      shell: pwsh
+      run: >-
+        foreach ($app in @($env:TOKEN_EXCHANGE_APP_ID, $env:TOOLBOX_APP_ID)) {
+        if ($app) {
+        $id = az ad app show --id $app --query id --output tsv;
+        if ($id) {
+        az ad app delete --id $app;
+        az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$id";
+        "Deleted the app registration $app" } } }
+        if ($env:AZURE_AI_ACCOUNT_NAME) {
+        foreach ($id in @(az ad app list --filter "startswith(displayName,'$($env:AZURE_AI_ACCOUNT_NAME)-sharepoint-agent-')" --query "[].id" --output tsv)) {
+        if ($id) {
+        az ad app delete --id $id;
+        az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$id";
+        "Deleted the agent identity blueprint $id" } } }

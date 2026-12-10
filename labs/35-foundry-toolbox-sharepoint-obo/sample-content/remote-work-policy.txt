@@ -1,0 +1,19 @@
+# Contoso remote work policy
+
+Effective March 1, 2026. Owner: People team.
+
+## Eligibility
+
+- Every employee can work remotely up to 3 days a week, after their first 90 days.
+- Teams agree on 2 shared office days each week and publish them in their team site.
+- Fully remote roles are approved by the department head and reviewed every year.
+
+## Equipment
+
+- Contoso provides a laptop, a monitor, and a headset. Order them through the IT portal.
+- A one-time home office allowance of 400 USD covers a desk or a chair. Submit the receipt as an expense.
+
+## Working from another country
+
+- You can work from another country for up to 20 working days a year.
+- Tell the People team at least 10 working days before you travel, so they can check tax and immigration rules.
