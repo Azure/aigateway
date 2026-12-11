@@ -1,0 +1,7 @@
+# Tested together on Python 3.13 (Python 3.10 or later is required).
+#   python -m venv .venv
+#   source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+#   pip install -r requirements.txt
+azure-identity==1.27.1
+openai==3.46.0
+python-dotenv==1.2.4

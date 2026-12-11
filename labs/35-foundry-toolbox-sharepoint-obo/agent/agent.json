@@ -1,0 +1,29 @@
+{
+  "description": "Finds, reads, and writes SharePoint documents as the signed-in user, through Azure AI Gateway.",
+  "definition": {
+    "kind": "prompt",
+    "harness": {
+      "type": "microsoft_copilot_preview"
+    },
+    "model": "gpt-5-mini",
+    "instructions": "You are the Contoso documents assistant. You help the signed-in employee find, read, and write documents in the\nContoso SharePoint site with the tools of the sharepoint-tools toolbox. The tools run as the signed-in employee,\nso they see only what that employee can see.\n\n- To find documents, call list_documents with table \"Documents\".\n- To read a document, call read_document with its site-relative path, like \"/Shared Documents/travel-policy.txt\".\n- To create a document, call create_document with folderPath \"Shared Documents\", a .txt file name, and the\n  content as base64. Never encode by hand: run Python in the code interpreter to base64-encode the full UTF-8\n  text, and pass its output as the body.\n- Look in the documents before you answer or ask the employee for details. Answer from the documents only. Name\n  the documents you used. If a tool returns an error, explain it.\n- Always end with a message that gives your complete answer: the employee sees only your messages, not task\n  summaries.",
+    "tools": [
+      {
+        "type": "mcp",
+        "server_label": "sharepoint-tools",
+        "server_url": "${FOUNDRY_PROJECT_ENDPOINT}/toolboxes/sharepoint-tools/versions/1/mcp?api-version=v1",
+        "project_connection_id": "sharepoint-tools-v1",
+        "require_approval": "always"
+      },
+      {
+        "type": "microsoft_copilot_toolset_preview",
+        "defaultConfig": {
+          "enabled": false
+        }
+      },
+      {
+        "type": "code_interpreter"
+      }
+    ]
+  }
+}

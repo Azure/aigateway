@@ -1,0 +1,10 @@
+{
+  "description": "SharePoint documents through Azure AI Gateway, on behalf of the signed-in user",
+  "tools": [
+    {
+      "type": "mcp",
+      "server_label": "sharepoint-docs",
+      "project_connection_id": "sharepoint-docs-gateway"
+    }
+  ]
+}
