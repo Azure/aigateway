@@ -46,7 +46,7 @@ prereqs:
 <!-- gh:end -->
 
 In [Send email as the signed-in user](../34-connector-namespace-obo/README.md), a LangChain agent that you run calls
-the gateway with your token. This lab does the same with a hosted agent of
+the gateway with your token. This lab does the same with the
 [Foundry Agent Service](https://learn.microsoft.com/azure/foundry/agents/overview): a prompt agent with the
 **Microsoft Copilot harness**, which finds, reads, and writes documents in a SharePoint site. The agent gets its
 tools from a Foundry **toolbox**. The toolbox signs each user in to Azure AI Gateway with
