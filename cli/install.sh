@@ -25,14 +25,14 @@
 set -eu
 EXTENSION_NAME="aigateway"
 EXPECTED_API_VERSION="2026-11-01"
-PUBLIC_WHEEL_URL="https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b34/aigateway-1.0.0b34-py3-none-any.whl"
-EXPECTED_SHA256="f4f1c509ccf0e8c5f135604f318bc60077eb14b4cef9036456f266874b9c5c86"
+PUBLIC_WHEEL_URL="https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/aigateway-1.0.0b36-py3-none-any.whl"
+EXPECTED_SHA256="82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1"
 UNINSTALL=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h)
       echo "Usage: install.sh [--uninstall|-u] [--help|-h]"
-      echo "Installs the pinned public aigateway 1.0.0b34 wheel; no source overrides."
+      echo "Installs the pinned public aigateway 1.0.0b36 wheel; no source overrides."
       exit 0
       ;;
     --uninstall|-u) UNINSTALL=1; shift ;;
@@ -68,6 +68,33 @@ if env | grep -q '^AIGATEWAY_INSTALL_'; then
   echo "ERROR: AIGATEWAY_INSTALL_* overrides are not supported by this pinned public installer." >&2
   exit 2
 fi
+case "$PUBLIC_WHEEL_URL" in
+  https://*) ;;
+  *)
+    echo "ERROR: Public wheel URL must be an HTTPS URL." >&2
+    exit 2
+    ;;
+esac
+public_url_remainder="${PUBLIC_WHEEL_URL#https://}"
+public_url_authority="${public_url_remainder%%/*}"
+case "$public_url_authority" in
+  ""|*@*)
+    echo "ERROR: Public wheel URL has an invalid authority." >&2
+    exit 2
+    ;;
+esac
+case "$PUBLIC_WHEEL_URL" in
+  *\\*|*[[:space:][:cntrl:]]*)
+    echo "ERROR: Public wheel URL contains unsafe characters." >&2
+    exit 2
+    ;;
+esac
+case "$PUBLIC_WHEEL_URL" in
+  *\?*|*\#*)
+    echo "ERROR: Public wheel URL must not contain a query string or fragment." >&2
+    exit 2
+    ;;
+esac
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/aigateway-install.XXXXXX")"
 cleanup() {
@@ -123,7 +150,7 @@ case "$WHEEL_NAME" in
 esac
 WHEEL_FILE="$DOWNLOAD_DIR/$WHEEL_NAME"
 EFFECTIVE_URL_FILE="$TMP_DIR/effective-url.txt"
-curl --fail --location --show-error --proto '=https' --tlsv1.2 \
+curl --fail --location --show-error --proto '=https' --tlsv1.2 --globoff \
   --output "$WHEEL_FILE" --write-out '%{url_effective}' \
   "$PUBLIC_WHEEL_URL" >"$EFFECTIVE_URL_FILE"
 EFFECTIVE_URL="$(cat "$EFFECTIVE_URL_FILE")"
@@ -131,6 +158,14 @@ case "$EFFECTIVE_URL" in
   https://*) ;;
   *)
     echo "ERROR: Public wheel download did not finish at an HTTPS URL." >&2
+    exit 1
+    ;;
+esac
+effective_authority="${EFFECTIVE_URL#https://}"
+effective_authority="${effective_authority%%[/?#]*}"
+case "$effective_authority" in
+  ""|*@*)
+    echo "ERROR: Public wheel download finished at a URL with an invalid authority." >&2
     exit 1
     ;;
 esac

@@ -1,6 +1,6 @@
 # Azure AI Gateway CLI command reference
 
-This is the human-readable reference for the published **1.0.0b34** extension.
+This is the human-readable reference for the published **1.0.0b36** extension.
 Start with [installation and quickstart](README.md). Use this page to find a
 command, understand its purpose, and copy a configuration example. Use the
 installed command's `--help` for all arguments and allowed values; help
@@ -18,18 +18,19 @@ table lists the public commands in the reviewed wheel.
 
 | Group | Commands | Purpose |
 | --- | --- | --- |
-| Top level | `create`, `show`, `list`, `update`, `delete`, `wait`, `version` | Gateway lifecycle, tags/tier, and installed version |
+| Top level | `create`, `show`, `list`, `update`, `delete`, `wait`, `version` | Gateway lifecycle (`--sku Consumption`, `--public-network-access`), tags, and installed version |
 | `model-provider` | `create`, `import`, `show`, `list`, `update`, `delete`, `sync` | Backend connection, Foundry bulk onboarding, and model registration reconciliation |
-| `model` | `create`, `show` (`get`), `list`, `update`, `delete` | Register existing backend models and their protocol metadata |
-| `model-alias` | `create`, `set`, `show`, `list`, `update`, `delete` | Publish callable names and priority/weight target pools |
+| `model` | `create`, `show` (`get`), `list`, `update`, `delete` | Register existing backend models, protocol metadata, and GA endpoint mappings |
+| `model-alias` | `create`, `set`, `show`, `list`, `update`, `delete` | Publish callable names, priority/weight pools, selection/session rules, and failover |
 | `model policy` | `list`, `set`, `set-token-limit`, `set-cost-limit`, `remove` | Model-local token-limit and cost-limit policy configuration |
-| `policy` | `list`, `set`, `set-token-limit`, `set-cost-limit`, `set-rate-limit`, `set-ip-filter`, `remove` | Default-workspace token, cost, request-rate, and IP filter controls |
+| `policy` | `list`, `set`, `set-token-limit`, `set-cost-limit`, `set-rate-limit`, `set-ip-filter`, `remove` | Default-workspace token, cost, request-rate, and CIDR IP filter controls |
 | `mcp` | `create`, `import`, `show`, `list`, `update`, `delete`, `authorize` | ToolServer registration, bulk import, and configured backend OAuth initiation |
 | `mcp source` | `add`, `list`, `remove` | Individual backend source membership |
-| `api-key` | `create`, `show`, `list`, `update`, `delete`, `list-secrets`, `regenerate` | Inbound gateway-wide client keys |
+| `api-key` | `create`, `show`, `list`, `update`, `delete`, `list-secrets`, `regenerate` | Dedicated named client keys for workloads requiring key authentication |
 | `identity` | `assign`, `show`, `remove`, `wait` | Outbound gateway managed identities |
 | `network` | `show`, `update`, `wait` | Public ingress and outbound subnet integration |
-| `network private-endpoint-connection` | `list`, `show`, `approve`, `reject`, `delete`, `wait` | Gateway-side private endpoint connection decisions |
+| `network private-link-resource` | `list` | Private link group IDs and required DNS zones |
+| `network private-endpoint-connection` | `list`, `show`, `approve`, `reject`, `delete`, `wait` | Gateway-side private endpoint connection lookup and approval |
 | `telemetry-exporter` | `create`, `show`, `list`, `update`, `delete` | Telemetry destinations and export configuration |
 
 ```bash
@@ -69,10 +70,22 @@ ROUTING_NAME="<callable-model-name>"
 | Gateway | `--subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY"` |
 | Provider, alias, MCP server, or API key | `--subscription "$SUBSCRIPTION" -g "$RG" --gateway-name "$GATEWAY" -n "<child-name>"` |
 | Model or model policy | The child selectors above, plus `--provider-name "$PROVIDER"` |
+| Workspace-scoped list or private-link inspection | `--gateway-id "<gateway-arm-id>"` (instead of `-g` and `--gateway-name`) |
+| Direct child create, show, update, or delete | `--ids "<exact-child-arm-id>"` (where exposed in `--help`) |
 
 `-g` means `--resource-group`; `-n` means `--name`. A child name does not
-identify the parent gateway. Use exact `--ids` only where that command's
-help exposes it. Verify returned resource IDs/types, especially where a
+identify the parent gateway. Workspace-role callers without resource-group
+enumeration can pass `--gateway-id` (full `Microsoft.ApiManagement/aigateways`
+ARM ID) on child `list` commands (`model-provider list`, `model list`,
+`model-alias list`, `model policy list`, `mcp list`, `api-key list`,
+`telemetry-exporter list`, `policy list`, `network private-link-resource list`)
+and `network private-endpoint-connection` commands. Direct child `create`
+commands (`model-provider`, `model`, `model-alias`, `mcp`, `api-key`,
+`telemetry-exporter`) accept one exact child ARM ID via `--ids`. On
+`network private-endpoint-connection` (`show`, `approve`, `reject`, `delete`,
+`wait`), `-n` resolves a service-side connection name first, or matches a
+backing private endpoint name or full private endpoint ARM ID.
+Verify returned resource IDs/types, especially where a
 name can also match a legacy API Management `service`.
 This guide targets `Microsoft.ApiManagement/aigateways` and its implicit
 `default` workspace using default ARM API version `2026-11-01` (with 1-line
@@ -99,12 +112,16 @@ identity first. `foundry.json`:
 
 ```json
 {
-  "endpoint": "https://<account>.openai.azure.com/",
-  "resourceIds": ["/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<account>"],
-  "authentication": {
-    "kind": "ManagedIdentity",
-    "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"}
-  }
+  "endpoint": {"url": "https://<account>.openai.azure.com/"},
+  "resourceIds": ["/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<account>"]
+}
+```
+
+`auth.json` configures GA top-level provider authentication:
+
+```json
+{
+  "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"}
 }
 ```
 
@@ -120,7 +137,7 @@ identity first. `foundry.json`:
 ```bash
 az aigateway model-provider create --subscription "$SUBSCRIPTION" \
   -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" \
-  --kind Foundry --foundry @foundry.json
+  --kind Foundry --foundry @foundry.json --authentication @auth.json
 az aigateway model create --subscription "$SUBSCRIPTION" \
   -g "$RG" --gateway-name "$GATEWAY" --provider-name "$PROVIDER" -n "$MODEL" \
   --deployment-config @deployment.json --api-format OpenAIChatCompletions \
@@ -129,10 +146,16 @@ az aigateway model create --subscription "$SUBSCRIPTION" \
 
 Use the selected backend's actual protocol/operation path (for Foundry / Azure
 OpenAI providers, `--supported-endpoints` defaults to `/openai/v1/...` or
-`/anthropic/v1/messages` when omitted). Low-level create uses
+`/anthropic/v1/messages` when omitted). Pass repeatable `--endpoint api=<api>
+path=<backend-path>` (or `--endpoints`) on `model create` and `model update`
+when configuring GA API-to-backend path mappings. Low-level create uses
 `--deployment-config`; general `model update` uses `--deployment` with a JSON
 object (`modelName` must match the `/deployments/<name>` suffix in
-`resourceId` when both are supplied).
+`resourceId` when both are supplied). On `model-provider update`, changing the
+provider endpoint's scheme, host, or port requires complete replacement
+authentication in the same command (`If-Match` protects reads that return an
+ETag), while path-only changes preserve saved credentials; pasted `***`
+placeholders are rejected.
 
 The convenience `model-provider import --foundry-resource-id "<account-id>"`
 imports every deployment, enables gateway identity, and grants **Foundry User**
@@ -172,8 +195,12 @@ weight `1-100` on each target.
 | Preferred/fallback | A: priority 0, weight 100; B: priority 1, weight 100 | Prefer A's tier; B is not an ordinary weighted share while A can serve |
 
 Weights need not sum to 100. Priority chooses the preferred tier; weights
-split traffic within that tier. Replacing an alias's backend list replaces
-the **whole pool**. Preserve unrelated policies and settings.
+split traffic within that tier. `model-alias create`, `set`, and `update` also
+expose GA routing controls: `--selection-order`, `--session-key`,
+`--auto-model-selection-objective` (`Balanced`, `Cost`, `Quality`),
+`--allowed-request-overrides`, `--failure` / `--failures`, and
+`--max-retry-attempts`. Replacing an alias's backend list replaces the
+**whole pool**. Preserve unrelated policies and settings.
 See [routing examples and failover verification](../skills/manage-ai-gateway/references/models-and-routing.md#alias-pool).
 
 ### Reconcile provider registrations
@@ -209,9 +236,11 @@ not a hard Azure billing cap.
 
 Use the [policy reference](../skills/manage-ai-gateway/references/policies.md)
 for model-local setters, rate/IP controls, accounting dimensions, tool
-threat protection, and agent hooks. `--policies @file` on a compatible asset
-replaces its complete policy array; retain existing IDs and unrelated entries.
-Content-safety policy commands and flags are disabled in `1.0.0b34` pending
+threat protection, and agent hooks. `policy set-ip-filter --ip-addresses`
+requires IPv4 or IPv6 CIDR ranges with an explicit prefix length (for example
+`192.0.2.0/24`). `--policies @file` on a compatible asset replaces its complete
+policy array; retain existing IDs and unrelated entries.
+Content-safety policy commands and flags remain disabled in `1.0.0b36` pending
 `2026-11-01` alignment; unrecognized server-side policy entries are preserved
 unchanged during read-modify-write updates.
 
@@ -224,7 +253,9 @@ complete example. Use `--allow-list` and `--blocked` with namespace-prefixed
 tool names or glob patterns (`<namespace>_<toolName>`, such as `learn_*`);
 pass `--allow-list null` on `mcp update` to clear an allow-list and expose all
 tools (`"[]"` allows zero tools).
-Use `mcp source add/list/remove` to edit individual sources. A full endpoint
+Use `mcp source add/list/remove` to edit individual sources. Changing an MCP
+source's recipient requires replacing or removing its authentication in the
+same update, and pasted `***` placeholders are rejected. A full endpoint
 array update changes complete membership and may involve credentials.
 
 `mcp authorize` initiates OAuth for a selected persisted backend endpoint.
@@ -235,16 +266,22 @@ not just `mcp show`.
 
 ## Authentication and keys
 
-Prefer caller Entra OAuth tokens with the appropriate gateway data-plane role.
-Configure gateway-to-backend managed identity separately, with grants on
-the selected model or tool target. An ARM management token, gateway runtime
-token, and backend token are not interchangeable.
+Use **Microsoft Entra ID** OAuth tokens as the default runtime caller
+authentication, granting **AI Gateway Models User** or **AI Gateway Tools User**
+at the target alias, MCP server, workspace, or gateway scope. Configure
+gateway-to-backend managed identity separately, with grants on the selected
+model or tool target. An ARM management token, gateway runtime token, and
+backend token are not interchangeable.
 
-`api-key list/show` return metadata. `list-secrets` returns sensitive values
-and requires explicit authorization and protected handling. Keys grant
-gateway-wide access, not per-asset roles. Rotate one primary/secondary value
-at a time using `api-key regenerate --key-type primary|secondary`, move
-clients, and confirm cutover before rotating the other.
+When a client workload requires API key authentication instead of Microsoft
+Entra ID, create a dedicated named key per workload with
+`az aigateway api-key create -g "$RG" --gateway-name "$GATEWAY" -n "<workload-name>"`.
+`api-key create/list/show` return metadata only; run `api-key list-secrets`
+explicitly with authorization and protected storage to retrieve generated key
+values. Client keys grant gateway-wide runtime access rather than per-asset
+roles. Rotate one primary or secondary value at a time using
+`api-key regenerate --key-type primary|secondary`, move clients, and confirm
+cutover before rotating the other.
 See [authentication, key storage, rotation, and identity commands](../skills/manage-ai-gateway/references/keys-and-identities.md).
 
 ## Output and verification
@@ -252,7 +289,10 @@ See [authentication, key storage, rotation, and identity commands](../skills/man
 Use `-o table` for an overview (for `model-alias list` and `model-alias show`,
 `-o table` renders one row per backend target with its `Priority` and
 `Weight`), `-o json` for complete metadata, and
-`--query ... -o tsv` for a selected nonsecret field:
+`--query ... -o tsv` for a selected nonsecret field. Credential values,
+OpenAPI `specContent`, `bearerToken`, `token`, secret-named OAuth parameters,
+and source URL user info/queries/fragments are redacted from CLI output and
+`--debug` logs:
 
 ```bash
 az aigateway show --subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY" \
