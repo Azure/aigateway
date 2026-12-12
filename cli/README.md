@@ -4,7 +4,7 @@ Use `az aigateway` (or the `az aig` shorthand) to create gateways and manage
 model aliases, providers, MCP servers, policies, identities, networking, and
 client keys.
 The CLI is in **public preview**. This guide and the
-[searchable command reference](command-reference.md) cover release **1.0.0b34**.
+[searchable command reference](command-reference.md) cover release **1.0.0b36**.
 The CLI implementation is distributed as a released Azure CLI extension,
 not built from this plugin checkout.
 
@@ -23,14 +23,15 @@ use the pinned installer scripts ([`install.sh`](install.sh) /
 `https://aka.ms/aigateway-cli-install` and
 `https://aka.ms/aigateway-cli-install-ps`) which verify the SHA-256 digest
 automatically before installing.
-The PowerShell installer supports Windows PowerShell 5.1 and PowerShell 7.
-It follows GitHub's release redirects only over HTTPS, verifies the pinned
-wheel before running Azure CLI, and checks command exit codes separately
-from stderr. Preview warnings remain visible but do not mean installation
-failed when Azure CLI exits with code zero.
+Both installers enforce HTTPS wheel URLs without embedded credentials before
+and after redirects. The PowerShell installer supports Windows PowerShell 5.1
+and PowerShell 7, verifies the pinned wheel before running Azure CLI, and
+checks command exit codes separately from stderr. Preview warnings remain
+visible but do not mean installation failed when Azure CLI exits with code
+zero.
 If the asset digest and release notes disagree, do not install until the
 release owner resolves the mismatch.
-The following examples install the reviewed `1.0.0b34` release. If a newer
+The following examples install the reviewed `1.0.0b36` release. If a newer
 release is available, use its wheel URL and its own published digest instead;
 do not reuse this checksum for another version.
 An agent must obtain approval before installing or upgrading a tool.
@@ -38,11 +39,11 @@ An agent must obtain approval before installing or upgrading a tool.
 **Bash**
 
 ```bash
-WHEEL="aigateway-1.0.0b34-py3-none-any.whl"
+WHEEL="aigateway-1.0.0b36-py3-none-any.whl"
 curl -fL --output "$WHEEL" \
-  "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b34/$WHEEL" || exit 1
+  "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/$WHEEL" || exit 1
 printf '%s  %s\n' \
-  'f4f1c509ccf0e8c5f135604f318bc60077eb14b4cef9036456f266874b9c5c86' "$WHEEL" \
+  '82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1' "$WHEEL" \
   | sha256sum --check || exit 1
 az extension add --source "$WHEEL" --upgrade
 ```
@@ -52,10 +53,10 @@ On macOS without `sha256sum`, use `shasum -a 256 --check` instead.
 **PowerShell**
 
 ```powershell
-$wheel = "aigateway-1.0.0b34-py3-none-any.whl"
-Invoke-WebRequest -Uri "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b34/$wheel" `
+$wheel = "aigateway-1.0.0b36-py3-none-any.whl"
+Invoke-WebRequest -Uri "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/$wheel" `
   -OutFile $wheel -ErrorAction Stop
-$expected = "f4f1c509ccf0e8c5f135604f318bc60077eb14b4cef9036456f266874b9c5c86"
+$expected = "82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1"
 if ((Get-FileHash $wheel -Algorithm SHA256).Hash -ne $expected) {
   throw "CLI wheel checksum mismatch; do not install."
 }
@@ -72,7 +73,7 @@ az aigateway --help
 ```
 
 For this release, `version` reports extension `aigateway`, version
-`1.0.0b34`, and default API `2026-11-01` (with 1-line fallback to
+`1.0.0b36`, and default API `2026-11-01` (with 1-line fallback to
 `2025-09-01-preview` via `AZURE_AIGATEWAY_API_VERSION=2025-09-01-preview`,
 `az config set aigateway.api_version=2025-09-01-preview`, or
 `--api-version 2025-09-01-preview`). Do not substitute legacy
@@ -103,9 +104,12 @@ az aigateway show --subscription "$SUBSCRIPTION" \
   -g "$RG" -n "$GATEWAY" -o json
 ```
 
-Check the returned type is `Microsoft.ApiManagement/aigateways` and
-provisioning has succeeded before adding assets. This is not a legacy
-API Management `service` resource.
+Pass `--sku Consumption` to set the gateway SKU explicitly, or
+`--public-network-access Disabled` to block public inbound access from
+creation and serve traffic only over approved private endpoints. Check the
+returned type is `Microsoft.ApiManagement/aigateways` and provisioning has
+succeeded before adding assets. This is not a legacy API Management `service`
+resource.
 
 ### 2. Register a public MCP server
 
@@ -140,12 +144,13 @@ account; use it only when that broader change is intended and authorized.
 
 ### 4. Connect an application
 
-Prefer inbound **Microsoft Entra ID** with a gateway data-plane role for the
-caller. Gateway managed identity authenticates the separate **outbound**
-connection to models/tools; attaching it does not authorize the caller.
-Optional gateway API keys grant broad runtime access and need protected
-storage and staged rotation.
-See [caller authentication and outbound identity](../skills/manage-ai-gateway/references/keys-and-identities.md).
+Authenticate runtime callers with **Microsoft Entra ID** and assign
+asset-scoped **AI Gateway Models User** or **AI Gateway Tools User** roles to
+the calling identity. Gateway managed identity authenticates the separate
+**outbound** connection to models and tools; attaching it does not authorize
+inbound callers. When a client workload cannot use Microsoft Entra ID, see
+[Authentication and keys](command-reference.md#authentication-and-keys) and
+[caller authentication and outbound identity](../skills/manage-ai-gateway/references/keys-and-identities.md).
 
 Use the [coding-agent plugin](../README.md#coding-agent-plugin) to discover
 the published aliases or MCP endpoints and integrate the intended protocol.

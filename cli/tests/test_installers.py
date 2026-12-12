@@ -20,8 +20,8 @@ import urllib.request
 from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1]
-VERSION = "1.0.0b34"
-SHA256 = "f4f1c509ccf0e8c5f135604f318bc60077eb14b4cef9036456f266874b9c5c86"
+VERSION = "1.0.0b36"
+SHA256 = "82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1"
 URL = (
     "https://github.com/Azure/aigateway/releases/download/"
     f"cli-v{VERSION}/aigateway-{VERSION}-py3-none-any.whl"
@@ -35,8 +35,11 @@ OLD_SHA256 = "77a604d0f301f330602f430f22130b99af904dc627f44d3d035bf61c6354fe76"
 CURL = r"""#!/usr/bin/env python3
 import os, pathlib, shutil, sys
 args = sys.argv[1:]
+if os.environ.get("TEST_HTTP_LOG"):
+    with open(os.environ["TEST_HTTP_LOG"], "a") as http_log:
+        http_log.write(args[-1] + "\n")
 assert args[-1] == os.environ["TEST_URL"], args
-assert "--fail" in args and "--location" in args, args
+assert "--fail" in args and "--location" in args and "--globoff" in args, args
 assert args[args.index("--proto") + 1] == "=https", args
 if os.environ.get("TEST_DOWNLOAD_FAIL"):
     sys.stderr.write("test download failure\n")
@@ -76,8 +79,8 @@ elif args[:2] == ["extension", "add"]:
         sys.stderr.write("test installation failure\n")
         sys.exit(9)
     # Match Azure CLI: --upgrade does not replace equal versions.
-    if state.get("version") != "1.0.0b34":
-        state = {"version": "1.0.0b34", "official": True}
+    if state.get("version") != "1.0.0b36":
+        state = {"version": "1.0.0b36", "official": True}
 elif args[:2] == ["aigateway", "version"]:
     values = {"extensionName": os.environ.get("TEST_NAME", "aigateway"),
               "extensionVersion": os.environ.get("TEST_VERSION", state["version"]),
@@ -343,6 +346,55 @@ class Installers(unittest.TestCase):
                     self.assertNotIn("successfully", result.stdout)
                     if variable in ("TEST_LIST_FAIL", "TEST_REMOVE_FAIL"):
                         self.assertFalse(any(c[:2] == ["extension", "add"] for c in self.calls()))
+
+    def test_bash_rejects_unsafe_urls_and_redirects(self):
+        script_text = (CLI / "install.sh").read_text()
+        for bad_url, message in (
+            (URL.replace("https://", "http://"), "HTTPS URL"),
+            (URL.replace("https://github.com/", "https://user:password@github.com/"), "invalid authority"),
+            ("https:///aigateway-1.0.0b36-py3-none-any.whl", "invalid authority"),
+            (URL + "?token=secret", "query string or fragment"),
+            (URL + "#fragment", "query string or fragment"),
+        ):
+            with self.subTest(supplied_url=bad_url):
+                patched = self.root / "patched-install.sh"
+                patched.write_text(
+                    script_text.replace(f'PUBLIC_WHEEL_URL="{URL}"', f'PUBLIC_WHEEL_URL="{bad_url}"')
+                )
+                self.log.unlink(missing_ok=True)
+                http_log = self.root / "http.log"
+                http_log.unlink(missing_ok=True)
+                result = subprocess.run(
+                    [self.bash, str(patched)],
+                    check=False,
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(http_log.exists())
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(list(self.root.glob("aigateway-install*")))
+
+        for effective_url, message in (
+            ("http://example.test/wheel.whl", "HTTPS URL"),
+            ("https://user:password@example.test/wheel.whl", "invalid authority"),
+            ("https:///wheel.whl", "invalid authority"),
+        ):
+            with self.subTest(effective_url=effective_url):
+                self.env["TEST_EFFECTIVE_URL"] = effective_url
+                self.log.unlink(missing_ok=True)
+                http_log = self.root / "http.log"
+                http_log.unlink(missing_ok=True)
+                result = self.run_installer("bash")
+                self.env.pop("TEST_EFFECTIVE_URL")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(http_log.read_text().splitlines(), [URL])
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(list(self.root.glob("aigateway-install*")))
 
     def test_powershell_redirects(self):
         for redirect, expected in (
