@@ -92,7 +92,7 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   preview names (`blocked`, `required`, `apiFormat`), so read a resource back after you write it. Never use
   `Microsoft.ApiManagement/service`. In Bicep, omit `sku`, so the service default `Standard` applies (as with
   `az aigateway create`), and set no publisher properties. Don't declare a `Microsoft.Web/connectorGateways`
-  resource in a gateway template (lab 34 creates its own namespace in a separate module). Put `#disable-next-line BCP081` before each `aigateways` resource declaration, because Bicep has no
+  resource in a gateway template (labs 34 and 35 create their own namespace in a separate module). Put `#disable-next-line BCP081` before each `aigateways` resource declaration, because Bicep has no
   types for it. Gateway names are at most 24 characters, and a subscription
   can have at most five gateways in each region.
 - AI Gateway runs in a growing list of regions. List them with
@@ -130,7 +130,11 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   Creating or deleting a gateway never creates or deletes a namespace. A per-user (`OnBehalfOfUser`) namespace
   MCP server can't be imported that way: register its MCP URL as a remote MCP backend with `oauth2.tokenExchange.profile`
   `entraOnBehalfOf`, scope `https://apihub.azure.com/Runtime.All`, and MCP version `2025-06-18` only (lab 34). On
-  first use, each user gets the JSON-RPC error `-32001` with a consent URL.
+  first use, each user gets the JSON-RPC error `-32001` with a consent URL. A Foundry agent reaches such a server
+  through a toolbox (lab 35): the toolbox's `UserEntraToken` passthrough works only for Microsoft endpoints, so its
+  tool uses an `OAuth2` project connection to the gateway's MCP endpoint, with an app registration that has admin
+  consent to `https://ai.gateway.azure.com/Data.All`, and each user consents once to the toolbox and once to the
+  connector.
   Tracks that call `az rest` set `GATEWAY_ID` (from `az aigateway show`),
   `WS` (`https://management.azure.com$GATEWAY_ID/workspaces/default`), and `API`
   (`api-version=2026-11-01`) once. A `PATCH` replaces whole arrays such as `properties.policies`, so read,
@@ -304,6 +308,7 @@ Each entry shows the level, time, tracks, and the labs it needs.
 - **30** [Govern MCP tool calls with agent hooks](https://azure.github.io/aigateway/labs/30-agent-hooks/index.md) `30-agent-hooks` (Advanced, 40 min · Portal, CLI, Bicep, Terraform · needs 04): Run your own allow-or-deny rules on every MCP tool call. An agent hooks policy asks an Azure function before the tool runs and again before the result reaches the agent, authenticated with the gateway's managed identity.
 - **33** [Connect Microsoft 365 Copilot to MCP tools as the signed-in user](https://azure.github.io/aigateway/labs/33-copilot-obo-mcp/index.md) `33-copilot-obo-mcp` (Advanced, 60 min · Portal, CLI, Bicep, Terraform · needs 04, 11): Let Microsoft 365 Copilot and Copilot Cowork call your MCP tools through Azure AI Gateway as the signed-in user. The gateway checks the user's role, then exchanges the user's token with Microsoft Entra ID on-behalf-of, so the backend sees the user and no secret leaves the gateway.
 - **34** [Send email as the signed-in user with Connector Namespace MCP tools](https://azure.github.io/aigateway/labs/34-connector-namespace-obo/index.md) `34-connector-namespace-obo` (Advanced, 45 min · Portal, CLI, Bicep, Terraform, Notebook · needs 04, 11): Let a LangChain agent send email from the signed-in user's own Outlook mailbox. Azure AI Gateway exchanges the user's token on behalf of the user and calls a per-user Office 365 Outlook MCP server hosted in a Connector Namespace, so the agent holds no key, no secret, and no shared mailbox.
+- **35** [Read SharePoint as the signed-in user with a Foundry toolbox agent](https://azure.github.io/aigateway/labs/35-foundry-toolbox-sharepoint-obo/index.md) `35-foundry-toolbox-sharepoint-obo` (Advanced, 45 min · Portal, CLI, Bicep, Terraform, Notebook · needs 34, 32): Give a Foundry agent with the Microsoft Copilot harness a toolbox whose SharePoint tools run as the signed-in user. The toolbox signs each user in to Azure AI Gateway with OAuth identity passthrough, and the gateway exchanges that token on behalf of the user for a per-user SharePoint MCP server of a Connector Namespace, so the agent sees only the documents that the user can see.
 
 ### Governance & cost
 
@@ -347,8 +352,8 @@ Each entry shows the level, time, tracks, and the labs it needs.
 | :-- | :-- | :-- |
 | 30-minute essentials | Everyone | 00 → 01 → 02 → 04 |
 | Platform engineer | Build the shared AI platform | 01 → 02 → 03 → 22 → 27 → 29 → 04 → 09 → 12 → 18 → 21 |
-| App & agent developer | Ship apps and agents on governed endpoints | 02 → 03 → 26 → 22 → 28 → 23 → 31 → 04 → 15 → 16 → 32 → 33 → 34 → 17 → 24 → 25 |
-| Security & compliance | Protect data, identities, and tools | 10 → 11 → 08 → 05 → 09 → 19 → 30 → 33 → 34 → 20 |
+| App & agent developer | Ship apps and agents on governed endpoints | 02 → 03 → 26 → 22 → 28 → 23 → 31 → 04 → 15 → 16 → 32 → 33 → 34 → 35 → 17 → 24 → 25 |
+| Security & compliance | Protect data, identities, and tools | 10 → 11 → 08 → 05 → 09 → 19 → 30 → 33 → 34 → 35 → 20 |
 | FinOps & operations | Control spend and run the gateway | 06 → 23 → 07 → 28 → 13 → 14 |
 <!-- gh:end -->
 
@@ -378,6 +383,7 @@ Each entry shows the level, time, tracks, and the labs it needs.
 | Agent hooks: Run your own allow-or-deny rules on every MCP tool call and result, in an Azure function | 30 Agent hooks |
 | Copilot tools as the signed-in user: Let Microsoft 365 Copilot call MCP tools as each signed-in user, with Microsoft Entra on-behalf-of at the gateway | 33 Copilot on-behalf-of |
 | Email as the signed-in user: Let a LangChain agent send email from each user's own Outlook, through a Connector Namespace MCP server and on-behalf-of at the gateway | 34 Connector Namespace on-behalf-of |
+| SharePoint as the signed-in user: Let a Foundry agent read and write each user's own SharePoint documents, through a toolbox with OAuth identity passthrough and on-behalf-of at the gateway | 35 Foundry toolbox on-behalf-of |
 | Agent 365 governance: Inventory and block MCP servers and tools from the Microsoft 365 admin center | 20 Agent 365 governance |
 | Coding-agent plugin: Let Copilot, Claude Code, Cursor, or Gemini build on your gateway, and migrate AI assets from API Management | 17 Coding-agent plugin |
 | GitHub Copilot on your models and tools: Run Copilot in VS Code, the CLI, the SDK, and the app on models and MCP tools your gateway governs | 24 GitHub Copilot BYOK |

@@ -1,0 +1,21 @@
+# Contoso travel policy
+
+Effective January 1, 2026. Owner: Finance operations.
+
+## Booking
+
+- Book flights, hotels, and rental cars through the Contoso travel portal at least 14 days before the trip.
+- Economy class for flights under 6 hours. Premium economy for flights of 6 hours or more.
+- Hotels up to 220 USD a night in tier 1 cities (New York, London, Tokyo, Zurich) and 160 USD a night elsewhere.
+
+## Approvals
+
+- Your manager approves every trip before you book.
+- Trips outside your home region also need the approval of your director.
+- Conferences need a short business case: the sessions you'll attend and what you'll share with the team.
+
+## Expenses
+
+- Submit receipts within 30 days of your return.
+- The daily meal allowance is 75 USD, alcohol not included.
+- Use a taxi or ride share between 10 PM and 6 AM; otherwise prefer public transport.
