@@ -6,7 +6,8 @@ refreshes it before it expires. The OpenAI SDK (1.106 or later) calls the provid
 sends the result as `Authorization: Bearer <token>`.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   az login
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="<model-name>"

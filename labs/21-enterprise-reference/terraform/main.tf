@@ -2,8 +2,8 @@
 # wires the modules in modules/ together. Pick the environment with a variable file:
 #   terraform plan -var-file dev.tfvars -out tfplan
 # It creates two resource groups, rg-<environment_name>-gateway and rg-<environment_name>-foundrymodels, then the
-# monitoring, the Foundry models, the gateway, the backend model and its alias, the MCP server, one runtime API key
-# per app, and the OpenTelemetry exporter. The runtime API keys are never outputs.
+# monitoring, the Foundry models, the gateway, the backend model and its alias, the MCP server, asset-scoped runtime
+# access, and the OpenTelemetry exporter. No runtime key is created by default.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -16,7 +16,8 @@ locals {
   }, var.tags)
 
   # The developer from principal_id, when set, gets data-plane access next to the Entra groups of the environment.
-  developer = var.principal_id == "" ? [] : [{ principal_id = var.principal_id, principal_type = "User" }]
+  developer    = var.principal_id == "" ? [] : [{ principal_id = var.principal_id, principal_type = var.principal_type }]
+  smoke_caller = var.smoke_principal_id == "" ? [] : [{ principal_id = var.smoke_principal_id, principal_type = "ServicePrincipal" }]
 }
 
 resource "azurerm_resource_group" "gateway" {
@@ -53,6 +54,7 @@ module "foundry" {
   tags                = local.tags
   name                = "aimodels-${local.suffix}"
   principal_id        = var.principal_id
+  principal_type      = var.principal_type
   model_deployments = {
     (var.model_deployment_name) = {
       model_name    = var.model_name
@@ -99,7 +101,7 @@ module "models" {
   content_safety_severity = var.content_safety_severity
   alias_name              = var.alias_name
   alias_model             = var.model_deployment_name
-  alias_users             = concat(local.developer, var.model_users)
+  alias_users             = concat(local.developer, var.model_users, local.smoke_caller)
 
   depends_on = [module.gateway]
 }
@@ -110,10 +112,10 @@ module "tools" {
 
   gateway_id       = module.gateway.id
   gateway_hostname = module.gateway.hostname
-  tool_users       = concat(local.developer, var.tool_users)
+  tool_users       = concat(local.developer, var.tool_users, local.smoke_caller)
 }
 
-# One runtime API key per app. Read a key with az aigateway api-key list-secrets.
+# Optional key-client exercise only, after Owner enablement. app_names defaults to an empty list.
 module "keys" {
   source = "./modules/keys"
 

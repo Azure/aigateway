@@ -40,6 +40,9 @@ param providerName string = 'foundry-models'
 @description('Name of the runtime API key that GitHub Copilot uses.')
 param apiKeyName string = 'github-copilot'
 
+@description('Create the dedicated client key only after a gateway Owner enables key-based access.')
+param createApiKey bool = false
+
 var foundrySubscriptionId = split(foundryAccountId, '/')[2]
 var foundryResourceGroup = split(foundryAccountId, '/')[4]
 
@@ -113,7 +116,7 @@ resource alias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01
 }
 
 #disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
+resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = if (createApiKey) {
   parent: aiGateway
   name: apiKeyName
   properties: {
@@ -122,5 +125,5 @@ resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
 }
 
 output aliasName string = alias.name
-output apiKeyName string = apiKey.name
+output apiKeyName string = createApiKey ? apiKey!.name : ''
 output modelEndpoint string = 'https://${aiGateway.properties.frontend.defaultHostname}/default/models/openai/v1'

@@ -27,7 +27,7 @@ output "ai_gateway_model" {
 }
 
 output "ai_gateway_api_key_name" {
-  value = azapi_resource.api_key.name
+  value = var.create_api_key ? azapi_resource.api_key[0].name : ""
 }
 
 output "foundry_account_name" {

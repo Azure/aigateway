@@ -1,6 +1,6 @@
 # Lab 13 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then the Application Insights destination and the OpenTelemetry exporter that
-# sends the gateway's metrics, logs, and traces to it (the telemetry module). The runtime API key is never an output.
+# default alias, then the Application Insights destination and the OpenTelemetry exporter that sends the gateway's
+# metrics, logs, and traces to it (the telemetry module). Callers use Microsoft Entra ID with alias-scoped RBAC.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -14,9 +14,11 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway and a Foundry model behind the default alias. Callers use Microsoft Entra ID.
 module "base" {
   source = "../../quickstart/terraform/resources"
+
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name

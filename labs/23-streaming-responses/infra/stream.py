@@ -2,24 +2,30 @@
 Responses API. Each stream prints text as it arrives and then the token usage from the end of the stream.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="<model-name>"
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python stream.py
 """
 
 import os
+import sys
 import time
+from pathlib import Path
 
 from openai import OpenAI
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 model = os.environ["AI_GATEWAY_MODEL"]
 
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
 )
 
 print("Chat Completions:")

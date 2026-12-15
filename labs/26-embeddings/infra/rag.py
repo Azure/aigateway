@@ -1,21 +1,26 @@
 """A mini retrieval-augmented generation (RAG) app that runs entirely through AI Gateway: it embeds a few help desk
 articles, finds the ones closest to a question with cosine similarity, and asks a chat model to answer from them.
-Both models use the same gateway URL and the same runtime key.
+Both aliases require Models User grants for the signed-in caller.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="gpt-5-mini"                          # the chat alias
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"   # the embeddings alias
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python rag.py ["Your question"]
 """
 
 import math
 import os
+from pathlib import Path
 import sys
 
 from openai import OpenAI
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 chat_model = os.environ.get("AI_GATEWAY_MODEL", "gpt-5-mini")
@@ -24,7 +29,7 @@ question = sys.argv[1] if len(sys.argv) > 1 else "My laptop screen cracked. How 
 
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
 )
 
 ARTICLES = {

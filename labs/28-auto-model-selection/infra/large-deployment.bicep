@@ -6,10 +6,10 @@ targetScope = 'resourceGroup'
 param foundryName string
 
 @description('Model to deploy. The deployment uses the same name.')
-param modelName string = 'gpt-5.5'
+param modelName string = 'gpt-6-sol'
 
 @description('Version of the model to deploy.')
-param modelVersion string = '2026-04-24'
+param modelVersion string = '2026-09-22'
 
 @description('Deployment capacity in thousands of tokens per minute.')
 @minValue(1)

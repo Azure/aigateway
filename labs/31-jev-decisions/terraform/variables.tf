@@ -35,3 +35,19 @@ variable "decisions_per_minute" {
     error_message = "The limit must be a whole number of 0 or more."
   }
 }
+
+variable "principal_type" {
+  description = "Runtime caller type: User, Group, or ServicePrincipal."
+  type        = string
+  default     = "User"
+  validation {
+    condition     = contains(["User", "Group", "ServicePrincipal"], var.principal_type)
+    error_message = "Use User, Group, or ServicePrincipal."
+  }
+}
+
+variable "principal_id" {
+  description = "Object ID of the runtime caller. Defaults to the current Terraform identity."
+  type        = string
+  default     = null
+}

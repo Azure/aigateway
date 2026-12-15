@@ -5,9 +5,11 @@
 //   npm install
 //   export AI_GATEWAY_URL="<gateway-url>"
 //   export AI_GATEWAY_MODEL="<model-name>"
-//   export AI_GATEWAY_API_KEY="..."      // never commit this value
+//   az login
 //   node stream.ts
 import OpenAI from "openai";
+import { exec } from "node:child_process";
+import { promisify } from "node:util";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -18,9 +20,18 @@ function required(name: string): string {
 const gatewayUrl: string = required("AI_GATEWAY_URL").replace(/\/+$/, "");
 const model: string = required("AI_GATEWAY_MODEL");
 
+const run = promisify(exec);
 const client = new OpenAI({
   baseURL: `${gatewayUrl}/default/models/openai/v1`,
-  apiKey: required("AI_GATEWAY_API_KEY"),
+  apiKey: async () => {
+    // AzureCliCredential translates scopes to --resource, which cannot request delegated Data.All.
+    const { stdout } = await run(
+      "az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv",
+    );
+    const token = stdout.trim();
+    if (!token) throw new Error("Azure CLI returned no gateway token.");
+    return token;
+  },
 });
 
 console.log("Chat Completions:");

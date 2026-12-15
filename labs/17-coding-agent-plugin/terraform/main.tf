@@ -2,7 +2,7 @@
 # (infra/apim-source.bicep). It creates the resource group rg-<environment_name> with lab 01's gateway, then what
 # the plan maps (migrated-gateway.tf): the Foundry User role on the source's Foundry account, the model provider,
 # the model with its token limit, the alias, the MCP server, and the ticket-app key. Compare it with what your
-# coding agent writes from your own plan. The runtime API key is never an output.
+# coding agent writes from your own plan. Runtime callers use asset-scoped Entra roles.
 data "azapi_client_config" "current" {}
 
 locals {

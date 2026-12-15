@@ -3,15 +3,15 @@ title: Publish models from any provider behind stable aliases
 summary: Connect Anthropic or another non-Azure provider with a credential that stays in the gateway, publish its models behind callable aliases, call Claude with the native Messages API, and retarget an alias to a different backend model without changing a single client.
 category: models
 level: Intermediate
-duration: 30
+duration: 35
 tracks: [portal, cli, iac, terraform]
 order: 3
 illustration: diagrams/aliases.svg
-tags: [model alias, custom provider, Anthropic, OpenAI, AWS Bedrock, Google Vertex AI, Anthropic Messages, retarget]
+tags: [Microsoft Entra ID, RBAC, model alias, custom provider, Anthropic, OpenAI, AWS Bedrock, Google Vertex AI, Anthropic Messages, retarget]
 objectives:
   - Add a custom model provider whose API key stays in the gateway
   - Publish backend models behind gateway-wide callable aliases
-  - Call an Anthropic model through the gateway with the native Messages API
+  - Call an Anthropic model with Microsoft Entra ID and Models User on each alias through the native Messages API
   - Give one backend model several aliases, each with its own token limit
   - Retarget an alias to another backend model without changing clients or losing its policies
   - Declare the provider, its models, and the aliases with Bicep and azd, with the provider key as a secure parameter
@@ -29,13 +29,13 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 30 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform | [02 · First model call](../02-first-model-call/README.md) |
+| 35 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform | [02 · First model call](../02-first-model-call/README.md) |
 
 **You'll learn to**
 
 - Add a custom model provider whose API key stays in the gateway
 - Publish backend models behind gateway-wide callable aliases
-- Call an Anthropic model through the gateway with the native Messages API
+- Call an Anthropic model with Microsoft Entra ID and Models User on each alias through the native Messages API
 - Give one backend model several aliases, each with its own token limit
 - Retarget an alias to another backend model without changing clients or losing its policies
 - Declare the provider, its models, and the aliases with Bicep and azd, with the provider key as a secure parameter
@@ -71,15 +71,16 @@ the same name.
 
 > [!TIP]
 > On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
-> model, and key, so you can skip this section, except for the Anthropic key. You need only that key and the one-time
+> model, so you can skip these variables, except for the Anthropic key. You need that backend credential, role-assignment permission, and the one-time
 > setup above.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need the
-  gateway, a runtime API key, and the Foundry alias you created there.
+  gateway and the Foundry alias you created there. Authorize the new aliases below before calling them.
 - An API key from the [Claude Console](https://console.anthropic.com) that can call two models, for example
   `claude-haiku-5-5` and `claude-sonnet-5-5`. To use another provider instead, see the values in
   [Add Anthropic as a custom provider](#add-anthropic-as-a-custom-provider).
-- Permission to change the gateway, for example **Contributor** on its resource group.
+- Permission to change the gateway, for example **Contributor** on its resource group, and Owner, User Access
+  Administrator, or Role Based Access Control Administrator to grant alias-scoped runtime roles.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/03-multi-provider-aliases`.
 
 Set these variables once. Every track and the **Verify** section reuse them.
@@ -99,9 +100,10 @@ echo "📝 Gateway $GATEWAY in $RG, provider $PROVIDER, models $FAST_MODEL and $
 export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --query properties.frontend.defaultHostname -o tsv)"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Paste the gateway runtime key from lab 02, not the Anthropic key. Don't commit it or write it to a file.
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 ```
 </details> <!-- gh -->
 
@@ -120,9 +122,10 @@ Write-Host "📝 Gateway $GATEWAY in $RG, provider $PROVIDER, models $FAST_MODEL
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Paste the gateway runtime key from lab 02, not the Anthropic key. Don't commit it or write it to a file.
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 ```
 </details> <!-- gh -->
 
@@ -136,7 +139,7 @@ The gateway publishes models in three layers:
 | **Backend model** | A model that the provider serves, and the interfaces it supports | Its provider | `claude-haiku-5-5` |
 | **Alias** | The callable name that clients put in the `model` field. It points to one or more backend models and can carry its own policies. | The gateway | `support-chat` |
 
-Clients only ever see the gateway URL, their runtime key, and the alias. The provider key stays in the gateway.
+Clients use the gateway URL, their Microsoft Entra identity, and the alias. The provider key stays in the gateway.
 In this lab each alias points to one backend model. To split traffic across several backend models by priority
 and weight, see [Route an alias across models by priority and weight](../22-model-routing/README.md).
 
@@ -227,7 +230,7 @@ The **Models** step calls the provider to discover its models. Select **Add** �
 | **Alias** | Change the default, `anthropic/claude-haiku-5-5`, to `support-chat` | Keep the default, `anthropic/claude-sonnet-5-5` |
 | **API format** | **Anthropic Messages**. **Provider path** fills in as `/v1/messages`. | **Anthropic Messages** |
 
-If the step shows **No models discovered.**, check the base URL and the key. You can still add the models by
+If the step shows **No models discovered.**, check the base URL and the backend credential. You can still add the models by
 hand. When **Included** lists both models, select **Add models**.
 
 > **Checkpoint**
@@ -245,11 +248,23 @@ The provider, its models, and the aliases are child resources of the gateway's `
 `RG`, `GATEWAY`, `PROVIDER`, `FAST_MODEL`, and `SMART_MODEL` in [Before you begin](#before-you-begin). Check that
 they point at your gateway by listing its model providers. The command is the same in Bash and PowerShell.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # List the gateway's model providers, to check that the variables point at your gateway
 echo "🔌 Model providers on your gateway:"
 az aigateway model-provider list -g "$RG" --gateway-name "$GATEWAY" -o table
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# List the gateway's model providers, to check that the variables point at your gateway
+Write-Host "🔌 Model providers on your gateway:"
+az aigateway model-provider list -g $RG --gateway-name $GATEWAY -o table
+```
+</details> <!-- gh -->
 
 The table lists the provider from lab 02, of kind `Foundry`. If the command fails, set the variables again.
 
@@ -287,7 +302,7 @@ unset ANTHROPIC_API_KEY &&
 $key = Read-Host "Anthropic API key" -MaskInput
 Write-Host "🔑 Anthropic key: in the key variable ($($key.Length) characters, not shown)"
 
-# Write the provider settings to a file: the endpoint, and the key that the gateway sends in the x-api-key header
+# Write the provider settings to a file: the endpoint and the backend credential sent in x-api-key
 @{
   endpoint       = 'https://api.anthropic.com'
   authentication = @{ kind = 'ApiKey'; apiKey = @{ headerName = 'x-api-key'; value = $key } }
@@ -301,7 +316,7 @@ if ($?) { Write-Host "🔌 Model provider $PROVIDER is ready, and its key stays 
 
 # Delete the file and the variable right away, because they held the key
 Remove-Item custom.json; Remove-Variable key
-if ($?) { Write-Host "🚮 custom.json and the key variable are deleted" }
+if ($?) { Write-Host "🚮 custom.json and the backend credential variable are deleted" }
 ```
 </details> <!-- gh -->
 
@@ -346,7 +361,7 @@ foreach ($model in $FAST_MODEL, $SMART_MODEL) {
 > command, create the provider and models with the **Portal** tab, then continue here with the aliases.
 >
 > The CLI stores the provider in the shape of the GA management API (`2026-11-01`): `modelProviderType: "Custom"`,
-> the URL in `custom.endpoint.url`, and the key in `authentication.headers`, a list with exactly one
+> the URL in `custom.endpoint.url`, and the backend credential in `authentication.headers`, a list with exactly one
 > `{name, value}` header. That's why the command's output shows `"kind": "Custom"` and the URL. A `GET`, like
 > `az aigateway model-provider show`, returns the header name but never its value, so a full `PUT` to the provider
 > must send the key again.
@@ -402,7 +417,7 @@ az aigateway model-alias set -g <resource-group> --gateway-name <gateway> -n sup
 <!-- track: iac | Bicep + azd -->
 <details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
 
-**What you need:** only the one-time setup from **Before you begin**. This track doesn't use your gateway from earlier
+**What you need:** the one-time setup and role-assignment permission from **Before you begin**. This track doesn't use your gateway from earlier
 labs: `azd up` creates a new one, so it works on its own.
 
 ### Choose what to declare
@@ -424,18 +439,18 @@ history, the outputs, or the `az aigateway model-provider show` output.
 ### Review the templates
 
 `infra/main.bicep` creates the resource group `rg-<environment name>` and calls the quick start's
-[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, its default alias, and the
-runtime key. Then it calls `infra/anthropic-aliases.bicep` with the Anthropic key and the model names:
+[resources.bicep](../quickstart/infra/resources.bicep) for the gateway, the Foundry model, and its default alias,
+with credential creation disabled. Then it calls `infra/anthropic-aliases.bicep` with the Anthropic key and model names:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 81 lines</summary>
+<details><summary>Show all 82 lines</summary>
 
 ```bicep
 // Lab 03 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then an Anthropic provider with two Claude models behind three
+// model and default alias, then an Anthropic provider with two Claude models behind three
 // aliases. The Anthropic key comes from ANTHROPIC_API_KEY in the azd environment and is never an output.
 targetScope = 'subscription'
 
@@ -478,7 +493,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway and a Foundry model behind the default alias.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -487,6 +502,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -701,7 +717,7 @@ azd env set ANTHROPIC_API_KEY "$ANTHROPIC_API_KEY" &&
 unset ANTHROPIC_API_KEY &&
   echo "🚮 ANTHROPIC_API_KEY is cleared from this shell"
 
-# Provision the gateway, the Foundry model, the key, the Anthropic provider, its models, and the aliases
+# Provision the gateway, the Foundry model, the Anthropic provider, its models, and the aliases
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -730,7 +746,7 @@ if ($?) { Write-Host "📝 ANTHROPIC_API_KEY is set in the azd environment" }
 Remove-Variable key
 if ($?) { Write-Host "🚮 The key variable is cleared from this shell" }
 
-# Provision the gateway, the Foundry model, the key, the Anthropic provider, its models, and the aliases
+# Provision the gateway, the Foundry model, the Anthropic provider, its models, and the aliases
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -741,10 +757,9 @@ regions](../SETUP.md#find-the-available-regions). azd keeps the key in `.azure/a
 which `.azure/.gitignore` keeps out of Git. If your Claude Console key can't call the default models, set `FAST_MODEL`
 and `SMART_MODEL` with `azd env set` before `azd up`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from azd's environment values, and read the gateway's
-runtime key, not the Anthropic key, from the gateway, so that it never shows on screen.
+Read the variables that the next sections and **Verify** use from azd's environment values. Authorize the caller before making runtime calls.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -759,10 +774,10 @@ export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 echo "📝 Gateway $GATEWAY in $RG, provider $PROVIDER, models $FAST_MODEL and $SMART_MODEL"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets \
-  --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 
 # List the aliases that azd up created, with their backend models and token limits
 echo "🔖 Aliases on $GATEWAY:"
@@ -783,10 +798,10 @@ $env:AI_GATEWAY_URL     = azd env get-value AI_GATEWAY_URL
 Write-Host "📝 Gateway $GATEWAY in $RG, provider $PROVIDER, models $FAST_MODEL and $SMART_MODEL"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets `
-  --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 
 # List the aliases that azd up created, with their backend models and token limits
 Write-Host "🔖 Aliases on ${GATEWAY}:"
@@ -824,16 +839,17 @@ the saved plan, the outputs, or the `az aigateway model-provider show` output.
 | `batch_chat_tokens_per_minute` | `2000` |
 
 `terraform/main.tf` creates the resource group `rg-<environment_name>` and calls the quick start's
-[resources module](../quickstart/terraform/resources) for the gateway, the Foundry model, its default alias, and the
-`app-first-call` key:
+[resources module](../quickstart/terraform/resources) for the gateway, the Foundry model, its default alias:
 
 <!-- include: terraform/main.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
+<details><summary>Show all 29 lines</summary>
+
 ```tf
 # Lab 03 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then an Anthropic provider with two Claude models behind three aliases
+# default alias, then an Anthropic provider with two Claude models behind three aliases
 # (anthropic-aliases.tf). The Anthropic key comes from TF_VAR_anthropic_api_key and is never an output.
 data "azapi_client_config" "current" {}
 
@@ -848,7 +864,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway and a Foundry model behind the default alias.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -859,8 +875,11 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
 }
 ```
+
+</details>
 <!-- gh:end -->
 
 `terraform/anthropic-aliases.tf` adds the provider, its two models, and the three aliases with the `azapi` provider,
@@ -1017,7 +1036,7 @@ export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
 printf "Anthropic API key: " && read -rs TF_VAR_anthropic_api_key && export TF_VAR_anthropic_api_key && echo
 echo "🔑 Anthropic key: in TF_VAR_anthropic_api_key (${#TF_VAR_anthropic_api_key} characters, not shown)"
 
-# Download the providers, then plan and apply the gateway, the Foundry model, the key, the Anthropic provider, its
+# Download the providers, then plan and apply the gateway, the Foundry model, the Anthropic provider, its
 # models, and the aliases
 terraform init &&
   terraform plan -out tfplan &&
@@ -1041,7 +1060,7 @@ if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 $env:TF_VAR_anthropic_api_key = Read-Host "Anthropic API key" -MaskInput
 Write-Host "🔑 Anthropic key: in TF_VAR_anthropic_api_key ($($env:TF_VAR_anthropic_api_key.Length) characters, not shown)"
 
-# Download the providers, then plan and apply the gateway, the Foundry model, the key, the Anthropic provider, its
+# Download the providers, then plan and apply the gateway, the Foundry model, the Anthropic provider, its
 # models, and the aliases
 terraform init
 if ($?) { terraform plan -out tfplan }
@@ -1058,11 +1077,10 @@ as in [Find the available regions](../SETUP.md#find-the-available-regions), run 
 (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`. If your Claude Console key can't call the
 default models, set `TF_VAR_fast_model` and `TF_VAR_smart_model` the same way.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from the Terraform outputs, and read the gateway's runtime
-key, not the Anthropic key, from the gateway, so that it never shows on screen or lands in the Terraform state. Then
-move back to the lab's folder, which holds the scripts.
+Read the variables that the next sections and **Verify** use from the Terraform outputs. Authorize the caller before making runtime calls.
+Then move back to the lab's folder, which holds the scripts.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1077,10 +1095,10 @@ export AI_GATEWAY_URL="$(terraform output -raw ai_gateway_url)"
 echo "📝 Gateway $GATEWAY in $RG, provider $PROVIDER, models $FAST_MODEL and $SMART_MODEL"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets \
-  --ids "$(terraform output -raw ai_gateway_id)/apiKeys/app-first-call" --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 
 # Move back to the lab's folder, then list the aliases that terraform apply created, with their backend models and
 # token limits
@@ -1105,10 +1123,10 @@ $GATEWAY_ID             = terraform output -raw ai_gateway_id
 Write-Host "📝 Gateway $GATEWAY in $RG, provider $PROVIDER, models $FAST_MODEL and $SMART_MODEL"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets `
-  --ids "$GATEWAY_ID/apiKeys/app-first-call" --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 
 # Move back to the lab's folder, then list the aliases that terraform apply created, with their backend models and
 # token limits
@@ -1120,7 +1138,7 @@ Write-Host "🔖 Aliases on ${GATEWAY}:"
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 15 added, 0 changed, 0 destroyed.` The list shows
+> `terraform apply` finished successfully. The list shows
 > `support-chat` → `anthropic/claude-haiku-5-5`, `batch-chat` → `anthropic/claude-haiku-5-5`, and
 > `anthropic/claude-sonnet-5-5` → `anthropic/claude-sonnet-5-5`, next to the quick start's `gpt-5-mini` →
 > `foundry-models/gpt-5-mini`.
@@ -1130,16 +1148,79 @@ Write-Host "🔖 Aliases on ${GATEWAY}:"
 
 ## Call Claude through the gateway
 
+<!-- steps -->
+
+### Authorize the aliases and acquire a token
+
+All tracks use this step after publishing the aliases. Grant your identity **AI Gateway Models User** separately
+on `support-chat` and the default smart-model alias now. Authorize `batch-chat` after creating it below.
+Do not grant runtime access on the workspace or gateway. You need Owner, User Access Administrator, or Role Based
+Access Control Administrator to assign these roles. Gateway management permissions do not authorize model calls.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+PRINCIPAL_ID="$(az ad signed-in-user show --query id -o tsv)"
+ALIASES="$(az aigateway model-alias list -g "$RG" --gateway-name "$GATEWAY" -o json)"
+for ALIAS in support-chat "$PROVIDER/$SMART_MODEL"; do
+  ALIAS_ID="$(jq -er --arg alias "$ALIAS" 'map(select(.properties.aliasName == $alias or .name == $alias)) | if length == 1 then .[0].id else error("Expected one matching alias") end' <<<"$ALIASES")" || break
+  EXISTING_ASSIGNMENT="$(az role assignment list --assignee "$PRINCIPAL_ID" --scope "${ALIAS_ID:?Resolve the alias first}" \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --query '[0].id' -o tsv)" || break
+  if [ -z "$EXISTING_ASSIGNMENT" ]; then
+    ASSIGNMENT_ID="$(az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type User \
+      --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "${ALIAS_ID:?Resolve the alias first}" --query id -o tsv)" || break
+    MODEL_ASSIGNMENTS_CREATED="${MODEL_ASSIGNMENTS_CREATED:-} $ASSIGNMENT_ID"
+  fi
+done
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$PRINCIPAL_ID = az ad signed-in-user show --query id -o tsv
+if (-not $? -or -not $PRINCIPAL_ID) { throw "Principal lookup failed" }
+$aliases = az aigateway model-alias list -g $RG --gateway-name $GATEWAY -o json | ConvertFrom-Json
+if (-not $?) { throw "Alias lookup failed" }
+foreach ($alias in @("support-chat", "$PROVIDER/$SMART_MODEL")) {
+  $matching = @($aliases | Where-Object { $_.properties.aliasName -eq $alias -or $_.name -eq $alias })
+  if ($matching.Count -ne 1) { throw "Expected one matching alias: $alias" }
+  $existing = az role assignment list --assignee $PRINCIPAL_ID --scope $matching[0].id `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --query '[0].id' -o tsv
+  if (-not $?) { throw "Role lookup failed" }
+  if (-not $existing) {
+    $assignment = az role assignment create --assignee-object-id $PRINCIPAL_ID --assignee-principal-type User `
+      --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope $matching[0].id --query id -o tsv
+    if (-not $?) { throw "Runtime role assignment failed" }
+    $MODEL_ASSIGNMENTS_CREATED = @($MODEL_ASSIGNMENTS_CREATED) + @($assignment)
+  }
+}
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
+```
+</details> <!-- gh -->
+
+Allow a few minutes for new assignments to take effect. Rerun token acquisition when a shell token expires.
+Applications use their own managed identity or service principal with the same alias-scoped role and a refreshing
+credential for `https://ai.gateway.azure.com/.default`. A missing or invalid token returns `401`;
+an authenticated identity without the alias role gets `403`.
+
 Send a native Anthropic Messages request to the gateway's Anthropic route. Three things differ from a direct
-call to Anthropic: the URL is the gateway's, `Authorization: Bearer` carries your gateway runtime key, and `model`
+call to Anthropic: the URL is the gateway's, `Authorization: Bearer` carries your Microsoft Entra token, and `model`
 is the alias. Keep the `anthropic-version` header that the Messages API expects.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Call support-chat with the native Messages API: your runtime key as a bearer token, and the alias in model
+# Call support-chat with the native Messages API: your Microsoft Entra token as a bearer token, and the alias in model
 curl -sS "${AI_GATEWAY_URL%/}/default/models/anthropic/v1/messages" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
   -d '{"model": "support-chat", "max_tokens": 1024,
@@ -1155,8 +1236,8 @@ curl -sS "${AI_GATEWAY_URL%/}/default/models/anthropic/v1/messages" \
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Build the request: your runtime key as a bearer token, the Messages API version, and the alias in model
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY"; 'anthropic-version' = '2023-06-01' }
+# Build the request: your Microsoft Entra token as a bearer token, the Messages API version, and the alias in model
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN"; 'anthropic-version' = '2023-06-01' }
 $body = @{
   model      = 'support-chat'
   max_tokens = 1024
@@ -1189,6 +1270,8 @@ with a `thinking` block, and thinking counts toward `max_tokens`. Read the `text
 > `text/event-stream` and forwards Anthropic's events as they arrive: `message_start`, `content_block_delta`,
 > `message_delta`, and `message_stop`. Streaming Anthropic Messages through the gateway works since the
 > [November 6 release](https://ai.gateway.azure.com/docs/releases#release-2026-11-06).
+
+<!-- /steps -->
 
 ## Give one backend model two aliases
 
@@ -1349,6 +1432,54 @@ or the plan sets the default back.
 
 </details> <!-- gh -->
 <!-- /tracks -->
+
+<!-- steps -->
+
+### Authorize batch-chat
+
+Every track now has `batch-chat`. Grant Models User on this alias separately before calling it.
+The existing `support-chat` assignment does not authorize another alias.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+PRINCIPAL_ID="$(az ad signed-in-user show --query id -o tsv)"
+for ALIAS in batch-chat; do
+  ALIAS_ID="$(az aigateway model-alias list -g "$RG" --gateway-name "$GATEWAY" -o json |
+    jq -er --arg alias "$ALIAS" 'map(select(.properties.aliasName == $alias or .name == $alias)) | if length == 1 then .[0].id else error("Expected one matching alias") end')" || break
+  EXISTING_ASSIGNMENT="$(az role assignment list --assignee "$PRINCIPAL_ID" --scope "${ALIAS_ID:?Resolve the alias first}" \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --query '[0].id' -o tsv)" || break
+  if [ -z "$EXISTING_ASSIGNMENT" ]; then
+    ASSIGNMENT_ID="$(az role assignment create --assignee-object-id "$PRINCIPAL_ID" --assignee-principal-type User \
+      --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "${ALIAS_ID:?Resolve the alias first}" --query id -o tsv)" || break
+    MODEL_ASSIGNMENTS_CREATED="${MODEL_ASSIGNMENTS_CREATED:-} $ASSIGNMENT_ID"
+  fi
+done
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$aliases = az aigateway model-alias list -g $RG --gateway-name $GATEWAY -o json | ConvertFrom-Json
+if (-not $?) { throw "Alias lookup failed" }
+$matching = @($aliases | Where-Object { $_.properties.aliasName -eq "batch-chat" -or $_.name -eq "batch-chat" })
+if ($matching.Count -ne 1) { throw "Expected one matching alias" }
+$PRINCIPAL_ID = az ad signed-in-user show --query id -o tsv
+if (-not $? -or -not $PRINCIPAL_ID) { throw "Principal lookup failed" }
+$existing = az role assignment list --assignee $PRINCIPAL_ID --scope $matching[0].id `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --query '[0].id' -o tsv
+  if (-not $?) { throw "Role lookup failed" }
+  if (-not $existing) {
+    $assignment = az role assignment create --assignee-object-id $PRINCIPAL_ID --assignee-principal-type User `
+      --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope $matching[0].id --query id -o tsv
+    if (-not $?) { throw "Runtime role assignment failed" }
+    $MODEL_ASSIGNMENTS_CREATED = @($MODEL_ASSIGNMENTS_CREATED) + @($assignment)
+  }
+```
+</details> <!-- gh -->
+
+<!-- /steps -->
 
 ## Retarget an alias without touching clients
 
@@ -1634,17 +1765,28 @@ open `support-chat` and select **Policies**.
 
 ## Go further
 
-- **Use the Anthropic SDK.** Point the SDK at the gateway's Anthropic base URL, and pass the runtime key as
-  `auth_token`, which the SDK sends as `Authorization: Bearer`. The SDK appends `/v1/messages` itself and sends
-  `anthropic-version` for you.
+- **Use the Anthropic SDK.** Point the SDK at the gateway's Anthropic base URL, and use `AnthropicFoundry` with
+  `azure_ad_token_provider`, which refreshes `Authorization: Bearer` before requests. The SDK appends `/v1/messages` itself and sends
+  `anthropic-version` for you. This client uses the native Anthropic format through the gateway, not a direct
+  Foundry endpoint. Install the sample dependencies first:
+
+  ```bash title="Bash / PowerShell"
+  uv pip install -r infra/requirements.txt
+  # Alternate: python -m pip install -r infra/requirements.txt
+  ```
 
   ```python
   import os
-  from anthropic import Anthropic  # pip install anthropic
+  from anthropic import AnthropicFoundry
+  from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
-  client = Anthropic(
+  if os.environ.get("ANTHROPIC_FOUNDRY_API_KEY"):
+      raise RuntimeError("Clear ANTHROPIC_FOUNDRY_API_KEY; this client uses Entra ID only")
+
+  client = AnthropicFoundry(
       base_url=os.environ["AI_GATEWAY_URL"].rstrip("/") + "/default/models/anthropic",
-      auth_token=os.environ["AI_GATEWAY_API_KEY"],  # sent as Authorization: Bearer
+      api_key=None,
+      azure_ad_token_provider=get_bearer_token_provider(DefaultAzureCredential(), "https://ai.gateway.azure.com/.default"),
   )
   message = client.messages.create(
       model="support-chat",
@@ -1667,7 +1809,35 @@ open `support-chat` and select **Policies**.
 
 ## Clean up
 
-Keep the gateway, the runtime key, and the Foundry model from lab 02. Later labs use them.
+### Remove the access created by this lab
+
+Before deleting resources, remove only the scoped runtime assignments created in this terminal by the authorization
+steps. Existing assignments are kept. If you are continuing to the next lab with this gateway, keep the assignment
+and clear only the token. If you closed the terminal, identify this exercise's new assignments before deleting them;
+do not remove grants that existed before the lab.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+for ASSIGNMENT_ID in ${MODEL_ASSIGNMENTS_CREATED:-}; do
+  az role assignment delete --ids "$ASSIGNMENT_ID"
+done
+unset AI_GATEWAY_TOKEN MODEL_ASSIGNMENTS_CREATED
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+foreach ($assignment in $MODEL_ASSIGNMENTS_CREATED) {
+  if ($assignment) { az role assignment delete --ids $assignment }
+}
+$MODEL_ASSIGNMENTS_CREATED = @()
+Remove-Item Env:AI_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
+</details> <!-- gh -->
+
+Keep the gateway and the Foundry model from lab 02. Later labs use them.
 
 <!-- track: portal | Portal -->
 <details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
@@ -1690,7 +1860,7 @@ Remove what you added in this lab in this order: aliases, then backend models, t
 
 ```bash title="Bash"
 # Delete the three aliases first, because an alias points to a backend model
-for ALIAS in support-chat batch-chat "$PROVIDER/$SMART_MODEL"; do ./infra/alias.sh delete "$ALIAS" && echo "🚮 Alias $ALIAS is deleted"; done
+for ALIAS in support-chat "$PROVIDER/$SMART_MODEL"; do ./infra/alias.sh delete "$ALIAS" && echo "🚮 Alias $ALIAS is deleted"; done
 
 # Delete the two Claude backend models, then the provider that publishes them
 for MODEL in "$FAST_MODEL" "$SMART_MODEL"; do
@@ -1732,7 +1902,9 @@ account, and the Anthropic provider. [`--purge`](../SETUP.md#delete-what-azd-cre
 Foundry account. It takes about three minutes. Then remove the azd environment, so that the Anthropic key doesn't stay
 in `.azure/aigw-lab03/.env`.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Delete the resource group with everything that azd up created, and purge the Foundry account
 azd down --purge --force &&
   echo "🚮 Everything that azd up created is deleted"
@@ -1741,6 +1913,20 @@ azd down --purge --force &&
 azd env remove aigw-lab03 --force &&
   echo "🚮 azd environment aigw-lab03 is removed"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Delete the resource group with everything that azd up created, and purge the Foundry account
+azd down --purge --force
+if ($?) { Write-Host "🚮 Everything that azd up created is deleted" }
+
+# Remove the azd environment, with the Anthropic key in its .env file
+azd env remove aigw-lab03 --force
+if ($?) { Write-Host "🚮 azd environment aigw-lab03 is removed" }
+```
+</details> <!-- gh -->
 
 `azd down` doesn't touch the gateway from earlier labs, because the Bicep + azd track created its own gateway.
 
@@ -1799,7 +1985,7 @@ if ($?) { Write-Host "🚮 TF_VAR_anthropic_api_key is cleared from this shell" 
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform destroy` ended with `Destroy complete! Resources: 15 destroyed.`
+> `terraform destroy` finished successfully and removed this track's resources.
 
 `terraform destroy` doesn't touch the gateway from earlier labs, because the Terraform track created its own gateway.
 

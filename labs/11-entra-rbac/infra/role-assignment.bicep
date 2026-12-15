@@ -19,7 +19,7 @@ param role string = 'models'
 
 @description('Where to grant it: all assets (the default workspace, like the portal), the gateway, one model alias, or one MCP server.')
 @allowed([ 'workspace', 'gateway', 'alias', 'mcp' ])
-param scope string = 'workspace'
+param scope string = 'alias'
 
 @description('Alias name when scope is alias, or MCP server name when scope is mcp.')
 param scopeName string = ''

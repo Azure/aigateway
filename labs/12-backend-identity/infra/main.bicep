@@ -1,7 +1,7 @@
 // Lab 12 with azd: "azd up" creates the resource group rg-<environment name> and the quick start's gateway, Foundry
-// model, default alias, and runtime API key. Then it creates a user-assigned identity, grants it Foundry User on
-// the Foundry account, and attaches it to the gateway. Set USE_USER_ASSIGNED_IDENTITY to true and run
-// "azd provision" to point the Foundry provider at the identity. The runtime API key is never an output.
+// model and default alias. Callers use Microsoft Entra ID. Then it creates a user-assigned identity, grants it
+// Foundry User on the Foundry account, and attaches it to the gateway. Set USE_USER_ASSIGNED_IDENTITY to true and run
+// "azd provision" to point the Foundry provider at the identity. Caller access is granted on the model alias.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -28,8 +28,8 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key. Its
-// provider uses the gateway's system-assigned identity.
+// The quick start's template: a gateway and a Foundry model behind the default alias. Its provider uses the
+// gateway's system-assigned identity; callers use Microsoft Entra ID.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -38,6 +38,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 

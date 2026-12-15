@@ -5,14 +5,14 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = "<delegated-token>"      # refresh before expiry; never commit
 #   ./check-call.ps1 -Model <model-name>
 param(
   [Parameter(Mandatory)][string]$Model
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a Microsoft Entra token for https://ai.gateway.azure.com/Data.All' }
 
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions"
 $body = @{
@@ -23,7 +23,7 @@ $body = @{
 } | ConvertTo-Json -Depth 5 -Compress
 
 $r = Invoke-WebRequest -Method Post -Uri $uri -Body $body -ContentType 'application/json' `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -TimeoutSec 120 -SkipHttpErrorCheck
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -TimeoutSec 120 -SkipHttpErrorCheck
 $content = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }
 
 Write-Host "Status: $([int]$r.StatusCode)"

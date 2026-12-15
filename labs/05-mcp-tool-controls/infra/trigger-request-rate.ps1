@@ -4,7 +4,7 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv      # never commit this value
 #   ./trigger-request-rate.ps1 [-Server learn] [-Requests 8]
 #
 # Set $env:AI_GATEWAY_MCP_ENDPOINT to use a full MCP endpoint URL instead of building it from AI_GATEWAY_URL.
@@ -13,13 +13,13 @@ param(
   [int]$Requests = 8
 )
 $ErrorActionPreference = 'Stop'
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a delegated Entra token for https://ai.gateway.azure.com/Data.All' }
 $uri = $env:AI_GATEWAY_MCP_ENDPOINT
 if (-not $uri) {
   if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
   $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/$Server/mcp"
 }
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY"; Accept = 'application/json, text/event-stream' }
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN"; Accept = 'application/json, text/event-stream' }
 $script:count = 0
 $rows = [System.Collections.Generic.List[object]]::new()
 

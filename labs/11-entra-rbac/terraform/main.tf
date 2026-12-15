@@ -1,6 +1,6 @@
 # Lab 11 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then grants you an AI Gateway runtime role (role-assignment.tf), so that you can
-# call the model with a Microsoft Entra token instead of a key. The runtime API key is never an output.
+# default alias, and Microsoft Entra runtime access, then grants you an AI Gateway runtime role (role-assignment.tf), so that you can
+# call the model with a Microsoft Entra token instead of a key. Callers authenticate with Microsoft Entra ID.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -14,7 +14,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and no runtime key.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -25,4 +25,5 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
 }

@@ -1,26 +1,32 @@
 """Turns sentences into vectors through AI Gateway with the OpenAI Python SDK, then compares them with cosine
 similarity. The gateway serves the embedding model at the same OpenAI-compatible base URL as its chat models,
-with the same runtime key.
+with a refreshing Microsoft Entra token.
 
 Usage:
-  pip install -r requirements.txt
+  uv pip install -r requirements.txt
+  # Alternate: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
-  export AI_GATEWAY_API_KEY="..."      # never commit this value
+  az login
   python embed.py
 """
 
 import math
 import os
+import sys
+from pathlib import Path
 
 from openai import OpenAI
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
 model = os.environ.get("AI_GATEWAY_EMBEDDINGS_MODEL", "text-embedding-3-small")
 
 client = OpenAI(
     base_url=f"{gateway_url}/default/models/openai/v1",
-    api_key=os.environ["AI_GATEWAY_API_KEY"],
+    api_key=runtime_token_provider(),
 )
 
 

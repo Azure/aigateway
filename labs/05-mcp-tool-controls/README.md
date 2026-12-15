@@ -3,12 +3,13 @@ title: Control which tools agents can call
 summary: Publish only approved MCP tools with name patterns, block risky tools, take a whole MCP server offline, and cap tool traffic per caller with a request rate limit.
 category: tools
 level: Intermediate
-duration: 20
+duration: 25
 tracks: [portal, cli, iac, terraform]
 order: 5
 illustration: diagrams/mcp-federation.svg
-tags: [MCP, tools, allow list, blocked tools, glob patterns, requestRateLimit, "429", Retry-After, Terraform]
+tags: [Microsoft Entra ID, RBAC, MCP, tools, allow list, blocked tools, glob patterns, requestRateLimit, "429", Retry-After, Terraform]
 objectives:
+  - Authenticate with Microsoft Entra ID and Tools User scoped to the tool server
   - Choose between allowing all tools and matching tools by exact name or wildcard pattern, in the portal, with the Azure CLI, with Bicep and azd, or with Terraform
   - Block specific tools with patterns that take precedence over the allow list
   - Take a whole MCP server offline without deleting it
@@ -27,10 +28,11 @@ prereqs:
 
 | ⏱️ Time | 📶 Level | 🧭 Tracks | ✅ Before you start |
 | :-- | :-- | :-- | :-- |
-| 20 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform | [04 · Federate MCP tools](../04-federate-mcp-tools/README.md) |
+| 25 min | Intermediate | Portal · Azure CLI · Bicep + azd · Terraform | [04 · Federate MCP tools](../04-federate-mcp-tools/README.md) |
 
 **You'll learn to**
 
+- Authenticate with Microsoft Entra ID and Tools User scoped to the tool server
 - Choose between allowing all tools and matching tools by exact name or wildcard pattern, in the portal, with the Azure CLI, with Bicep and azd, or with Terraform
 - Block specific tools with patterns that take precedence over the allow list
 - Take a whole MCP server offline without deleting it
@@ -66,12 +68,13 @@ this lab you publish only the approved tools, block one explicitly, and give eac
 
 > [!TIP]
 > On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the `learn`
-> MCP server with its tool controls and request rate limit, and a key, so you can skip this section. You need only
+> MCP server with its tool controls and request rate limit, so you can skip these variables. Authorize the caller after deployment. You need only
 > the one-time setup above.
 
 - Complete [Federate MCP tools behind one endpoint](../04-federate-mcp-tools/README.md). You need the `learn`
-  MCP server with its `learn` and `docs` backends, and a runtime API key from **Access** › **API keys**.
-- Permission to change the gateway, for example **Contributor** on the resource group.
+  MCP server with its `learn` and `docs` backends, and **AI Gateway Tools User** on that server.
+- Permission to change the gateway, for example **Contributor** on the resource group, and Owner, User Access
+  Administrator, or Role Based Access Control Administrator to grant the server-scoped runtime role.
 - Run the scripts and samples from the lab's folder, `~/aigateway/labs/05-mcp-tool-controls`.
 
 Set these variables once. Every track and the **Verify** section reuse them.
@@ -88,10 +91,10 @@ echo "📝 Gateway $GATEWAY in $RG"
 export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --query properties.frontend.defaultHostname -o tsv)"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Paste the runtime key that you created in Access › API keys, without showing it
-# Don't commit the key or write it to a file
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 ```
 </details> <!-- gh -->
 
@@ -107,10 +110,10 @@ Write-Host "📝 Gateway $GATEWAY in $RG"
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Paste the runtime key that you created in Access › API keys, without showing it
-# Don't commit the key or write it to a file
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 ```
 </details> <!-- gh -->
 
@@ -213,7 +216,7 @@ The runtime picks up the change within about 15 seconds, so wait a moment before
 <!-- track: iac | Bicep + azd -->
 <details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
 
-**What you need:** only the one-time setup from **Before you begin**. This track doesn't use your gateway or `learn`
+**What you need:** the one-time setup and role-assignment permission from **Before you begin**. This track doesn't use your gateway or `learn`
 server from lab 04: `azd up` creates a new gateway with its own `learn` server, so it works on its own.
 
 ### Review the templates
@@ -235,12 +238,11 @@ server from lab 04: `azd up` creates a new gateway with its own `learn` server, 
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 86 lines</summary>
+<details><summary>Show all 84 lines</summary>
 
 ```bicep
 // Lab 05 with azd: "azd up" creates the resource group rg-<environment name>, a gateway with lab 01's template, then
-// the learn MCP server with its tool controls and request rate limit, and the runtime API key app-first-call.
-// The runtime API key is never an output.
+// the learn MCP server with its tool controls and request rate limit.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -315,7 +317,6 @@ module toolServer 'controlled-tool-server.bicep' = {
     callsPerPeriod: callsPerPeriod
     periodSeconds: periodSeconds
     counterKey: counterKey
-    apiKeyName: 'app-first-call'
   }
 }
 
@@ -334,18 +335,18 @@ plus the tool controls: `allowList` is **Tool availability** (`["*"]` is **Allow
 **Blocked tools**, and `accessState` is **MCP server access**. Each backend's `mode` is `failClosed` when it's
 required and `failOpen` when it's optional. Its `policies` array holds the request rate limit of
 [Rate-limit the MCP server](#rate-limit-the-mcp-server), with `count` calls per `period`. The template turns the
-seconds into an ISO 8601 duration, such as `PT30S`. It also creates the `app-first-call` key.
+seconds into an ISO 8601 duration, such as `PT30S`. Authorize the caller on the tool server after deployment.
 
 <!-- include: infra/controlled-tool-server.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/controlled-tool-server.bicep`](infra/controlled-tool-server.bicep)
 
-<details><summary>Show all 115 lines</summary>
+<details><summary>Show all 103 lines</summary>
 
 ```bicep
 // Declares the learn MCP server of lab 04, with its learn and docs backends, plus lab 05's tool controls: the tools
 // it publishes (allowList), the tools it refuses to run (blockList), whether clients can reach it (accessState), and a
-// request rate limit for each caller. It also creates a runtime API key for the MCP clients. The key is never an output.
+// request rate limit for each caller.
 // A deployment sends a PUT, which replaces the whole MCP server, so keep this template as its only source of truth.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
@@ -384,9 +385,6 @@ param periodSeconds int = 30
 param counterKey array = [
   'identity'
 ]
-
-@description('Runtime API key to create for the MCP clients.')
-param apiKeyName string = 'app-first-call'
 
 var learnUrl = 'https://learn.microsoft.com/api/mcp'
 
@@ -447,15 +445,6 @@ resource toolServer 'Microsoft.ApiManagement/aigateways/workspaces/toolServers@2
   }
 }
 
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: apiKeyName
-  properties: {
-    displayName: apiKeyName
-  }
-}
-
 output toolServerId string = toolServer.id
 output mcpEndpoint string = 'https://${gateway.properties.frontend.defaultHostname}/default/toolservers/${serverName}/mcp'
 ```
@@ -484,7 +473,7 @@ cd ~/aigateway/labs/05-mcp-tool-controls &&
 azd env new aigw-lab05 --location eastus2 --subscription "$(az account show --query id --output tsv)" &&
   echo "📝 azd environment aigw-lab05 deploys to eastus2"
 
-# Provision the gateway, the learn MCP server with its tool controls and request rate limit, and the key
+# Provision the gateway, the learn MCP server with its tool controls and request rate limit
 azd up &&
   echo "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)"
 ```
@@ -501,7 +490,7 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 azd env new aigw-lab05 --location eastus2 --subscription (az account show --query id --output tsv)
 if ($?) { Write-Host "📝 azd environment aigw-lab05 deploys to eastus2" }
 
-# Provision the gateway, the learn MCP server with its tool controls and request rate limit, and the key
+# Provision the gateway, the learn MCP server with its tool controls and request rate limit
 azd up
 if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)" }
 ```
@@ -510,10 +499,9 @@ if ($?) { Write-Host "🚀 Gateway deployed: $(azd env get-value AI_GATEWAY_URL)
 For another region, use its name from [Find the available
 regions](../SETUP.md#find-the-available-regions).
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from azd's environment values, and read the key from
-the gateway, so that it never shows on screen.
+Read the variables that the next sections and **Verify** use from azd's environment values. Authorize the caller before making runtime calls.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -525,10 +513,10 @@ export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$(azd env get-value AI_GATEWAY_ID)/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 
 # Show the tools that the learn MCP server publishes and blocks, as the generally available API stores them
 echo "🔧 Tool controls on the learn MCP server:"
@@ -548,10 +536,10 @@ $GATEWAY_ID             = azd env get-value AI_GATEWAY_ID
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 
 # Show the tools that the learn MCP server publishes and blocks, as the generally available API stores them
 Write-Host "🔧 Tool controls on the learn MCP server:"
@@ -565,14 +553,14 @@ az rest --method get --url "https://management.azure.com$GATEWAY_ID/workspaces/d
 > `"allowList": ["*_search"]`, and `"blockList": ["*code_sample*"]`. If `blockList` is `null`, the template used
 > the preview name `blocked`, which the generally available API ignores.
 
-The server already has the request rate limit, 5 calls per 30 seconds for each key, so wait 30 seconds between
+The server already has the request rate limit, 5 calls per 30 seconds for each identity, so wait 30 seconds between
 script runs.
 
 </details> <!-- gh -->
 <!-- track: terraform | Terraform -->
 <details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
 
-**What you need:** only the one-time setup from **Before you begin**, plus Terraform 1.9 or later, as in
+**What you need:** the one-time setup and role-assignment permission from **Before you begin**, plus Terraform 1.9 or later, as in
 [Deploy a lab with Terraform](../SETUP.md#deploy-a-lab-with-terraform). This track doesn't use your gateway or
 `learn` server from lab 04: `terraform apply` creates a new gateway with its own `learn` server, so it works on its
 own.
@@ -588,8 +576,7 @@ own.
 
 ```tf
 # Lab 05 with Terraform: creates the resource group rg-<environment_name>, a gateway with lab 01's module, then the
-# learn MCP server with its tool controls and request rate limit, and the runtime API key app-first-call
-# (controlled-tool-server.tf). The runtime API key is never an output.
+# learn MCP server with its tool controls and request rate limit (controlled-tool-server.tf).
 data "azapi_client_config" "current" {}
 
 locals {
@@ -618,7 +605,7 @@ module "gateway" {
 `terraform/controlled-tool-server.tf` declares the same `learn` server as the Bicep template, with the `azapi`
 provider, which sends the AI Gateway API version, `2026-11-01`, as is: `allowList`, `blockList`, and `accessState`
 hold the tool controls, and the `policies` array holds the request rate limit, with a `period` such as `PT30S`. It
-also creates the `app-first-call` key. `terraform/variables.tf` declares the settings with the same defaults as the
+creates no runtime credential. `terraform/variables.tf` declares the settings with the same defaults as the
 Bicep template:
 
 | Variable | Default |
@@ -634,7 +621,7 @@ Bicep template:
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/controlled-tool-server.tf`](terraform/controlled-tool-server.tf)
 
-<details><summary>Show all 69 lines</summary>
+<details><summary>Show all 54 lines</summary>
 
 ```tf
 # Declares the learn MCP server of lab 04, with its learn and docs backends, plus lab 05's tool controls: the tools
@@ -691,21 +678,6 @@ resource "azapi_resource" "tool_server" {
 
   schema_validation_enabled = false
 }
-
-# A runtime API key for the MCP clients. Read its value with az aigateway api-key list-secrets.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "app-first-call"
-    }
-  }
-
-  schema_validation_enabled = false
-}
 ```
 
 </details>
@@ -733,7 +705,7 @@ export ARM_SUBSCRIPTION_ID="$(az account show --query id --output tsv)" &&
   echo "📍 Subscription: $ARM_SUBSCRIPTION_ID"
 
 # Download the providers, then plan and apply the gateway, the learn MCP server with its tool controls and request
-# rate limit, and the app-first-call key
+# rate limit
 terraform init &&
   terraform plan -out tfplan &&
   terraform apply tfplan &&
@@ -753,7 +725,7 @@ $env:ARM_SUBSCRIPTION_ID = az account show --query id --output tsv
 if ($?) { Write-Host "📍 Subscription: $env:ARM_SUBSCRIPTION_ID" }
 
 # Download the providers, then plan and apply the gateway, the learn MCP server with its tool controls and request
-# rate limit, and the app-first-call key
+# rate limit
 terraform init
 if ($?) { terraform plan -out tfplan }
 if ($?) { terraform apply tfplan }
@@ -765,11 +737,10 @@ The configuration deploys to `eastus2`. For another region, use its name from [F
 regions](../SETUP.md#find-the-available-regions): run `export TF_VAR_location=<region>` (PowerShell:
 `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from the Terraform outputs. The outputs never contain
-the key value, so read it from the gateway straight into a variable, where it never shows on screen or lands in the
-Terraform state.
+Read the variables that the next sections and **Verify** use from the Terraform outputs. Authorize the caller
+on the tool server after deployment. Runtime tokens never enter Terraform state.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -782,10 +753,10 @@ export GATEWAY_ID="$(terraform output -raw ai_gateway_id)"
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" \
-  --query primaryKey --output tsv)"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
 
 # Show the tools that the learn MCP server publishes and blocks, as the generally available API stores them
 echo "🔧 Tool controls on the learn MCP server:"
@@ -808,10 +779,10 @@ $GATEWAY_ID             = terraform output -raw ai_gateway_id
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
 
-# Read the gateway's runtime key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/app-first-call" `
-  --query primaryKey --output tsv
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
 
 # Show the tools that the learn MCP server publishes and blocks, as the generally available API stores them
 Write-Host "🔧 Tool controls on the learn MCP server:"
@@ -825,16 +796,73 @@ if ($?) { Write-Host "📂 Lab folder: $(Get-Location)" }
 </details> <!-- gh -->
 
 > **Checkpoint**
-> `terraform apply` ended with `Apply complete! Resources: 4 added, 0 changed, 0 destroyed.`, and the tool controls
+> `terraform apply` finished successfully, and the tool controls
 > printed `"accessState": "active"`, `"allowList": ["*_search"]`, and `"blockList": ["*code_sample*"]`.
 
-The server already has the request rate limit, 5 calls per 30 seconds for each key, so wait 30 seconds between
+The server already has the request rate limit, 5 calls per 30 seconds for each identity, so wait 30 seconds between
 script runs. The next sections run from the lab's folder, with `-chdir=terraform` for the `terraform` commands.
 
 </details> <!-- gh -->
 <!-- /tracks -->
 
 <!-- steps -->
+
+### Authorize the MCP caller
+
+All tracks use this step after creating the `learn` server. Grant your identity **AI Gateway Tools User** on
+this tool server only. Gateway management permissions do not authorize tool calls. You need Owner, User Access
+Administrator, or Role Based Access Control Administrator to assign the role.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+TOOL_SERVER_ID="${GATEWAY_ID:?Read the gateway ID first}/workspaces/default/toolServers/learn"
+PRINCIPAL_ID="$(az ad signed-in-user show --query id -o tsv)"
+EXISTING_ASSIGNMENT="$(az role assignment list --assignee "$PRINCIPAL_ID" --scope "$TOOL_SERVER_ID" \
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --query '[0].id' -o tsv)"
+if [ -z "$EXISTING_ASSIGNMENT" ]; then
+  LAB05_TOOL_ASSIGNMENT_CREATED="$(az role assignment create --assignee-object-id "$PRINCIPAL_ID" \
+    --assignee-principal-type User --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 \
+    --scope "$TOOL_SERVER_ID" --query id -o tsv)"
+fi
+echo "🔐 Your identity has Tools User on learn"
+# Acquire a delegated gateway token without printing or saving it
+export AI_GATEWAY_TOKEN
+AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" &&
+  echo "🔐 Gateway token acquired, not shown"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+if (-not $? -or -not $GATEWAY_ID) { throw "Gateway lookup failed" }
+$TOOL_SERVER_ID = "$GATEWAY_ID/workspaces/default/toolServers/learn"
+$PRINCIPAL_ID = az ad signed-in-user show --query id -o tsv
+if (-not $? -or -not $PRINCIPAL_ID) { throw "Principal lookup failed" }
+$existing = az role assignment list --assignee $PRINCIPAL_ID --scope $TOOL_SERVER_ID `
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --query '[0].id' -o tsv
+if (-not $?) { throw "Role lookup failed" }
+if (-not $existing) {
+  $LAB05_TOOL_ASSIGNMENT_CREATED = az role assignment create --assignee-object-id $PRINCIPAL_ID `
+    --assignee-principal-type User --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 `
+    --scope $TOOL_SERVER_ID --query id -o tsv
+  if (-not $?) { throw "Runtime role assignment failed" }
+}
+Write-Host "🔐 Your identity has Tools User on learn"
+# Acquire a delegated gateway token without printing or saving it
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if (-not $?) { throw "Gateway token acquisition failed" }
+Write-Host "🔐 Gateway token acquired, not shown"
+```
+</details> <!-- gh -->
+
+Allow a few minutes for a new assignment to take effect. An allowed tool call succeeds after propagation.
+A missing or invalid token returns `401`; an authenticated identity without Tools User on this server gets `403`.
+Rerun token acquisition when a shell token expires. Applications use their own managed identity or service principal,
+the same server-scoped role, and the `https://ai.gateway.azure.com/.default` scope with a refreshing credential.
 
 ### Check the catalog
 
@@ -1251,7 +1279,7 @@ On the **Details** step, under **Policy details**, set:
 | **Renewal period** | **30 seconds**, in place of the default **60 seconds** |
 | **Counter dimensions** | **Identity**, which is selected by default |
 
-The other renewal periods are **60 seconds**, **2 minutes**, and **5 minutes**. **Identity** gives each API key,
+The other renewal periods are **60 seconds**, **2 minutes**, and **5 minutes**. **Identity** gives each Microsoft Entra identity,
 and each Entra caller, its own counter, and **IP address** gives each client address one. If you clear both, all
 callers share one counter. Select **Create**.
 
@@ -1272,11 +1300,23 @@ Policies live inline in the MCP server's `properties.policies` array. `az aigate
 
 The command is the same in Bash and PowerShell.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Read the policies on the learn MCP server, so that you can keep the ones you don't change
 echo "🔐 Policies on the learn MCP server:"
 az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn --query properties.policies
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the policies on the learn MCP server, so that you can keep the ones you don't change
+Write-Host "🔐 Policies on the learn MCP server:"
+az aigateway mcp show -g $RG --gateway-name $GATEWAY -n learn --query properties.policies
+```
+</details> <!-- gh -->
 
 The `mcp show` command prints nothing if the server has never had a policy, and `[]` if you removed its last one.
 
@@ -1353,11 +1393,23 @@ or both. An empty array gives all callers one shared counter.
 `azd up` already added the request rate limit: the template's `policies` array holds one `requestRateLimit` entry
 with `count`, `period`, and `counterKey`. The command is the same in Bash and PowerShell.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Read the policies on the learn MCP server that azd up created, as the generally available API stores them
 echo "🔐 Policies on the learn MCP server:"
 az rest --method get --url "https://management.azure.com$(azd env get-value AI_GATEWAY_ID)/workspaces/default/toolServers/learn?api-version=2026-11-01" --query properties.policies
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the policies on the learn MCP server that azd up created, as the generally available API stores them
+Write-Host "🔐 Policies on the learn MCP server:"
+az rest --method get --url "https://management.azure.com$(azd env get-value AI_GATEWAY_ID)/workspaces/default/toolServers/learn?api-version=2026-11-01" --query properties.policies
+```
+</details> <!-- gh -->
 
 > **Checkpoint**
 > The command prints one policy with `"type": "requestRateLimit"`, `"count": 5`, `"period": "PT30S"`,
@@ -1365,14 +1417,14 @@ az rest --method get --url "https://management.azure.com$(azd env get-value AI_G
 
 ### Change the limit
 
-To count calls per client IP address instead of per key, set `REQUEST_RATE_LIMIT_COUNTER_KEY` to a JSON array and
+To count calls per client IP address instead of per caller identity, set `REQUEST_RATE_LIMIT_COUNTER_KEY` to a JSON array and
 provision again. `REQUEST_RATE_LIMIT` and `REQUEST_RATE_LIMIT_PERIOD` work the same way, and
 `REQUEST_RATE_LIMIT` `0` removes the policy.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Count calls per client IP address instead of per key, in the azd environment
+# Count calls per client IP address instead of per caller identity, in the azd environment
 azd env set REQUEST_RATE_LIMIT_COUNTER_KEY '["ipAddress"]' &&
   echo "📝 REQUEST_RATE_LIMIT_COUNTER_KEY is set to ipAddress"
 
@@ -1385,7 +1437,7 @@ azd provision &&
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Count calls per client IP address instead of per key, in the azd environment
+# Count calls per client IP address instead of per caller identity, in the azd environment
 azd env set REQUEST_RATE_LIMIT_COUNTER_KEY '["ipAddress"]'
 if ($?) { Write-Host "📝 REQUEST_RATE_LIMIT_COUNTER_KEY is set to ipAddress" }
 
@@ -1406,11 +1458,23 @@ Use `'["identity","ipAddress"]'` for both. Set it back to `'["identity"]'` befor
 `terraform apply` already added the request rate limit: the configuration's `policies` array holds one
 `requestRateLimit` entry with `count`, `period`, and `counterKey`. The command is the same in Bash and PowerShell.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Read the policies on the learn MCP server that terraform apply created, as the generally available API stores them
 echo "🔐 Policies on the learn MCP server:"
 az rest --method get --url "https://management.azure.com$GATEWAY_ID/workspaces/default/toolServers/learn?api-version=2026-11-01" --query properties.policies
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Read the policies on the learn MCP server that terraform apply created, as the generally available API stores them
+Write-Host "🔐 Policies on the learn MCP server:"
+az rest --method get --url "https://management.azure.com$GATEWAY_ID/workspaces/default/toolServers/learn?api-version=2026-11-01" --query properties.policies
+```
+</details> <!-- gh -->
 
 > **Checkpoint**
 > The command prints one policy with `"type": "requestRateLimit"`, `"count": 5`, `"period": "PT30S"`,
@@ -1418,14 +1482,14 @@ az rest --method get --url "https://management.azure.com$GATEWAY_ID/workspaces/d
 
 ### Change the limit
 
-To count calls per client IP address instead of per key, pass `counter_key` to `terraform plan` and apply the plan.
+To count calls per client IP address instead of per caller identity, pass `counter_key` to `terraform plan` and apply the plan.
 Only the MCP server changes. `calls_per_period` and `period_seconds` work the same way, and `calls_per_period` `0`
 removes the policy.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Plan the change: count calls per client IP address instead of per key
+# Plan the change: count calls per client IP address instead of per caller identity
 terraform -chdir=terraform plan -var 'counter_key=["ipAddress"]' -out tfplan &&
   echo "📝 The plan updates only the learn MCP server"
 
@@ -1438,7 +1502,7 @@ terraform -chdir=terraform apply tfplan &&
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Plan the change: count calls per client IP address instead of per key
+# Plan the change: count calls per client IP address instead of per caller identity
 terraform -chdir=terraform plan -var 'counter_key=["ipAddress"]' -out tfplan
 if ($?) { Write-Host "📝 The plan updates only the learn MCP server" }
 
@@ -1547,14 +1611,28 @@ still rolling out. Wait a minute and run the burst again.
 Right after the burst, while you're still throttled, send one raw request and look at the status line and
 headers. If it returns `200`, the window has already renewed. Run the burst again, then this command.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Send one raw tools/list request, and show its status line, headers, and body
 echo "🚦 Expect HTTP 429 with a retry-after header:"
 curl -i "${AI_GATEWAY_URL%/}/default/toolservers/learn/mcp" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$headers = @{ Accept = "application/json, text/event-stream"; Authorization = "Bearer $env:AI_GATEWAY_TOKEN" }
+$r = Invoke-WebRequest -Method Post -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/learn/mcp" `
+  -Headers $headers -ContentType "application/json" -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' -SkipHttpErrorCheck
+Write-Host "HTTP $($r.StatusCode), Retry-After: $($r.Headers['Retry-After'])"
+$r.Content
+```
+</details> <!-- gh -->
 
 The status line is `HTTP/2 429`, the headers include `retry-after`, and the body is the same JSON error. The
 `Retry-After` value tells the client how many seconds to wait. Agent frameworks should back
@@ -1580,6 +1658,34 @@ off for that long instead of retrying in a tight loop.
   [Protect tool calls with Agent 365 threat protection](../19-tool-threat-protection/README.md).
 
 ## Clean up
+
+### Remove the access created by this lab
+
+Before deleting resources, remove only the scoped runtime assignments created in this terminal by the authorization
+steps. Existing assignments are kept. If you are continuing to the next lab with this gateway, keep the assignment
+and clear only the token. If you closed the terminal, identify this exercise's new assignments before deleting them;
+do not remove grants that existed before the lab.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+if [ -n "${LAB05_TOOL_ASSIGNMENT_CREATED:-}" ]; then
+  az role assignment delete --ids "$LAB05_TOOL_ASSIGNMENT_CREATED"
+fi
+unset AI_GATEWAY_TOKEN LAB05_TOOL_ASSIGNMENT_CREATED
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+if ($LAB05_TOOL_ASSIGNMENT_CREATED) {
+  az role assignment delete --ids $LAB05_TOOL_ASSIGNMENT_CREATED
+}
+$LAB05_TOOL_ASSIGNMENT_CREATED = $null
+Remove-Item Env:AI_GATEWAY_TOKEN -ErrorAction SilentlyContinue
+```
+</details> <!-- gh -->
 
 A 5-call limit will throttle real agents. Remove it, and open the tool catalog again, before you continue.
 
@@ -1669,18 +1775,32 @@ The command prints `"allowList": null` and `"blockList": null`, and the server l
 ### Delete everything azd created
 
 In the `aigateway/labs/05-mcp-tool-controls` folder, delete the resource group with the gateway, the `learn` MCP
-server, and the key. [`--purge`](../SETUP.md#delete-what-azd-created) also purges soft-deleted resources. It takes
+server, and its scoped role assignment. [`--purge`](../SETUP.md#delete-what-azd-created) also purges soft-deleted resources. It takes
 about two minutes.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Delete everything that azd up created, and purge the soft-deleted resources
 azd down --purge --force &&
   echo "🚮 Everything that azd up created is deleted"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Delete everything that azd up created, and purge the soft-deleted resources
+azd down --purge --force
+if ($?) { Write-Host "🚮 Everything that azd up created is deleted" }
+```
+</details> <!-- gh -->
 
 To keep this gateway for other labs instead, skip `azd down`. Open the catalog and remove the limit:
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Allow all tools, block none, and set the request rate limit to 0, which removes it
 azd env set MCP_ALLOWED_TOOLS '["*"]'
 azd env set MCP_BLOCKED_TOOLS '[]'
@@ -1691,6 +1811,22 @@ azd env set REQUEST_RATE_LIMIT 0 &&
 azd provision &&
   echo "🔌 The learn MCP server publishes every tool, with no request rate limit"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Allow all tools, block none, and set the request rate limit to 0, which removes it
+azd env set MCP_ALLOWED_TOOLS '["*"]'
+azd env set MCP_BLOCKED_TOOLS '[]'
+azd env set REQUEST_RATE_LIMIT 0
+if ($?) { Write-Host "📝 The azd environment allows all tools, blocks none, and has no request rate limit" }
+
+# Provision again, which updates only the learn MCP server
+azd provision
+if ($?) { Write-Host "🔌 The learn MCP server publishes every tool, with no request rate limit" }
+```
+</details> <!-- gh -->
 
 </details> <!-- gh -->
 <!-- track: terraform | Terraform -->
@@ -1699,13 +1835,25 @@ azd provision &&
 ### Delete everything Terraform created
 
 In the `aigateway/labs/05-mcp-tool-controls` folder, delete the resource group with the gateway, the `learn` MCP
-server, and the key. It takes about a minute.
+server, and its scoped role assignment. It takes about a minute.
 
-```bash
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
 # Delete everything that terraform apply created
 terraform -chdir=terraform destroy -auto-approve &&
   echo "🚮 Everything that terraform apply created is deleted"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Delete everything that terraform apply created
+terraform -chdir=terraform destroy -auto-approve
+if ($?) { Write-Host "🚮 Everything that terraform apply created is deleted" }
+```
+</details> <!-- gh -->
 
 To keep this gateway for other labs instead, skip `terraform destroy`. Open the catalog and remove the limit:
 `terraform -chdir=terraform apply -var 'allowed_tools=["*"]' -var 'blocked_tools=[]' -var calls_per_period=0`.
@@ -1713,7 +1861,7 @@ To keep this gateway for other labs instead, skip `terraform destroy`. Open the 
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep the gateway, the `learn` MCP server, and your key from lab 04. The next labs reuse them. `azd down` and
+Keep the gateway and the `learn` MCP server from lab 04. Keep its existing Tools User assignment for the next labs. `azd down` and
 `terraform destroy` don't touch them, because the Bicep + azd and Terraform tracks created their own gateways.
 
 ## Next steps

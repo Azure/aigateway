@@ -33,6 +33,9 @@ param byokModelCapacity int = 100
 @minValue(1000)
 param tokensPerMinute int = 100000
 
+@description('Create the dedicated client key only after a gateway Owner enables key-based access.')
+param createApiKey bool = false
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -51,6 +54,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -68,6 +72,7 @@ module copilot 'copilot-model.bicep' = {
     capacity: byokModelCapacity
     tokensPerMinute: tokensPerMinute
     apiKeyName: 'github-copilot'
+    createApiKey: createApiKey
   }
 }
 

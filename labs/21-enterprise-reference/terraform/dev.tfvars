@@ -9,10 +9,7 @@ tokens_per_minute_per_caller = 20000
 content_safety_severity      = "Medium"
 alias_name                   = "chat"
 
-app_names = [
-  "web-chat",
-  "batch-jobs",
-]
+app_names = []
 
 log_retention_in_days = 30
 

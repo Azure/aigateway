@@ -1,7 +1,7 @@
 // Lab 14 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then lab 13's Application Insights destination, and lab 11's role so
+// model, default alias, and Microsoft Entra runtime access, then lab 13's Application Insights destination, and lab 11's role so
 // that you can call the model with your Microsoft Entra token. azure.yaml then creates lab 13's OpenTelemetry
-// exporter with the token claims in otel-exporter.bicepparam. The runtime API key is never an output.
+// exporter with the token claims in otel-exporter.bicepparam. Callers authenticate with Microsoft Entra ID.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -29,7 +29,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -38,6 +38,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -57,7 +58,7 @@ module monitoring '../../13-monitoring/infra/monitoring.bicep' = {
 // runs lab 13's connect-telemetry.sh, which grants the gateway's identity Monitoring Metrics Publisher on the data
 // collection rule, then deploys otel-exporter.bicep with the claims in otel-exporter.bicepparam.
 
-// Lab 11's role assignment: AI Gateway Models User on the gateway, for the Entra calls.
+// Lab 11's role assignment: AI Gateway Models User on the called alias.
 module roleAssignment '../../11-entra-rbac/infra/role-assignment.bicep' = {
   name: 'aigw-role-assignment'
   scope: rg
@@ -66,7 +67,8 @@ module roleAssignment '../../11-entra-rbac/infra/role-assignment.bicep' = {
     principalId: principalId
     principalType: principalType
     role: 'models'
-    scope: 'gateway'
+    scope: 'alias'
+    scopeName: base.outputs.aliasName
   }
 }
 

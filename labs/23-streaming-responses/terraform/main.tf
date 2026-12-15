@@ -1,6 +1,6 @@
 # Lab 23 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry
-# account, gpt-5-mini alias, and app-first-call key, then the gpt-5-mini-stream alias with a limit of 1,000 tokens
-# per minute for each caller (stream-alias.tf). The key value is never an output.
+# account, gpt-5-mini alias, and asset-scoped caller access, then the gpt-5-mini-stream alias with a limit of 1,000 tokens
+# per minute for each caller (stream-alias.tf). No runtime key is created.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -14,9 +14,10 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and a key.
+# The quick start's module: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and no runtime key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name

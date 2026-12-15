@@ -4,13 +4,18 @@
 # short, which doesn't change which model serves it.
 # Usage: ./infra/route-prompts.sh [alias] [objective]
 #   objective: optional Balanced, Cost, or Quality, sent as a per-request override that the alias must allow.
-# Needs AI_GATEWAY_URL and AI_GATEWAY_API_KEY in the environment, plus curl 7.84 or later and jq.
+# Needs AI_GATEWAY_URL and Azure CLI sign-in in the environment, plus curl 7.84 or later and jq.
 set -euo pipefail
 
 ALIAS="${1:-auto}"
 OBJECTIVE="${2:-}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a gateway runtime API key}"
+gateway_token() {
+  local token
+  token="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || return
+  [ -n "$token" ] || { echo "Azure CLI returned no gateway token." >&2; return 1; }
+  printf '%s' "$token"
+}
 
 PROMPTS="$(cd "$(dirname "$0")" && pwd)/prompts.json"
 URL="${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions"
@@ -34,7 +39,8 @@ while IFS= read -r ITEM; do
 
   # Retries a throttled (429) or busy (503) call after the time the gateway asks for.
   for ATTEMPT in 1 2 3 4 5; do
-    OUT="$(curl -sS "$URL" -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+    TOKEN="$(gateway_token)"
+    OUT="$(curl -sS "$URL" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
       -d "$BODY" -w '\n%{http_code}|%header{retry-after}|%header{x-ms-served-model}')"
     IFS='|' read -r CODE RETRY SERVED <<<"${OUT##*$'\n'}"
     JSON="${OUT%$'\n'*}"

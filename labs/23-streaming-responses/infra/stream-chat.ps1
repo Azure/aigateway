@@ -6,7 +6,7 @@
 # Usage (PowerShell 7.4 or later):
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
 #   $env:AI_GATEWAY_MODEL = "<model-name>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+# Sign in with az login; this script acquires a delegated token.
 #   ./stream-chat.ps1 [-Usage] [-Raw] [-Prompt "Your prompt"]
 #
 #   -Usage  sets stream_options.include_usage to true, so the stream ends with a usage chunk
@@ -19,7 +19,11 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
 if (-not $env:AI_GATEWAY_MODEL) { throw 'Set $env:AI_GATEWAY_MODEL to the callable model alias' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+function Get-GatewayToken {
+  $token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+  if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not acquire a delegated gateway token.' }
+  $token
+}
 
 # reasoning_effort none spends the budget on the reply instead of hidden reasoning, so the first token arrives sooner.
 $body = @{
@@ -34,7 +38,7 @@ if ($Usage) { $body.stream_options = @{ include_usage = $true } }
 $http = [System.Net.Http.HttpClient]::new()
 $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post,
   "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions")
-$request.Headers.Add('Authorization', "Bearer $env:AI_GATEWAY_API_KEY")
+$request.Headers.Add('Authorization', "Bearer $(Get-GatewayToken)")
 $request.Content = [System.Net.Http.StringContent]::new(($body | ConvertTo-Json -Depth 5), [Text.Encoding]::UTF8, 'application/json')
 
 $clock = [Diagnostics.Stopwatch]::StartNew()

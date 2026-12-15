@@ -45,7 +45,7 @@ prereqs:
 
 **Follow along:** 🌐 [Interactive version](https://azure.github.io/aigateway/labs/18-private-networking/) with your own values filled in · 📁 [Lab files](infra/)
 
-**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Prepare the virtual network](#prepare-the-virtual-network) · [Create the gateway with private routing](#create-the-gateway-with-private-routing) · [Give Foundry a private endpoint](#give-foundry-a-private-endpoint) · [Publish a model on the new gateway](#publish-a-model-on-the-new-gateway) · [Turn off public access to Foundry](#turn-off-public-access-to-foundry) · [Remove and add back private routing](#remove-and-add-back-private-routing) · [Reach the gateway through an inbound private endpoint](#reach-the-gateway-through-an-inbound-private-endpoint) · [Turn off the gateway's public network access](#turn-off-the-gateways-public-network-access) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
+**On this page:** [Before you begin](#before-you-begin) · [How it works](#how-it-works) · [Prepare the virtual network](#prepare-the-virtual-network) · [Create the gateway with private routing](#create-the-gateway-with-private-routing) · [Give Foundry a private endpoint](#give-foundry-a-private-endpoint) · [Publish a model on the new gateway](#publish-a-model-on-the-new-gateway) · [Authorize the runtime caller](#authorize-the-runtime-caller) · [Turn off public access to Foundry](#turn-off-public-access-to-foundry) · [Remove and add back private routing](#remove-and-add-back-private-routing) · [Reach the gateway through an inbound private endpoint](#reach-the-gateway-through-an-inbound-private-endpoint) · [Turn off the gateway's public network access](#turn-off-the-gateways-public-network-access) · [Verify](#verify) · [Go further](#go-further) · [Clean up](#clean-up) · [Next steps](#next-steps)
 <!-- gh:end -->
 
 Your security team wants model traffic kept off the public internet wherever the platform allows it. In this lab
@@ -65,7 +65,7 @@ virtual network, and turn off the gateway's public network access, so only priva
 > [Reach the gateway through an inbound private endpoint](#reach-the-gateway-through-an-inbound-private-endpoint):
 > the rest of the lab works without it. Setting the gateway's **Public network access** to **Disabled** is enforced:
 > calls to its public endpoint return `403`, and only clients that use a private endpoint get through. While the
-> frontend is public, protect it with runtime keys or Microsoft Entra ID
+> frontend is public, protect it with Microsoft Entra ID and alias-scoped RBAC
 > ([Issue and rotate runtime API keys](../10-api-keys/README.md),
 > [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md)) and an `ipFilter` policy
 > ([Set gateway-wide policy baselines](../09-gateway-baselines/README.md)).
@@ -146,11 +146,10 @@ export FOUNDRY_ENDPOINT="$(az cognitiveservices account show -g "$FOUNDRY_RG" -n
 echo "🆔 Foundry account: $FOUNDRY_ID"
 echo "🌐 Foundry endpoint: $FOUNDRY_ENDPOINT"
 
-# Name what the lab publishes on the new gateway: a model provider, an alias, and a runtime API key
+# Name what the lab publishes on the new gateway: a model provider, an alias, and asset-scoped runtime authorization
 export PROVIDER="foundry-private"
 export ALIAS="private-chat"
-export KEY_NAME="private-net-lab"
-echo "📝 Provider $PROVIDER, alias $ALIAS, and API key private-net-lab on the new gateway"
+echo "📝 Provider $PROVIDER, alias $ALIAS, and alias-scoped runtime access on the new gateway"
 
 # Create the resource group that holds the new gateway and the network, so that clean-up is one command
 az group create -n "$RG" -l "$LOCATION" -o none &&
@@ -190,11 +189,10 @@ $FOUNDRY_ENDPOINT = az cognitiveservices account show -g $FOUNDRY_RG -n $FOUNDRY
 Write-Host "🆔 Foundry account: $FOUNDRY_ID"
 Write-Host "🌐 Foundry endpoint: $FOUNDRY_ENDPOINT"
 
-# Name what the lab publishes on the new gateway: a model provider, an alias, and a runtime API key
+# Name what the lab publishes on the new gateway: a model provider, an alias, and asset-scoped runtime authorization
 $PROVIDER = "foundry-private"
 $ALIAS    = "private-chat"
-$KEY_NAME = "private-net-lab"
-Write-Host "📝 Provider $PROVIDER, alias $ALIAS, and API key private-net-lab on the new gateway"
+Write-Host "📝 Provider $PROVIDER, alias $ALIAS, and alias-scoped runtime access on the new gateway"
 
 # Create the resource group that holds the new gateway and the network, so that clean-up is one command
 az group create -n $RG -l $LOCATION -o none
@@ -359,22 +357,21 @@ for this lab, the network with the gateway, and the template from
 [Make your first model call](../02-first-model-call/README.md),
 [publish-model.bicep](../02-first-model-call/infra/publish-model.bicep). That last one grants the gateway's
 identity the **Foundry User** role on the Foundry resource, creates the `foundry-private` provider and the
-`gpt-5-mini` model, publishes the `private-chat` alias, and creates the `private-net-lab` runtime key:
+`gpt-5-mini` model, publishes the `private-chat` alias, and creates the the caller's alias-scoped role:
 
 <!-- include: infra/main.bicep -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 93 lines</summary>
+<details><summary>Show all 110 lines</summary>
 
 ```bicep
 // Lab 18 with azd: "azd up" creates the resource group rg-<environment name> with a dedicated Foundry account and
 // gpt-5-mini, a virtual network, a new gateway with private routing through the network's integration subnet, a
-// private endpoint and private DNS for Foundry, and lab 02's provider, model, private-chat alias, and runtime key.
+// private endpoint and private DNS for Foundry, and lab 02's provider, model, and private-chat alias with caller RBAC.
 // Set FOUNDRY_PUBLIC_NETWORK_ACCESS to Disabled and run "azd provision" to turn off Foundry's public access.
 // Set GATEWAY_PRIVATE_ENDPOINT to true and run "azd provision" to add an inbound private endpoint to the gateway,
 // once the subscription has private endpoint access.
-// The key value is never an output.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -395,6 +392,13 @@ param foundryPublicNetworkAccess string = 'Enabled'
 
 @description('Add an inbound private endpoint to the gateway, its private DNS zone, and a client subnet. Needs private endpoint access for the subscription.')
 param gatewayPrivateEndpoint bool = false
+
+@description('Object ID of the caller authorized on private-chat.')
+param principalId string
+
+@description('Type of the runtime caller.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
 
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
@@ -430,7 +434,7 @@ module network 'private-network.bicep' = {
   }
 }
 
-// Lab 02's template: the Foundry User role for the gateway, the provider, the model, the alias, and a runtime key.
+// Lab 02's template: the gateway's Foundry role, provider, model, and alias. Key creation stays disabled.
 module publish '../../02-first-model-call/infra/publish-model.bicep' = {
   name: 'aigw-publish-model'
   scope: rg
@@ -440,8 +444,20 @@ module publish '../../02-first-model-call/infra/publish-model.bicep' = {
     deploymentName: foundry.outputs.deploymentName
     providerName: 'foundry-private'
     aliasName: 'private-chat'
-    apiKeyName: 'private-net-lab'
-    apiKeyDisplayName: 'private-net-lab'
+    createApiKey: false
+  }
+}
+
+module caller '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'private-models-user'
+  scope: rg
+  params: {
+    gatewayName: network.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: publish.outputs.aliasName
   }
 }
 
@@ -452,7 +468,6 @@ output AI_GATEWAY_URL string = network.outputs.gatewayUrl
 output AI_GATEWAY_PROVIDER string = publish.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = publish.outputs.modelName
 output AI_GATEWAY_MODEL string = publish.outputs.aliasName
-output AI_GATEWAY_KEY_NAME string = publish.outputs.apiKeyName
 output AI_GATEWAY_SUBNET_ID string = network.outputs.integrationSubnetId
 output FOUNDRY_ACCOUNT_NAME string = foundry.outputs.accountName
 output FOUNDRY_ACCOUNT_ID string = foundry.outputs.accountId
@@ -859,7 +874,7 @@ variable, which becomes `properties.backend.subnet.id`:
 # Lab 18 with Terraform: creates the resource group rg-<environment_name> with a dedicated Foundry account and
 # gpt-5-mini (foundry.tf), a virtual network (network.tf), a new gateway with private routing through the network's
 # integration subnet, a private endpoint and private DNS for Foundry (foundry-private-endpoint.tf), and lab 02's
-# provider, model, private-chat alias, and runtime key (publish-model.tf).
+# provider, model, private-chat alias, and alias-scoped caller access (publish-model.tf).
 # Pass -var foundry_public_network_access=Disabled to turn off Foundry's public access, and
 # -var gateway_private_endpoint=true to add an inbound private endpoint to the gateway (gateway-private-endpoint.tf).
 # The key value is never an output.
@@ -1095,19 +1110,18 @@ resource "azurerm_private_endpoint" "foundry" {
 `terraform/publish-model.tf` repeats the steps of [Make your first model call](../02-first-model-call/README.md): it
 grants the gateway's identity the **Foundry User** role on the Foundry resource, creates the `foundry-private`
 provider and the `gpt-5-mini` model, publishes the `private-chat` alias, and creates the `private-net-lab` runtime
-key. The key's value is never an output, so it stays out of the Terraform state:
+key. No runtime key is created or stored in Terraform state:
 
 <!-- include: terraform/publish-model.tf -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/publish-model.tf`](terraform/publish-model.tf)
 
-<details><summary>Show all 108 lines</summary>
+<details><summary>Show all 102 lines</summary>
 
 ```tf
 # Lab 02's publishing steps for the lab's Foundry deployment: the Foundry User role for the gateway's managed
 # identity, the foundry-private model provider, the gpt-5-mini backend model with a token limit, the private-chat
-# alias that apps send in the "model" field, and the runtime API key private-net-lab. Read the key's value with
-# az aigateway api-key list-secrets; it's never an output, so it stays out of the Terraform state.
+# alias that apps send in the "model" field, and alias-scoped Entra access for the caller. No runtime key is created.
 locals {
   foundry_user_role_id = "53ca6127-db72-4b80-b1b0-d745d6d5456d"
   workspace_id         = "${module.gateway.gateway_id}/workspaces/default"
@@ -1199,18 +1213,13 @@ resource "azapi_resource" "alias" {
   schema_validation_enabled = false
 }
 
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "private-net-lab"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "private-net-lab"
-    }
-  }
-
-  schema_validation_enabled = false
+resource "azurerm_role_assignment" "runtime_caller" {
+  name                             = uuidv5("url", "${azapi_resource.alias.id}/${coalesce(var.principal_id, data.azapi_client_config.current.object_id)}/a6b68e3d-a1f0-4c60-8678-237c050cf4ea")
+  scope                            = azapi_resource.alias.id
+  role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/a6b68e3d-a1f0-4c60-8678-237c050cf4ea"
+  principal_id                     = coalesce(var.principal_id, data.azapi_client_config.current.object_id)
+  principal_type                   = var.principal_type
+  skip_service_principal_aad_check = var.principal_type == "ServicePrincipal"
 }
 ```
 
@@ -1357,60 +1366,54 @@ from the `FOUNDRY_PUBLIC_NETWORK_ACCESS` azd environment value, with the default
 Bicep has no type definitions yet for `Microsoft.ApiManagement/aigateways`, so the templates silence the `BCP081`
 warnings about it with `#disable-next-line BCP081`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from azd's environment values, and read the key from
+Set the variables that the next sections and **Verify** use from azd's environment values, and acquire a delegated Entra token from
 the gateway so that it never shows on screen:
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Read azd's outputs: the resource group, the gateway, the key's name, Foundry's private endpoint and endpoint,
+# Acquire a delegated runtime token without displaying it.
 # the gateway's runtime URL, the alias, and the Foundry deployment
 export RG="$(azd env get-value AZURE_RESOURCE_GROUP)"
 export GATEWAY="$(azd env get-value AI_GATEWAY_NAME)"
 export GATEWAY_ID="$(azd env get-value AI_GATEWAY_ID)"
-export KEY_NAME="$(azd env get-value AI_GATEWAY_KEY_NAME)"
 export FOUNDRY_PE="$(azd env get-value FOUNDRY_PRIVATE_ENDPOINT_NAME)"
 export FOUNDRY_ENDPOINT="$(azd env get-value FOUNDRY_ENDPOINT)"
 export AI_GATEWAY_URL="$(azd env get-value AI_GATEWAY_URL)"
 export AI_GATEWAY_MODEL="$(azd env get-value AI_GATEWAY_MODEL)"
 export DEPLOYMENT="$(azd env get-value AI_GATEWAY_BACKEND_MODEL)"
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/$KEY_NAME" \
-  --query primaryKey --output tsv)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🔒 Foundry private endpoint: $FOUNDRY_PE"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Read azd's outputs: the resource group, the gateway, the key's name, Foundry's private endpoint and endpoint,
+# Acquire a delegated runtime token without displaying it.
 # the gateway's runtime URL, the alias, and the Foundry deployment
 $RG                     = azd env get-value AZURE_RESOURCE_GROUP
 $GATEWAY                = azd env get-value AI_GATEWAY_NAME
 $GATEWAY_ID             = azd env get-value AI_GATEWAY_ID
-$KEY_NAME               = azd env get-value AI_GATEWAY_KEY_NAME
 $FOUNDRY_PE             = azd env get-value FOUNDRY_PRIVATE_ENDPOINT_NAME
 $FOUNDRY_ENDPOINT       = azd env get-value FOUNDRY_ENDPOINT
 $env:AI_GATEWAY_URL     = azd env get-value AI_GATEWAY_URL
 $env:AI_GATEWAY_MODEL   = azd env get-value AI_GATEWAY_MODEL
 $DEPLOYMENT             = azd env get-value AI_GATEWAY_BACKEND_MODEL
 
-# Read the key from the gateway, so that it never lands in a file or a deployment log
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/$KEY_NAME" `
-  --query primaryKey --output tsv
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🔒 Foundry private endpoint: $FOUNDRY_PE"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 ```
 </details> <!-- gh -->
 
@@ -1472,35 +1475,31 @@ The configuration deploys to `eastus2`. For another region where AI Gateway and 
 available, use its name from [Find the available regions](../SETUP.md#find-the-available-regions): run
 `export TF_VAR_location=<region>` (PowerShell: `$env:TF_VAR_location = "<region>"`) before `terraform plan`.
 
-### Read the outputs and the key
+### Read the outputs
 
-Set the variables that the next sections and **Verify** use from the Terraform outputs, and read the key from the
-gateway, so that it never shows on screen or lands in the Terraform state. Then move back to the lab's folder:
+Set the variables that the next sections and **Verify** use from the Terraform outputs, and acquire a delegated Entra token without displaying it. Then move back to the lab's folder:
 the next sections run Terraform from there, with `-chdir=terraform`.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Read the configuration's outputs: the resource group, the gateway, the key's name, Foundry's private endpoint and
+# Acquire a delegated runtime token without displaying it.
 # endpoint, the gateway's runtime URL, the alias, and the Foundry deployment
 export RG="$(terraform output -raw azure_resource_group)"
 export GATEWAY="$(terraform output -raw ai_gateway_name)"
 export GATEWAY_ID="$(terraform output -raw ai_gateway_id)"
-export KEY_NAME="$(terraform output -raw ai_gateway_key_name)"
 export FOUNDRY_PE="$(terraform output -raw foundry_private_endpoint_name)"
 export FOUNDRY_ENDPOINT="$(terraform output -raw foundry_endpoint)"
 export AI_GATEWAY_URL="$(terraform output -raw ai_gateway_url)"
 export AI_GATEWAY_MODEL="$(terraform output -raw ai_gateway_model)"
 export DEPLOYMENT="$(terraform output -raw ai_gateway_backend_model)"
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/$KEY_NAME" \
-  --query primaryKey --output tsv)"
+# Acquire a delegated runtime token without displaying it.
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 
 echo "📝 Gateway $GATEWAY in $RG"
 echo "🔒 Foundry private endpoint: $FOUNDRY_PE"
 echo "🔖 Model alias: $AI_GATEWAY_MODEL"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
 
 # Move back to the lab's folder
 cd .. && echo "📂 Lab folder: $(pwd)"
@@ -1510,26 +1509,23 @@ cd .. && echo "📂 Lab folder: $(pwd)"
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Read the configuration's outputs: the resource group, the gateway, the key's name, Foundry's private endpoint and
+# Acquire a delegated runtime token without displaying it.
 # endpoint, the gateway's runtime URL, the alias, and the Foundry deployment
 $RG                     = terraform output -raw azure_resource_group
 $GATEWAY                = terraform output -raw ai_gateway_name
 $GATEWAY_ID             = terraform output -raw ai_gateway_id
-$KEY_NAME               = terraform output -raw ai_gateway_key_name
 $FOUNDRY_PE             = terraform output -raw foundry_private_endpoint_name
 $FOUNDRY_ENDPOINT       = terraform output -raw foundry_endpoint
 $env:AI_GATEWAY_URL     = terraform output -raw ai_gateway_url
 $env:AI_GATEWAY_MODEL   = terraform output -raw ai_gateway_model
 $DEPLOYMENT             = terraform output -raw ai_gateway_backend_model
 
-# Read the key from the gateway, so that it never lands in a file or the Terraform state
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets --ids "$GATEWAY_ID/apiKeys/$KEY_NAME" `
-  --query primaryKey --output tsv
+# Acquire a delegated runtime token without displaying it.
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 
 Write-Host "📝 Gateway $GATEWAY in $RG"
 Write-Host "🔒 Foundry private endpoint: $FOUNDRY_PE"
 Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
 
 # Move back to the lab's folder
 Set-Location ..
@@ -1707,7 +1703,7 @@ checkpoint.
 ## Publish a model on the new gateway
 
 The new gateway starts empty. Publish your Foundry deployment on it, as in
-[Make your first model call](../02-first-model-call/README.md), and create a runtime API key. The gateway calls
+[Make your first model call](../02-first-model-call/README.md), and authorize the caller with alias-scoped RBAC. The gateway calls
 Foundry with its own system-assigned managed identity, which needs the **Foundry User** role on the account.
 
 <!-- track: portal | Portal -->
@@ -1722,32 +1718,22 @@ Foundry with its own system-assigned managed identity, which needs the **Foundry
 4. Under **Aliases**, keep **Create an alias for each model** selected, then select **Add models**.
 5. Open the imported model on **Models**, open the **Aliases** tab, and copy the alias exactly as shown.
 
-### Create a runtime API key
+### Acquire a runtime token
 
-Select **Access** › **API keys** › **Create API key**, enter `private-net-lab` in **Key name**, select **Create**,
-and copy the value. Then set both values in your shell without echoing the key:
+Use your Azure CLI sign-in. No runtime key is created.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Set the alias that apps send in the model field
-export AI_GATEWAY_MODEL="<model-name>"    # the alias from the Aliases tab
-echo "🔖 Model alias: $AI_GATEWAY_MODEL"
-
-# Read the key without showing it, and export it for the next commands
-printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && export AI_GATEWAY_API_KEY && echo
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Set the alias that apps send in the model field, and read the key without showing it
-$env:AI_GATEWAY_MODEL   = "<model-name>"  # the alias from the Aliases tab
-$env:AI_GATEWAY_API_KEY = Read-Host "AI Gateway API key" -MaskInput
-Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not acquire a runtime token.' }
 ```
 </details> <!-- gh -->
 
@@ -1842,40 +1828,22 @@ if ($?) { Write-Host "🔖 Alias $ALIAS is ready" }
 
 `az aigateway model-alias set` creates the alias, or updates it if it exists, so you can run the step again.
 
-### Create a runtime API key
+### Acquire a runtime token
 
-`api-key create` returns metadata only. Read the generated value with `list-secrets` straight into a variable, so
-it never appears on screen.
+Use your Azure CLI sign-in. No runtime key is created.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Create a runtime API key for your app
-az aigateway api-key create -g "$RG" --gateway-name "$GATEWAY" -n "$KEY_NAME" -o none &&
-  echo "🔑 API key private-net-lab is ready"
-
-# Read the key straight into a variable, so that it never shows on screen, and set the alias for the next calls
-AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n "$KEY_NAME" \
-  --query primaryKey -o tsv)" && export AI_GATEWAY_API_KEY
-export AI_GATEWAY_MODEL="$ALIAS"
-echo "🔑 Key: in AI_GATEWAY_API_KEY (${#AI_GATEWAY_API_KEY} characters, not shown)"
-echo "🔖 Model alias: $AI_GATEWAY_MODEL"
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Create a runtime API key for your app
-az aigateway api-key create -g $RG --gateway-name $GATEWAY -n $KEY_NAME -o none
-if ($?) { Write-Host "🔑 API key private-net-lab is ready" }
-
-# Read the key straight into a variable, so that it never shows on screen, and set the alias for the next calls
-$env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets -g $RG --gateway-name $GATEWAY -n $KEY_NAME `
-  --query primaryKey -o tsv
-$env:AI_GATEWAY_MODEL   = $ALIAS
-Write-Host "🔑 Key: in AI_GATEWAY_API_KEY ($($env:AI_GATEWAY_API_KEY.Length) characters, not shown)"
-Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not acquire a runtime token.' }
 ```
 </details> <!-- gh -->
 
@@ -1883,12 +1851,12 @@ Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 <!-- track: iac | Bicep + azd -->
 <details><summary><b>🏗️ Bicep + azd</b></summary> <!-- gh -->
 
-### Check the model and the key
+### Check the model and the caller
 
 `azd up` also deployed lab 02's template on the new gateway: the gateway's identity has the **Foundry User** role
 on the lab's Foundry resource, and the gateway has the `foundry-private` provider, the `gpt-5-mini` model, the
-`private-chat` alias, and the `private-net-lab` runtime key. You read the alias and the key into `AI_GATEWAY_MODEL`
-and `AI_GATEWAY_API_KEY` in the previous section. Check where the alias points:
+`private-chat` alias, and the the caller's alias-scoped role. You read the alias and the runtime token into `AI_GATEWAY_MODEL`
+and `AI_GATEWAY_TOKEN` in the previous section. Check where the alias points:
 
 ```bash
 # Show the resource ID of the model that the alias points at
@@ -1903,12 +1871,12 @@ The output ends with `/modelProviders/foundry-private/models/gpt-5-mini`.
 <!-- track: terraform | Terraform -->
 <details><summary><b>🌍 Terraform</b></summary> <!-- gh -->
 
-### Check the model and the key
+### Check the model and the caller
 
 `terraform apply` also created lab 02's resources on the new gateway, from `terraform/publish-model.tf`: the
 gateway's identity has the **Foundry User** role on the lab's Foundry resource, and the gateway has the
-`foundry-private` provider, the `gpt-5-mini` model, the `private-chat` alias, and the `private-net-lab` runtime key.
-You read the alias and the key into `AI_GATEWAY_MODEL` and `AI_GATEWAY_API_KEY` in the previous section. Check where
+`foundry-private` provider, the `gpt-5-mini` model, the `private-chat` alias, and the the caller's alias-scoped role.
+You read the alias and the runtime token into `AI_GATEWAY_MODEL` and `AI_GATEWAY_TOKEN` in the previous section. Check where
 the alias points:
 
 ```bash
@@ -1931,7 +1899,7 @@ The output ends with `/modelProviders/foundry-private/models/gpt-5-mini`.
 > # Call the model through the new gateway, and print only the HTTP status code
 > echo "🔒 Model call through the gateway, which reaches Foundry over the private endpoint:"
 > curl -sS -o /dev/null -w 'HTTP %{http_code}\n' "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
->   -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+>   -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
 >   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly one word: ok\"}],\"max_completion_tokens\":128}"
 > ```
 >
@@ -1943,12 +1911,57 @@ The output ends with `/modelProviders/foundry-private/models/gpt-5-mini`.
 > # Call the model through the new gateway; -SkipHttpErrorCheck returns error responses instead of throwing
 > Write-Host "🔒 Model call through the gateway, which reaches Foundry over the private endpoint:"
 > $r = Invoke-WebRequest -Method Post -Uri "$env:AI_GATEWAY_URL/default/models/openai/v1/chat/completions" `
->   -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+>   -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
 > "HTTP $($r.StatusCode)"
 > ```
 >
 > If the first call returns `401` or `403` from the backend, the role assignment hasn't taken effect yet. Wait a
 > few minutes and try again.
+
+## Authorize the runtime caller
+
+Use Microsoft Entra ID. Grant **AI Gateway Models User on each alias this lab calls**, never a gateway-wide or workspace-wide runtime role.
+Run these commands after publishing the assets. The deployment tracks already grant these roles to their configured
+caller. Creating role assignments requires Owner, User Access Administrator, or Role Based Access Control Administrator.
+
+These commands authorize your interactive Azure CLI user. For an application or managed identity, use its object ID
+with principal type `ServicePrincipal` and request `https://ai.gateway.azure.com/.default` with a refreshing credential.
+The gateway's identity and its backend roles are separate from the caller's runtime roles.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+GATEWAY_ID="$(az aigateway show -g "$RG" -n "$GATEWAY" --query id -o tsv)"
+CALLER_ID="$(az ad signed-in-user show --query id -o tsv)"
+for alias in "$AI_GATEWAY_MODEL"; do
+  az role assignment create --assignee-object-id "$CALLER_ID" --assignee-principal-type User \
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$alias" -o none
+done
+export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+$GATEWAY_ID = az aigateway show -g $RG -n $GATEWAY --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the gateway ID.' }
+$CALLER_ID = az ad signed-in-user show --query id -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not read your user object ID.' }
+foreach ($aliasName in @($env:AI_GATEWAY_MODEL)) {
+  az role assignment create --assignee-object-id $CALLER_ID --assignee-principal-type User `
+    --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$aliasName" -o none
+  if ($LASTEXITCODE -ne 0) { throw 'Runtime role assignment failed.' }
+}
+$env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0) { throw 'Could not acquire a runtime token.' }
+```
+</details> <!-- gh -->
+
+A valid token without a role on the requested asset returns `403`. Allow time for a new assignment to propagate,
+then repeat the lab's allowed call and expect `200`. An unauthenticated call returns `401`; it does not test RBAC.
+Do not delete or broaden pre-existing assignments to make a test pass. SDK samples refresh tokens automatically.
+For raw commands, acquire a new token before repeating them after token expiry. Never print the token.
 
 ## Turn off public access to Foundry
 
@@ -2166,7 +2179,7 @@ echo "🔒 Routing of gateway ${GATEWAY}: $(az aigateway network show -g "$RG" -
 # Call the model through the gateway, and print the response and the HTTP status code
 echo "🚦 Model call through the gateway:"
 curl -sS -w '\nHTTP %{http_code}\n' "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly one word: ok\"}],\"max_completion_tokens\":128}"
 ```
 </details> <!-- gh -->
@@ -2187,7 +2200,7 @@ $body = @{ model = $env:AI_GATEWAY_MODEL; max_completion_tokens = 128
 # Call the model through the gateway; -SkipHttpErrorCheck returns error responses instead of throwing
 Write-Host "🚦 Model call through the gateway:"
 $r = Invoke-WebRequest -Method Post -Uri "$env:AI_GATEWAY_URL/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
 $r.Content; "HTTP $($r.StatusCode)"
 ```
 </details> <!-- gh -->
@@ -2769,7 +2782,7 @@ echo "🌐 Gateway host: $GATEWAY_HOST"
 cd ~/aigateway/labs/18-private-networking &&
   az deployment group create -g "$RG" -n private-client -f infra/private-client.bicep \
     -p subnetId="$CLIENT_SUBNET_ID" gatewayHostName="$GATEWAY_HOST" model="$AI_GATEWAY_MODEL" \
-    apiKey="$AI_GATEWAY_API_KEY" -o none &&
+    gatewayName="$GATEWAY" -o none &&
   echo "🚀 Test client aci-private-client ran in snet-clients"
 
 # Show what the test client printed
@@ -2792,7 +2805,7 @@ Write-Host "🌐 Gateway host: $GATEWAY_HOST"
 Set-Location ~/aigateway/labs/18-private-networking
 az deployment group create -g $RG -n private-client -f infra/private-client.bicep `
   -p subnetId=$CLIENT_SUBNET_ID gatewayHostName=$GATEWAY_HOST model=$env:AI_GATEWAY_MODEL `
-  apiKey=$env:AI_GATEWAY_API_KEY -o none
+  gatewayName=$GATEWAY -o none
 if ($?) { Write-Host "🚀 Test client aci-private-client ran in snet-clients" }
 
 # Show what the test client printed
@@ -2812,14 +2825,14 @@ HTTP 200 from 10.20.1.5
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/private-client.bicep`](infra/private-client.bicep)
 
-<details><summary>Show all 83 lines</summary>
+<details><summary>Show all 119 lines</summary>
 
 ```bicep
 // A throwaway client inside the virtual network, to test the gateway's inbound private endpoint: an Azure Container
 // Instances container group in a subnet delegated to Microsoft.ContainerInstance/containerGroups. It resolves the
 // gateway's host name, calls the model alias once through the gateway, prints the IP it reached and the HTTP status,
 // and stops. Run it again with "az container start", and read its output with "az container logs".
-// The API key is a secure environment variable: it never shows in the deployment or in the container's properties.
+// The client uses its own managed identity, authorized only on the requested alias.
 // Every track of lab 18 deploys it with "az deployment group create". Container Instances bills only while it runs.
 
 @description('Name of the container group.')
@@ -2837,26 +2850,62 @@ param gatewayHostName string
 @description('Model alias to call.')
 param model string
 
-@description('Runtime API key of the gateway.')
-@secure()
-param apiKey string
+@description('Name of the gateway in this resource group.')
+param gatewayName string
 
 @description('Tags applied to the container group.')
 param tags object = {}
 
 // Resolve the host, then call the alias and print the HTTP status and the IP that answered.
 var probe = '''
+set -euo pipefail
 echo "DNS: $(getent hosts "$AI_GATEWAY_HOST")"
-curl -sS -o /dev/null -w 'HTTP %{http_code} from %{remote_ip}\n' \
-  "https://$AI_GATEWAY_HOST/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
-  -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly one word: ok\"}],\"max_completion_tokens\":128}"
+az login --identity --client-id "$AZURE_CLIENT_ID" --allow-no-subscriptions --output none
+for attempt in $(seq 1 15); do
+  token="$(az account get-access-token --scope https://ai.gateway.azure.com/.default --query accessToken -o tsv)"
+  result="$(curl -sS -o /dev/null -w '%{http_code} from %{remote_ip}' \
+    "https://$AI_GATEWAY_HOST/default/models/openai/v1/chat/completions" \
+    -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly one word: ok\"}],\"max_completion_tokens\":128}")"
+  echo "HTTP $result"
+  case "$result" in
+    200\ *) exit 0 ;;
+    403\ *) if [ "$attempt" -lt 15 ]; then sleep 10; continue; fi ;;
+  esac
+  echo "Private model probe failed." >&2
+  exit 1
+done
 '''
+
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${name}-identity'
+  location: location
+  tags: tags
+}
+
+module caller '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: '${name}-models-user'
+  params: {
+    gatewayName: gatewayName
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    role: 'models'
+    scope: 'alias'
+    scopeName: model
+  }
+}
 
 resource client 'Microsoft.ContainerInstance/containerGroups@2023-05-01' = {
   name: name
   location: location
   tags: tags
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${identity.id}': {}
+    }
+  }
+  dependsOn: [ caller ]
   properties: {
     osType: 'Linux'
     restartPolicy: 'Never'
@@ -2881,8 +2930,8 @@ resource client 'Microsoft.ContainerInstance/containerGroups@2023-05-01' = {
               value: model
             }
             {
-              name: 'AI_GATEWAY_API_KEY'
-              secureValue: apiKey
+              name: 'AZURE_CLIENT_ID'
+              value: identity.properties.clientId
             }
           ]
           resources: {
@@ -3102,7 +3151,7 @@ network, such as the test client.
 # Call the model through the gateway, and print only the HTTP status code
 echo "🔒 Model call through the gateway, with Foundry's public access off:"
 curl -sS -o /dev/null -w 'HTTP %{http_code}\n' "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly one word: ok\"}],\"max_completion_tokens\":128}"
 ```
 </details> <!-- gh -->
@@ -3117,7 +3166,7 @@ $body = @{ model = $env:AI_GATEWAY_MODEL; max_completion_tokens = 128
 # Call the model through the gateway; -SkipHttpErrorCheck returns error responses instead of throwing
 Write-Host "🔒 Model call through the gateway, with Foundry's public access off:"
 $r = Invoke-WebRequest -Method Post -Uri "$env:AI_GATEWAY_URL/default/models/openai/v1/chat/completions" `
-  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
+  -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body -SkipHttpErrorCheck
 "HTTP $($r.StatusCode)"
 ```
 </details> <!-- gh -->
@@ -3348,7 +3397,7 @@ terraform destroy -auto-approve &&
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep the gateway, model, and key from the earlier labs. The next labs reuse them. `azd down` and
+Keep the gateway and model from the earlier labs. The next labs reuse them. `azd down` and
 `terraform destroy` don't touch them, because the Bicep + azd and Terraform tracks created their own gateway and
 Foundry resource.
 

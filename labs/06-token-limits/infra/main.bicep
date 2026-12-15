@@ -1,6 +1,5 @@
 // Lab 06 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then a second alias for the same model with its own token limit.
-// The runtime API key is never an output.
+// model, default alias, and Microsoft Entra runtime access, then a second alias for the same model with its own token limit.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -24,6 +23,12 @@ param period string = 'minute'
 @allowed([ 'identity', 'ipAddress' ])
 param counterKey array = [ 'identity' ]
 
+@description('Object ID of the runtime caller. azd supplies AZURE_PRINCIPAL_ID.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -33,7 +38,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -42,6 +47,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -66,3 +72,17 @@ output AI_GATEWAY_PROVIDER string = base.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = base.outputs.modelName
 output AI_GATEWAY_MODEL string = limitedAlias.outputs.aliasName
 output FOUNDRY_ACCOUNT_NAME string = base.outputs.foundryName
+
+module runtimeRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'aigw-runtime-role'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: limitedAlias.outputs.aliasName
+  }
+}
+output AI_GATEWAY_ROLE_ASSIGNMENT_ID string = runtimeRole.outputs.roleAssignmentId

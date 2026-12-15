@@ -18,7 +18,7 @@ Every team that ships AI hits the same questions.
 
 5
 00:00:14.060 --> 00:00:16.780
-Which models may we call, with which keys?
+Which models may our identities call?
 
 6
 00:00:16.780 --> 00:00:18.460
@@ -54,7 +54,7 @@ Now follow one request.
 
 14
 00:00:42.201 --> 00:00:45.081
-The gateway checks the caller's key or Entra token,
+The gateway checks the caller's Microsoft Entra token,
 
 15
 00:00:45.081 --> 00:00:49.001
@@ -126,7 +126,7 @@ Access decides who can call.
 
 32
 00:01:52.471 --> 00:01:57.911
-Use Microsoft Entra ID roles, which we recommend, or API keys like this one.
+Use Microsoft Entra ID with a runtime role scoped to the alias or tool server.
 
 33
 00:01:57.911 --> 00:02:01.911

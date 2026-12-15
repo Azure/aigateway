@@ -1,7 +1,7 @@
 # Lab 12 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then your user-assigned identity with Foundry User on the Foundry account
+# default alias, then your user-assigned identity with Foundry User on the Foundry account.
 # (backend-identity.tf). Set use_user_assigned_identity to true to point the Foundry provider at the identity
-# (model-provider.tf). The runtime API key is never an output.
+# (model-provider.tf). Callers use Microsoft Entra ID with access granted on the model alias.
 #
 # The quick start's module declares the gateway with only its system-assigned identity, and the gateway keeps only
 # the identities that its identity block lists. So this lab declares the module's resources itself, with a gateway
@@ -127,21 +127,6 @@ resource "azapi_resource" "alias" {
           resourceId = azapi_resource.model.id
         },
       ]
-    }
-  }
-
-  schema_validation_enabled = false
-}
-
-# The app-first-call key. Read its value with az aigateway api-key list-secrets.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = azapi_resource.gateway.id
-
-  body = {
-    properties = {
-      displayName = "app-first-call"
     }
   }
 

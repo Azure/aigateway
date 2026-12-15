@@ -1,6 +1,6 @@
 // Lab 30 with azd: "azd up" registers the decision service in Microsoft Entra ID, creates the resource group
 // rg-<environment name>, a gateway with lab 01's template, the decision service (hook.bicep), then the learn MCP
-// server with the agent hooks policy and the runtime API key app-first-call. azd then deploys the function code from
+// server with the agent hooks policy and server-scoped caller RBAC. azd then deploys the function code from
 // infra/hook. The runtime API key is never an output.
 targetScope = 'subscription'
 
@@ -19,6 +19,13 @@ param hookMode string = 'failClosed'
 
 @description('Comma-separated tool name patterns that the decision service denies. azd reads it from HOOK_BLOCKED_TOOLS.')
 param blockedTools string = '*code_sample*'
+
+@description('Object ID of the runtime caller.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Type of the runtime caller.')
+param principalType string = 'User'
 
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
@@ -67,12 +74,13 @@ module toolServer 'guarded-tool-server.bicep' = {
   name: 'aigw-guarded-tool-server'
   scope: rg
   params: {
+    principalType: principalType
+    principalId: principalId
     gatewayName: gateway.outputs.gatewayName
     serverName: 'learn'
     hookUrl: hook.outputs.hookUrl
     hookAudience: registration.outputs.audience
     hookMode: hookMode
-    apiKeyName: 'app-first-call'
   }
 }
 

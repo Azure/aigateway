@@ -4,6 +4,22 @@ variable "environment_name" {
   default     = "aigw-lab17-tf"
 }
 
+variable "principal_id" {
+  description = "Object ID of the runtime caller. Defaults to the current Terraform identity."
+  type        = string
+  default     = null
+}
+
+variable "principal_type" {
+  description = "Type of the runtime caller."
+  type        = string
+  default     = "User"
+  validation {
+    condition     = contains(["User", "Group", "ServicePrincipal"], var.principal_type)
+    error_message = "Use User, Group, or ServicePrincipal."
+  }
+}
+
 variable "location" {
   description = "Region for the gateway. Pick one where AI Gateway is available."
   type        = string

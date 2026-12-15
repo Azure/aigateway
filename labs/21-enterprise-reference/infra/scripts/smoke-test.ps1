@@ -1,18 +1,17 @@
 # Post-deployment smoke test for the enterprise reference gateway. It proves the two runtime paths work end to end:
-#   1. Model: a chat completion through the alias with an app's runtime API key (gateway -> managed identity -> Foundry).
+# Runtime callers use Microsoft Entra ID with asset-scoped roles.
 #   2. Tools: the MCP handshake and tools/list on the federated Microsoft Learn MCP server.
-# It reads the gateway host name and the key with the aigateway CLI extension, and it never prints the key.
-# In GitHub Actions the key is also masked in the log. Requires PowerShell 7 or later and Azure CLI with the
+# Runtime callers use Microsoft Entra ID with asset-scoped roles.
+# Runtime callers use Microsoft Entra ID with asset-scoped roles.
 # aigateway extension.
 #
 # Usage:
 #   $env:RG = "<gateway-resource-group>"; $env:GATEWAY = "<gateway-name>"
-#   ./smoke-test.ps1 [-Alias chat] [-KeyName web-chat] [-Server learn]
+#   ./smoke-test.ps1 [-Alias chat] [-Server learn]
 #
 # Exits 0 when both checks pass, 1 otherwise.
 param(
   [string]$Alias = 'chat',
-  [string]$KeyName = 'web-chat',
   [string]$Server = 'learn'
 )
 $ErrorActionPreference = 'Stop'
@@ -26,10 +25,16 @@ if ($LASTEXITCODE -ne 0) {
 $gatewayHost = az aigateway show -g $env:RG -n $env:GATEWAY --query properties.frontend.defaultHostname -o tsv
 if (-not $gatewayHost) { Write-Error "Couldn't read the host name of gateway '$($env:GATEWAY)'."; exit 1 }
 $runtimeUrl = "https://$gatewayHost"
-$apiKey = az aigateway api-key list-secrets -g $env:RG --gateway-name $env:GATEWAY -n $KeyName `
-  --query primaryKey -o tsv
-if (-not $apiKey) { Write-Error "Couldn't read the secret of API key '$KeyName'."; exit 1 }
-if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::add-mask::$apiKey" }
+function Get-GatewayToken {
+  $accountType = az account show --query user.type -o tsv
+  if ($LASTEXITCODE -ne 0) { throw 'Could not identify the Azure CLI principal type.' }
+  $scope = if ($accountType -eq 'servicePrincipal') {
+    'https://ai.gateway.azure.com/.default'
+  } else { 'https://ai.gateway.azure.com/Data.All' }
+  $token = az account get-access-token --scope $scope --query accessToken -o tsv
+  if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not acquire a gateway token.' }
+  $token
+}
 
 Write-Host "Gateway: $runtimeUrl"
 
@@ -47,7 +52,7 @@ $chatBody = @{
 $chat = $null
 foreach ($attempt in 1..15) {
   try {
-    $chat = Invoke-WebRequest -Method Post -Uri $chatUrl -Headers @{ Authorization = "Bearer $apiKey" } `
+    $chat = Invoke-WebRequest -Method Post -Uri $chatUrl -Headers @{ Authorization = "Bearer $(Get-GatewayToken)" } `
       -ContentType 'application/json' -Body $chatBody -TimeoutSec 60 -SkipHttpErrorCheck
   } catch { $chat = $null }
   if ($chat -and $chat.StatusCode -ge 200 -and $chat.StatusCode -le 299) { break }
@@ -67,10 +72,11 @@ Write-Host ("Model  : HTTP {0}, model={1}, reply={2}, total_tokens={3}" -f $chat
 
 # 2. MCP route: initialize -> notifications/initialized -> tools/list (Streamable HTTP).
 $uri = "$($runtimeUrl.TrimEnd('/'))/default/toolservers/$Server/mcp"
-$headers = @{ Authorization = "Bearer $apiKey"; Accept = 'application/json, text/event-stream' }
+$headers = @{ Accept = 'application/json, text/event-stream' }
 
 # Sends one JSON-RPC message and returns the raw HTTP response. Prints the gateway's answer and stops on non-2xx.
 function Send-Mcp([hashtable]$Message, [string]$Step) {
+  $headers.Authorization = "Bearer $(Get-GatewayToken)"
   $r = Invoke-WebRequest -Method Post -Uri $uri -Headers $headers -ContentType 'application/json' `
     -Body ($Message | ConvertTo-Json -Depth 10 -Compress) -TimeoutSec 60 -SkipHttpErrorCheck
   if ($r.StatusCode -lt 200 -or $r.StatusCode -gt 299) {
@@ -113,4 +119,8 @@ if ($tools.Count -lt 1) { Write-Host 'Tools  : FAILED, tools/list returned no to
 Write-Host "Tools  : HTTP $($listResponse.StatusCode), $($tools.Count) tools on $Server"
 $tools | ForEach-Object { Write-Host "         $($_.name)" }
 
+$denied = Invoke-WebRequest -Method Post -Uri $chatUrl -ContentType 'application/json' `
+  -Body $chatBody -TimeoutSec 60 -SkipHttpErrorCheck
+if ($denied.StatusCode -ne 401) { throw "Unauthenticated call: expected 401, got $($denied.StatusCode)." }
+Write-Host 'Unauthenticated call: denied with HTTP 401.'
 Write-Host 'Smoke test passed.'

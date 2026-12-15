@@ -5,7 +5,7 @@
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
 #   export AI_GATEWAY_MODEL="<model-name>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 #   ./call-model.sh ["Your prompt"]
 # Requires curl and jq.
 set -euo pipefail
@@ -13,14 +13,14 @@ set -euo pipefail
 PROMPT="${1:-Write a one-sentence status update.}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
 : "${AI_GATEWAY_MODEL:?Set AI_GATEWAY_MODEL to the callable model alias}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+: "${AI_GATEWAY_TOKEN:?Set AI_GATEWAY_TOKEN to a gateway-audience Microsoft Entra token}"
 
 BASE="${AI_GATEWAY_URL%/}/default/models/openai/v1"
 
 call() {
   local label="$1" path="$2" body="$3" filter="$4" out status reply
   out=$(curl -sS -w '\n%{http_code}' "$BASE$path" \
-    -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$body")
+    -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" -d "$body")
   status="${out##*$'\n'}"
   reply="${out%$'\n'*}"
   if [[ "$status" == 2* ]]; then

@@ -1,5 +1,11 @@
 # The settings of an environment. dev.tfvars and prod.tfvars set the ones that differ, like main.bicepparam and
 # prod.bicepparam do for Bicep; the rest keep these defaults.
+variable "smoke_principal_id" {
+  description = "Deployment service principal object ID. Grants access only to the smoke-test alias and MCP server."
+  type        = string
+  default     = ""
+}
+
 variable "environment_name" {
   description = "Environment name, for example aigw-dev-tf. Names the resource groups rg-<environment_name>-gateway and rg-<environment_name>-foundrymodels, and seeds the unique resource names."
   type        = string
@@ -116,9 +122,19 @@ variable "alias_name" {
 }
 
 variable "app_names" {
-  description = "Apps that get their own runtime API key. Each key is named after the app."
+  description = "Optional key-client exercise only. Requires Owner enablement first. Leave empty for Entra callers."
   type        = list(string)
-  default     = ["web-chat", "batch-jobs"]
+  default     = []
+}
+
+variable "principal_type" {
+  description = "Type of the optional developer principal."
+  type        = string
+  default     = "User"
+  validation {
+    condition     = contains(["User", "Group", "ServicePrincipal"], var.principal_type)
+    error_message = "Use User, Group, or ServicePrincipal."
+  }
 }
 
 variable "model_users" {

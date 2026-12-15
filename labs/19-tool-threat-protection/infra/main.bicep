@@ -1,6 +1,6 @@
 // Lab 19 with azd: "azd up" creates the resource group rg-<environment name>, a gateway with lab 01's template, then
 // the learn MCP server, the AI Gateway Tools User role on it for the signed-in user, and the runtime API key
-// app-first-call. The tool threat protection stages are off until you turn them on and run "azd provision".
+// asset-scoped caller access. The tool threat protection stages are off until you turn them on and run "azd provision".
 // The runtime API key is never an output.
 targetScope = 'subscription'
 
@@ -21,6 +21,10 @@ param postInvocation bool = false
 
 @description('Object ID of the user who calls the tools. azd sets AZURE_PRINCIPAL_ID to the signed-in user.')
 param principalId string = ''
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Type of the runtime caller.')
+param principalType string = 'User'
 
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
@@ -46,12 +50,12 @@ module toolServer 'protected-tool-server.bicep' = {
   name: 'aigw-protected-tool-server'
   scope: rg
   params: {
+    principalType: principalType
     gatewayName: gateway.outputs.gatewayName
     serverName: 'learn'
     preInvocation: preInvocation
     postInvocation: postInvocation
     principalId: principalId
-    apiKeyName: 'app-first-call'
   }
 }
 

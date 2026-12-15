@@ -67,7 +67,13 @@ resource "azapi_resource" "copilot_alias" {
 }
 
 # The key that GitHub Copilot sends. Read its value with az aigateway api-key list-secrets.
+moved {
+  from = azapi_resource.copilot_key
+  to   = azapi_resource.copilot_key[0]
+}
+
 resource "azapi_resource" "copilot_key" {
+  count     = var.create_api_key ? 1 : 0
   type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
   name      = "github-copilot"
   parent_id = module.base.gateway_id

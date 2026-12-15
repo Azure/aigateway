@@ -1,6 +1,6 @@
 # Publishes the Foundry deployment through the gateway: a Foundry model provider that signs in with the gateway's
 # managed identity, the deployment as a backend model with a per-caller token limit, an alias that apps send in
-# the "model" field, and a runtime API key for the first app. Read the key with az aigateway api-key list-secrets.
+# the "model" field. Callers use Microsoft Entra ID and alias-scoped RBAC.
 locals {
   workspace_id = "${module.gateway.gateway_id}/workspaces/default"
 }
@@ -81,6 +81,7 @@ resource "azapi_resource" "alias" {
 }
 
 resource "azapi_resource" "api_key" {
+  count     = var.create_api_key ? 1 : 0
   type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
   name      = "app-first-call"
   parent_id = module.gateway.gateway_id
@@ -92,4 +93,9 @@ resource "azapi_resource" "api_key" {
   }
 
   schema_validation_enabled = false
+}
+
+moved {
+  from = azapi_resource.api_key
+  to   = azapi_resource.api_key[0]
 }

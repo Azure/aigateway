@@ -8,8 +8,10 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = (az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)
 #   ./generate-traffic.ps1 -Model <model-name> [-Requests 10] [-ToolServer learn]
+# The caller needs Models User on the alias and Tools User on the optional tool server.
+# Acquire a fresh delegated token before each run; never print or save it.
 param(
   [Parameter(Mandatory = $true)][string]$Model,
   [int]$Requests = 10,
@@ -17,10 +19,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a gateway-audience Microsoft Entra token' }
 
 $base = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default"
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" }
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" }
 $prompts = @(
   'Summarize what an AI gateway does in one sentence.',
   'List three reasons to apply policies in front of model calls.',

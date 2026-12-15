@@ -1,6 +1,6 @@
 # Lab 31 with Terraform: creates the resource group rg-<environment_name> and a gateway with lab 01's module, then
 # publishes TypeSafe's Jev decision model (jev-decisions.tf): a Custom provider, the jev-latest model, the
-# ticket-triage alias with a request rate limit, and the app-ticket-triage key. No Foundry account is needed. The
+# ticket-triage alias with a request rate limit and alias-scoped caller RBAC. No Foundry account is needed. The
 # TypeSafe key comes from the ephemeral variable jev_api_key, so it never lands in the plan, the state, or an output.
 data "azapi_client_config" "current" {}
 

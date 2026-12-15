@@ -1,6 +1,6 @@
 # The higher-quality model, deployed in the quick start's Foundry account next to gpt-5-mini and registered as a
 # second backend model under the quick start's provider. The gateway's Foundry User role on the account already
-# covers it. The portal's Foundry import names gpt-5.5 as gpt-5-5, so every track of the lab uses that name.
+# covers it. The portal's Foundry import names gpt-6-sol as gpt-6-sol, so every track of the lab uses that name.
 resource "azurerm_cognitive_deployment" "large" {
   name                 = var.large_model_name
   cognitive_account_id = module.base.foundry_id

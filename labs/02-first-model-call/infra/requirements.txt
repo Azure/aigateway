@@ -1,1 +1,2 @@
-openai>=1.66.0,<4
+azure-identity>=1.17.0
+openai>=1.106.0,<4

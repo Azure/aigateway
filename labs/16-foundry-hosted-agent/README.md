@@ -10,7 +10,7 @@ illustration: diagrams/hosted-agent.svg
 tags: [Foundry Hosted Agents, azd, Microsoft Agent Framework, MCP, Microsoft Learn, Microsoft Entra ID, Agent ID, Foundry toolbox, token limits, Python]
 objectives:
   - Call the gateway without keys, with the agent's Entra Agent ID for models and the project's managed identity for tools
-  - Give each identity the AI Gateway User role, in the portal or with the Azure CLI
+  - Give each identity only the alias-scoped Models User or server-scoped Tools User role it needs
   - Run the agent locally with azd, then deploy it to Foundry Hosted Agents
   - Cap the agent's tokens with a gateway policy, without changing its code
 prereqs:
@@ -33,7 +33,7 @@ prereqs:
 **You'll learn to**
 
 - Call the gateway without keys, with the agent's Entra Agent ID for models and the project's managed identity for tools
-- Give each identity the AI Gateway User role, in the portal or with the Azure CLI
+- Give each identity only the alias-scoped Models User or server-scoped Tools User role it needs
 - Run the agent locally with azd, then deploy it to Foundry Hosted Agents
 - Cap the agent's tokens with a gateway policy, without changing its code
 
@@ -97,8 +97,9 @@ The agent has two outbound paths. Both end at AI Gateway, and neither uses a key
   project's managed identity for the audience `https://ai.gateway.azure.com`. The agent never holds a credential
   for the MCP server.
 
-Three identities call the gateway, and each one needs the **AI Gateway User** role, which lets it invoke models and
-call MCP tools:
+Three identities call the gateway. Grant **AI Gateway Models User** on the model alias to the agent and your local
+caller, and **AI Gateway Tools User** on the `learn` MCP server to the Foundry project. Do not grant a runtime role
+on the gateway or the default workspace.
 
 | Identity | Shown in **Access** › **Entra ID** as | Calls | Exists |
 |---|---|---|---|
@@ -113,7 +114,8 @@ created its identity.
 |---|---|---|
 | Model alias | Your alias from lab 02, in `AI_GATEWAY_MODEL` | AI Gateway |
 | MCP server | `learn`, at `/default/toolservers/learn/mcp` | AI Gateway |
-| Role | **AI Gateway User**, `caad7a21-134e-43f4-a550-c5ffc17e051c`, on the gateway | AI Gateway |
+| Model role | **AI Gateway Models User**, `a6b68e3d-a1f0-4c60-8678-237c050cf4ea`, on the model alias | AI Gateway |
+| Tool role | **AI Gateway Tools User**, `dce03f8d-857f-4e40-a90d-67770fa6ecd2`, on the `learn` MCP server | AI Gateway |
 | Foundry resource and project | In resource group `rg-<env>`; the project is named after the azd environment | Foundry, created by azd |
 | Connection and toolbox | `gateway-mcp` and `gateway-tools` | Foundry, created by azd |
 | Hosted agent | `gateway-agent` | Foundry, created by azd |
@@ -315,7 +317,7 @@ SUCCESS: Your application was provisioned in Azure in 1 minute 22 seconds.
 ## Give the project and yourself access
 
 The project's managed identity calls the MCP endpoint for the toolbox, and you call the model endpoint when you run
-the agent locally. Grant both **AI Gateway User** on the gateway, with the track you picked.
+the agent locally. Give the project access only to `learn`, and give yourself access only to the model alias.
 
 <!-- track: portal | Portal -->
 <details open><summary><b>🖥️ Portal</b></summary> <!-- gh -->
@@ -331,22 +333,22 @@ echo "👤 Your object ID: $(az ad signed-in-user show --query id -o tsv)"
 echo "🏭 Foundry project: $(azd env get-value AZURE_AI_ACCOUNT_NAME)/$(azd env get-value AZURE_AI_PROJECT_NAME)"
 ```
 
-### Select both identities
+### Select the project identity
 
 1. In the [AI Gateway portal](https://ai.gateway.azure.com), open your gateway and select
    **Access** › **Entra ID** › **Add role assignment**.
-2. On **Select identities**, in **Search by name, email, or object ID**, enter your object ID and check your
-   account.
-3. Open the **Managed identities** tab. In **Search managed identities**, enter the project's name, and check
-   `<account>/<project>`, a **System-assigned managed identity**. The wizard keeps both selections: it shows
-   **2 selected**. Select **Next**.
+2. On **Select identities**, open the **Managed identities** tab. In **Search managed identities**, enter the
+   project's name, and check `<account>/<project>`, a **System-assigned managed identity**. Select **Next**.
 
 ### Choose access and scope
 
 1. On **Choose access**, select **Invoke gateway assets only**, then **Next**.
-2. On **Choose scope**, select **All models and tools**, then **Next**.
-3. On **Review**, **Role assignments to create** lists both identities with the role **AI Gateway User** and the
-   scope **All assets**. Select **Assign**.
+2. On **Choose scope**, select **Specific assets**, then select only the `learn` MCP server under **Resources**.
+   Select **Next**.
+3. On **Review**, **Role assignments to create** lists **AI Gateway Tools User** on `learn`. Select **Assign**.
+4. Repeat the wizard for your account: on **Select identities**, use **Search by name, email, or object ID** to
+   select your object ID. Choose **Invoke gateway assets only**, then **Specific assets** and only your model alias.
+   Review **AI Gateway Models User** on that alias, then select **Assign**.
 
 </details> <!-- gh -->
 <!-- track: cli | Azure CLI -->
@@ -364,13 +366,13 @@ MY_OBJECT_ID="$(az ad signed-in-user show --query id -o tsv)"
 echo "🏭 Project identity: $PROJECT_PRINCIPAL_ID"
 echo "👤 Your object ID: $MY_OBJECT_ID"
 
-# Grant both AI Gateway User on the gateway: the project calls the MCP endpoint, and you call the model locally
+# Grant both asset-scoped runtime access: the project calls the MCP endpoint, and you call the model locally
 az role assignment create --assignee-object-id "$PROJECT_PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-  --role caad7a21-134e-43f4-a550-c5ffc17e051c --scope "$GATEWAY_ID" -o none &&
-  echo "🔐 The Foundry project has AI Gateway User on $GATEWAY"
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --scope "$GATEWAY_ID/workspaces/default/toolServers/learn" -o none &&
+  echo "🔐 The Foundry project has asset-scoped runtime access on $GATEWAY"
 az role assignment create --assignee-object-id "$MY_OBJECT_ID" --assignee-principal-type User \
-  --role caad7a21-134e-43f4-a550-c5ffc17e051c --scope "$GATEWAY_ID" -o none &&
-  echo "🔐 You have AI Gateway User on $GATEWAY"
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" -o none &&
+  echo "🔐 You have asset-scoped runtime access on $GATEWAY"
 ```
 </details> <!-- gh -->
 
@@ -384,25 +386,25 @@ $MY_OBJECT_ID = az ad signed-in-user show --query id -o tsv
 Write-Host "🏭 Project identity: $PROJECT_PRINCIPAL_ID"
 Write-Host "👤 Your object ID: $MY_OBJECT_ID"
 
-# Grant both AI Gateway User on the gateway: the project calls the MCP endpoint, and you call the model locally
+# Grant both asset-scoped runtime access: the project calls the MCP endpoint, and you call the model locally
 az role assignment create --assignee-object-id $PROJECT_PRINCIPAL_ID --assignee-principal-type ServicePrincipal `
-  --role caad7a21-134e-43f4-a550-c5ffc17e051c --scope $GATEWAY_ID -o none
-if ($?) { Write-Host "🔐 The Foundry project has AI Gateway User on $GATEWAY" }
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --scope "$GATEWAY_ID/workspaces/default/toolServers/learn" -o none
+if ($?) { Write-Host "🔐 The Foundry project has asset-scoped runtime access on $GATEWAY" }
 az role assignment create --assignee-object-id $MY_OBJECT_ID --assignee-principal-type User `
-  --role caad7a21-134e-43f4-a550-c5ffc17e051c --scope $GATEWAY_ID -o none
-if ($?) { Write-Host "🔐 You have AI Gateway User on $GATEWAY" }
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL" -o none
+if ($?) { Write-Host "🔐 You have asset-scoped runtime access on $GATEWAY" }
 ```
 </details> <!-- gh -->
 
-If you already have **AI Gateway User** on the gateway, for example from the quick start, the second command
-succeeds without a change.
+If you already have **AI Gateway Models User** on this exact alias, for example from the quick start, skip
+your own assignment. The project's **AI Gateway Tools User** grant is separate.
 
 </details> <!-- gh -->
 <!-- /tracks -->
 
 > **Checkpoint**
-> **Access** › **Entra ID** lists your account and `<account>/projects/<project>` with the role **AI Gateway User**,
-> and **Models** and **MCP servers** under **Access**.
+> **Access** › **Entra ID** lists your account with **AI Gateway Models User** on the model alias and
+> `<account>/projects/<project>` with **AI Gateway Tools User** on `learn`.
 
 ## Read the agent
 
@@ -414,7 +416,8 @@ credential = DefaultAzureCredential(
     exclude_managed_identity_credential=not os.environ.get("FOUNDRY_HOSTING_ENVIRONMENT"),
 )
 
-get_gateway_token = get_bearer_token_provider(credential, AI_GATEWAY_SCOPE)
+gateway_credential = credential if os.environ.get("FOUNDRY_HOSTING_ENVIRONMENT") else DelegatedGatewayCredential()
+get_gateway_token = get_bearer_token_provider(gateway_credential, AI_GATEWAY_SCOPE)
 
 async def gateway_token() -> str:
     return get_gateway_token()
@@ -429,7 +432,10 @@ tools = FoundryToolbox(credential, timeout=60)
 ```
 
 - `DefaultAzureCredential` signs in as the agent's identity in Foundry, which sets `FOUNDRY_HOSTING_ENVIRONMENT` in
-  the agent's container. Locally, it skips the managed identity probe and uses your Azure CLI or azd sign-in.
+  the agent's container. The hosted gateway model client requests the app-only `.default` scope.
+- Locally, `DelegatedGatewayCredential` explicitly runs `az account get-access-token --scope
+  https://ai.gateway.azure.com/Data.All`. `AzureCliCredential` converts its input to `--resource`, so it cannot
+  request this delegated scope. The token provider caches the token and refreshes it before expiry.
 - The OpenAI SDK calls `gateway_token` before each request and sends the result as `Authorization: Bearer`, so the
   token refreshes on its own.
 - `FoundryToolbox` reads the toolbox's endpoint from `TOOLBOX_ENDPOINT`, and signs in to Foundry with the same
@@ -450,7 +456,7 @@ server already keeps the conversation history.
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/src/gateway-agent/main.py`](infra/src/gateway-agent/main.py)
 
-<details><summary>Show all 99 lines</summary>
+<details><summary>Show all 128 lines</summary>
 
 ```py
 """A Foundry hosted agent whose model calls and MCP tool calls both go through AI Gateway, without keys.
@@ -466,12 +472,16 @@ To run it without azd, copy .env.example to .env, install requirements.txt in a 
 `python main.py`.
 """
 
+import json
 import os
+import shutil
+import subprocess
 
 import mcp
 from agent_framework import Agent
 from agent_framework.openai import OpenAIChatClient
 from agent_framework_foundry_hosting import FoundryToolbox, ResponsesHostServer
+from azure.core.credentials import AccessToken
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from dotenv import load_dotenv
 
@@ -495,7 +505,31 @@ class HandshakeClient(mcp.Client):
 mcp.Client = HandshakeClient
 
 # The token scope for AI Gateway's runtime endpoints
-AI_GATEWAY_SCOPE = "https://ai.gateway.azure.com/.default"
+AI_GATEWAY_SCOPE = (
+    "https://ai.gateway.azure.com/.default"
+    if os.environ.get("FOUNDRY_HOSTING_ENVIRONMENT")
+    else "https://ai.gateway.azure.com/Data.All"
+)
+
+
+class DelegatedGatewayCredential:
+    """Request Data.All explicitly instead of AzureCliCredential's resource translation."""
+
+    def get_token(self, *scopes: str, **_: object) -> AccessToken:
+        if scopes != ("https://ai.gateway.azure.com/Data.All",):
+            raise ValueError("The local gateway credential requires the delegated Data.All scope.")
+        executable = shutil.which("az") or shutil.which("az.cmd")
+        if not executable:
+            raise RuntimeError("Azure CLI is required for the local gateway credential.")
+        result = subprocess.run(
+            [executable, "account", "get-access-token", "--scope", scopes[0], "-o", "json"],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        token = json.loads(result.stdout)
+        if not token["accessToken"]:
+            raise RuntimeError("Azure CLI returned no gateway token.")
+        return AccessToken(token["accessToken"], int(token["expires_on"]))
+
 
 INSTRUCTIONS = """
 You answer questions about Microsoft and Azure technologies.
@@ -524,7 +558,8 @@ credential = DefaultAzureCredential(
 def create_agent() -> Agent:
     gateway_url = required("AI_GATEWAY_URL").rstrip("/")
     model = required("AI_GATEWAY_MODEL")
-    get_gateway_token = get_bearer_token_provider(credential, AI_GATEWAY_SCOPE)
+    gateway_credential = credential if os.environ.get("FOUNDRY_HOSTING_ENVIRONMENT") else DelegatedGatewayCredential()
+    get_gateway_token = get_bearer_token_provider(gateway_credential, AI_GATEWAY_SCOPE)
 
     async def gateway_token() -> str:
         return get_gateway_token()
@@ -612,7 +647,7 @@ echo "🤖 Agent identity: $(azd env get-value AGENT_GATEWAY_AGENT_INSTANCE_IDEN
 2. On **Select identities**, in **Search by name, email, or object ID**, enter the agent's object ID. Check
    `<account>-<project>-gateway-agent-AgentIdentity`, a **Service principal**, and select **Next**.
 3. On **Choose access**, select **Invoke gateway assets only**, then **Next**.
-4. On **Choose scope**, select **All models and tools**, then **Next**.
+4. On **Choose scope**, select **Specific assets**, select only your model alias under **Resources**, then **Next**.
 5. On **Review**, select **Assign**.
 
 </details> <!-- gh -->
@@ -628,10 +663,10 @@ echo "🤖 Agent identity: $(azd env get-value AGENT_GATEWAY_AGENT_INSTANCE_IDEN
 AGENT_PRINCIPAL_ID="$(azd env get-value AGENT_GATEWAY_AGENT_INSTANCE_IDENTITY_PRINCIPAL_ID)"
 echo "🤖 Agent identity: $AGENT_PRINCIPAL_ID"
 
-# Grant the agent AI Gateway User on the gateway, so that it can call the model
+# Grant the agent asset-scoped runtime access, so that it can call the model
 az role assignment create --assignee-object-id "$AGENT_PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-  --role caad7a21-134e-43f4-a550-c5ffc17e051c --scope "$GATEWAY_ID" -o none &&
-  echo "🔐 The agent has AI Gateway User on $GATEWAY"
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" -o none &&
+  echo "🔐 The agent has asset-scoped runtime access on $GATEWAY"
 ```
 </details> <!-- gh -->
 
@@ -642,10 +677,10 @@ az role assignment create --assignee-object-id "$AGENT_PRINCIPAL_ID" --assignee-
 $AGENT_PRINCIPAL_ID = azd env get-value AGENT_GATEWAY_AGENT_INSTANCE_IDENTITY_PRINCIPAL_ID
 Write-Host "🤖 Agent identity: $AGENT_PRINCIPAL_ID"
 
-# Grant the agent AI Gateway User on the gateway, so that it can call the model
+# Grant the agent asset-scoped runtime access, so that it can call the model
 az role assignment create --assignee-object-id $AGENT_PRINCIPAL_ID --assignee-principal-type ServicePrincipal `
-  --role caad7a21-134e-43f4-a550-c5ffc17e051c --scope $GATEWAY_ID -o none
-if ($?) { Write-Host "🔐 The agent has AI Gateway User on $GATEWAY" }
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$GATEWAY_ID/workspaces/default/aliases/$env:AI_GATEWAY_MODEL" -o none
+if ($?) { Write-Host "🔐 The agent has asset-scoped runtime access on $GATEWAY" }
 ```
 </details> <!-- gh -->
 
@@ -655,8 +690,8 @@ if ($?) { Write-Host "🔐 The agent has AI Gateway User on $GATEWAY" }
 The role takes a couple of minutes to apply. Run the agent locally in the meantime.
 
 > **Checkpoint**
-> **Access** › **Entra ID** lists three identities with **AI Gateway User**: you, the project, and
-> `<account>-<project>-gateway-agent-AgentIdentity`.
+> **Access** › **Entra ID** lists you and `<account>-<project>-gateway-agent-AgentIdentity` with
+> **AI Gateway Models User** on the model alias. The project has **AI Gateway Tools User** on `learn`.
 
 ## Run the agent locally
 
@@ -952,17 +987,18 @@ it had. When the alias has no policies left, the update prints no policies, only
 > - `azd ai agent invoke --local` and `azd ai agent invoke` both return an answer with a Microsoft Learn URL.
 > - The Foundry project has no model deployments and the azd environment holds no gateway key, yet the agent
 >   answers: its model and tool calls go through the gateway with Microsoft Entra tokens.
-> - **Access** › **Entra ID** lists the agent's identity, the project, and you with **AI Gateway User**.
+> - **Access** › **Entra ID** shows Models User on the model alias for you and the agent, and Tools User on `learn`
+>   for the project. None of these runtime grants covers the workspace.
 > - With the token limit in place, the agent got `429` from the gateway without any code change.
 
 ## Go further
 
-- **Narrow the roles.** AI Gateway User covers models and tools. The agent's identity only calls the model, and the
-  project's managed identity only calls the MCP server, so assign them **AI Gateway Models User** and **AI Gateway
-  Tools User** instead: in the wizard, pick **All models** or **All tools** as the scope. Running locally, you need
-  both. [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md) scopes roles further, to one alias
-  or MCP server.
-- **Use an API key where Entra isn't an option.** Create a key in **Access** › **API keys**, and send it as the
+- **Review inherited access.** Keep Models User scoped to the agent's alias and Tools User scoped to the project's
+  MCP server. Remove older, broader runtime grants when no application needs them. Use
+  [lab 11's allowed and denied calls](../11-entra-rbac/README.md) to check the boundary.
+- **Use an API key where Entra isn't an option.** A gateway **Owner** must first enable key-based access and
+  acknowledge the risks, as in [lab 10](../10-api-keys/README.md#key-based-access-prerequisite). Then create a key
+  in **Access** › **API keys**, and send it as the
   SDK's API key, which the SDK sends as `Authorization: Bearer <key>`. MCP clients send the same header. Don't add an
   `api-key` header as well: the gateway rejects a request that has both with `400` and "Specify either an API key or
   an Authorization header, not both".
@@ -1040,7 +1076,7 @@ foreach ($id in @($AGENT_PRINCIPAL_ID, $PROJECT_PRINCIPAL_ID)) {
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Keep your own **AI Gateway User** role if you continue with other labs.
+Keep your own alias-scoped **AI Gateway Models User** role if you continue with other labs using this model.
 [Go keyless with Microsoft Entra ID and RBAC](../11-entra-rbac/README.md#clean-up) shows how to remove it.
 
 ### Delete the Foundry resources

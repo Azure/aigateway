@@ -27,7 +27,7 @@ output "ai_gateway_model" {
 }
 
 output "ai_gateway_key_name" {
-  value = azapi_resource.copilot_key.name
+  value = var.create_api_key ? azapi_resource.copilot_key[0].name : ""
 }
 
 output "ai_gateway_model_endpoint" {

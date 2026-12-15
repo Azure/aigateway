@@ -5,20 +5,21 @@
 #   user   = AI Gateway User        (models and tools)
 #   models = AI Gateway Models User (models only)
 #   tools  = AI Gateway Tools User  (tools only)
-# Scope defaults to workspace: all assets, the default workspace. PrincipalId defaults to the signed-in user.
+# Scope defaults to the alias in AI_GATEWAY_MODEL. PrincipalId defaults to the signed-in user.
 #
 # Requires $RG and $GATEWAY (or -ResourceGroup and -GatewayName), the Azure CLI with the aigateway extension, and
 # permission to create role assignments (Owner, User Access Administrator, or Role Based Access Control
 # Administrator). Contributor isn't enough.
 param(
   [Parameter(Mandatory)][ValidateSet('user', 'models', 'tools')][string]$Role,
-  [string]$Scope = 'workspace',
+  [string]$Scope = "alias:$env:AI_GATEWAY_MODEL",
   [string]$PrincipalId,
   [ValidateSet('User', 'Group', 'ServicePrincipal')][string]$PrincipalType = 'User',
   [string]$ResourceGroup = $RG,
   [string]$GatewayName = $GATEWAY
 )
 $ErrorActionPreference = 'Stop'
+if ($Scope -eq "alias:") { throw "Set AI_GATEWAY_MODEL or pass an explicit scope." }
 if (-not $ResourceGroup -or -not $GatewayName) { throw 'Set $RG and $GATEWAY, or pass -ResourceGroup and -GatewayName.' }
 
 $roles = @{

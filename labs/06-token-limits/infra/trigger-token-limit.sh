@@ -5,14 +5,14 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   export AI_GATEWAY_TOKEN="<delegated-token>"      # refresh before expiry; never commit
 #   ./trigger-token-limit.sh <model-name> [requests]
 set -euo pipefail
 
 MODEL="${1:?Pass the callable model alias as the first argument}"
 REQUESTS="${2:-8}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+: "${AI_GATEWAY_TOKEN:?Set AI_GATEWAY_TOKEN to a Microsoft Entra token for https://ai.gateway.azure.com/Data.All}"
 
 URL="${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions"
 # reasoning_effort none spends the budget on the reply instead of hidden reasoning, so token counts stay predictable.
@@ -26,7 +26,7 @@ printf '%-8s %-7s %-12s %-12s %s\n' "Request" "Status" "Retry-After" "Tokens use
 for i in $(seq 1 "$REQUESTS"); do
   headers=$(mktemp)
   response=$(curl -sS -D "$headers" -o - "$URL" \
-    -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$BODY")
+    -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" -d "$BODY")
   status=$(awk 'toupper($1) ~ /^HTTP/ {code=$2} END {print code}' "$headers")
   backend=$(awk -F': ' 'tolower($1)=="x-ratelimit-remaining-tokens" {gsub("\r","",$2); print $2}' "$headers")
   retry=$(awk -F': ' 'tolower($1)=="retry-after" {gsub("\r","",$2); print $2}' "$headers")

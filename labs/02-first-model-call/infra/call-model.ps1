@@ -4,7 +4,7 @@
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
 #   $env:AI_GATEWAY_MODEL = "<model-name>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 #   ./call-model.ps1 [-Prompt "Your prompt"]
 param(
   [string]$Prompt = 'Write a one-sentence status update.'
@@ -12,10 +12,10 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
 if (-not $env:AI_GATEWAY_MODEL) { throw 'Set $env:AI_GATEWAY_MODEL to the callable model alias' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a gateway-audience Microsoft Entra token' }
 
 $base = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1"
-$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" }
+$headers = @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" }
 
 function Invoke-Model([string]$Path, [hashtable]$Body) {
   Invoke-WebRequest -Method Post -Uri "$base$Path" -Headers $headers -ContentType 'application/json' `

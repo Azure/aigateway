@@ -13,6 +13,12 @@
     },
     "blockedTools": {
       "value": "${HOOK_BLOCKED_TOOLS=*code_sample*}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

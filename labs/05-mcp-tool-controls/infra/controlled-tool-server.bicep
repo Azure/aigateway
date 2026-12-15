@@ -1,6 +1,6 @@
 // Declares the learn MCP server of lab 04, with its learn and docs backends, plus lab 05's tool controls: the tools
 // it publishes (allowList), the tools it refuses to run (blockList), whether clients can reach it (accessState), and a
-// request rate limit for each caller. It also creates a runtime API key for the MCP clients. The key is never an output.
+// request rate limit for each caller.
 // A deployment sends a PUT, which replaces the whole MCP server, so keep this template as its only source of truth.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
@@ -39,9 +39,6 @@ param periodSeconds int = 30
 param counterKey array = [
   'identity'
 ]
-
-@description('Runtime API key to create for the MCP clients.')
-param apiKeyName string = 'app-first-call'
 
 var learnUrl = 'https://learn.microsoft.com/api/mcp'
 
@@ -99,15 +96,6 @@ resource toolServer 'Microsoft.ApiManagement/aigateways/workspaces/toolServers@2
       }
     ]
     policies: callsPerPeriod > 0 ? [ rateLimit ] : []
-  }
-}
-
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: apiKeyName
-  properties: {
-    displayName: apiKeyName
   }
 }
 

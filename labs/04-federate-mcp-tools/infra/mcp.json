@@ -2,8 +2,8 @@
   "inputs": [
     {
       "type": "promptString",
-      "id": "aigw-key",
-      "description": "AI Gateway runtime key (Access > API keys)",
+      "id": "aigw-token",
+      "description": "Short-lived Entra token: az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv",
       "password": true
     }
   ],
@@ -12,7 +12,7 @@
       "type": "http",
       "url": "<gateway-url>/default/toolservers/learn/mcp",
       "headers": {
-        "Authorization": "Bearer ${input:aigw-key}"
+        "Authorization": "Bearer ${input:aigw-token}"
       }
     }
   }

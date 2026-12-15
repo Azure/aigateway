@@ -9,15 +9,17 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
 #   ./generate-traffic.sh <model-name> [requests] [tool-server]
+# The caller needs Models User on the alias and Tools User on the optional tool server.
+# Acquire a fresh delegated token before each run; never print or save it.
 set -euo pipefail
 
 MODEL="${1:?Pass the callable model alias as the first argument}"
 REQUESTS="${2:-10}"
 TOOL_SERVER="${3:-}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+: "${AI_GATEWAY_TOKEN:?Set AI_GATEWAY_TOKEN to a gateway-audience Microsoft Entra token}"
 
 BASE="${AI_GATEWAY_URL%/}/default"
 PROMPTS=(
@@ -31,7 +33,7 @@ chat() { # <model> <role> <prompt>: prints the HTTP status
   local body
   body=$(printf '{"model":"%s","messages":[{"role":"%s","content":"%s"}]}' "$1" "$2" "$3")
   curl -sS -o /dev/null -w '%{http_code}' "$BASE/models/openai/v1/chat/completions" \
-    -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$body"
+    -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" -d "$body"
 }
 
 row() { printf '%-8s %-34s %-12s %s\n' "$@"; }
@@ -47,7 +49,7 @@ row "fail-2" "$MODEL" "$(chat "$MODEL" robot "robot isn't a valid role.")" "400,
 if [ -n "$TOOL_SERVER" ]; then
   # learn_microsoft_docs_fetch requires a url argument, so the tool runs and reports an error
   out=$(curl -sS -w '\n%{http_code}' "$BASE/toolservers/$TOOL_SERVER/mcp" \
-    -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
     -H "Accept: application/json, text/event-stream" -H "MCP-Protocol-Version: 2025-06-18" \
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"learn_microsoft_docs_fetch","arguments":{}}}')
   status="${out##*$'\n'}"
