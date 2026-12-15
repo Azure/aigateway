@@ -876,7 +876,8 @@ Write-Host "🔐 Anonymous call to the SharePoint MCP server: HTTP $($anonymous.
 
 Register the SharePoint MCP server on the gateway under the namespace `sharepoint`, with lab 34's on-behalf-of
 backend: the gateway signs in as the token exchange app with the gateway identity's **client** ID, and asks for
-`https://apihub.azure.com/Runtime.All`. Pass the whole backend as JSON with `--endpoints`. Then give yourself
+`https://apihub.azure.com/Runtime.All`. As in lab 34, pass the whole backend as JSON with `--endpoints`: the
+`az aigateway` extension 1.0.0b36 has no flags for the token exchange. Then give yourself
 **AI Gateway Tools User** on the server. The agent's model runs in Foundry, so this lab needs no
 **AI Gateway Models User**.
 

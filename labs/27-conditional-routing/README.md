@@ -99,10 +99,6 @@ export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --quer
 echo "🆔 Gateway: $GATEWAY_ID"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Build the management URL of the gateway's default workspace, and the API version, for the az rest calls
-export WS="https://management.azure.com$GATEWAY_ID/workspaces/default"
-export API="api-version=2026-11-01"
-
 # Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
 export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n app-first-call \
   --query primaryKey -o tsv)"
@@ -138,10 +134,6 @@ $FOUNDRY_ID = az cognitiveservices account show -g $FOUNDRY_RG -n $FOUNDRY_ACCOU
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🆔 Gateway: $GATEWAY_ID"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
-
-# Build the management URL of the gateway's default workspace, and the API version, for the az rest calls
-$WS  = "https://management.azure.com$GATEWAY_ID/workspaces/default"
-$API = "api-version=2026-11-01"
 
 # Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
 $env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets -g $RG --gateway-name $GATEWAY -n app-first-call `
@@ -226,7 +218,8 @@ the request fails before it reaches a provider.
 Conditions and session keys are [CEL](https://ai.gateway.azure.com/docs/cel) expressions over the request.
 `request.headers` maps each header name, in lowercase, to a list of values, so read the first value with `[0]`.
 Other roots include `authorization.key.resource.name` (the runtime key's name) and `authorization.jwt.claims`.
-Over the API, in Bicep, and in Terraform, wrap each expression in `@cel('…')`. The portal adds the wrapper for you.
+In the Azure CLI, over the API, in Bicep, and in Terraform, wrap each expression in `@cel('…')`. The portal adds the
+wrapper for you.
 
 Three habits keep expressions safe:
 
@@ -347,11 +340,11 @@ if ($?) { Write-Host "✨ Model $RESEARCH is published through $PROVIDER" }
 
 ### Create the chat alias with a condition
 
-The `az aigateway model-alias` commands have no options yet for backend conditions, session affinity, or the
-routing order, so this step sends the whole alias to the management API with `az rest`, at API version
-`2026-11-01`. A `PUT` creates the alias or replaces all of it. `az aigateway model-alias show` prints all of these
-settings, but don't change this alias with `model-alias set` or `update --backend-model`: they replace the backend
-models without their conditions.
+`az aigateway model-alias set` creates the alias, or changes only the options that you pass when the alias
+exists. Each `--backend-model` adds a backend model with its `resource-id`, `priority`, `weight`, and an optional
+`when` condition, and `--selection-order` sets the routing order. These options need the `aigateway` extension
+1.0.0b36 or later. Later `set` and `update` commands keep a backend model's condition when you pass the model
+again without `when`.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -360,18 +353,14 @@ models without their conditions.
 export MODELS="$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models"
 export RESEARCH_WHEN="@cel('x-workload' in request.headers && request.headers['x-workload'][0] == 'research')"
 
-# Build the alias: the research model at priority 0 with the condition, gpt-5-mini at priority 1 for everything else
-BODY="$(jq -cn --arg general "$MODELS/$GENERAL" --arg research "$MODELS/$RESEARCH" --arg when "$RESEARCH_WHEN" '
-  {properties: {
-    description: "Research requests go to the larger model",
-    backendModels: [
-      {resourceId: $research, priority: 0, weight: 1, when: $when},
-      {resourceId: $general, priority: 1, weight: 1}],
-    selectionOrder: ["priority"]}}')"
-
-# Create or replace the alias, then print its routing
+# Create or update the alias: the research model at priority 0 with the condition, gpt-5-mini at priority 1 for
+# everything else, and priority as the only routing stage. Then print its routing
 echo "🔖 Alias $ALIAS routes to:"
-az rest --method put --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$ROUTES"
+az aigateway model-alias set -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" \
+  --description "Research requests go to the larger model" \
+  --backend-model resource-id="$MODELS/$RESEARCH" priority=0 weight=1 when="$RESEARCH_WHEN" \
+  --backend-model resource-id="$MODELS/$GENERAL" priority=1 weight=1 \
+  --selection-order priority | jq -r "$ROUTES"
 ```
 </details> <!-- gh -->
 
@@ -382,19 +371,14 @@ az rest --method put --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$RO
 $MODELS        = "$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models"
 $RESEARCH_WHEN = "@cel('x-workload' in request.headers && request.headers['x-workload'][0] == 'research')"
 
-# Build the alias: the research model at priority 0 with the condition, gpt-5-mini at priority 1 for everything else
-# Write it to a file, which --body reads with the @ prefix, so that its quotes reach az intact
-@{ properties = @{
-    description    = "Research requests go to the larger model"
-    backendModels  = @(
-      @{ resourceId = "$MODELS/$RESEARCH"; priority = 0; weight = 1; when = $RESEARCH_WHEN },
-      @{ resourceId = "$MODELS/$GENERAL"; priority = 1; weight = 1 })
-    selectionOrder = @("priority") } } | ConvertTo-Json -Depth 10 -Compress | Set-Content -Path alias.json
-
-# Create or replace the alias, print its routing, and delete the file
+# Create or update the alias: the research model at priority 0 with the condition, gpt-5-mini at priority 1 for
+# everything else, and priority as the only routing stage. Then print its routing
 Write-Host "🔖 Alias $ALIAS routes to:"
-Show-Routes (az rest --method put --url "$WS/aliases/${ALIAS}?$API" --body '@alias.json' | ConvertFrom-Json)
-Remove-Item alias.json
+Show-Routes (az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $ALIAS `
+  --description "Research requests go to the larger model" `
+  --backend-model resource-id="$MODELS/$RESEARCH" priority=0 weight=1 when="$RESEARCH_WHEN" `
+  --backend-model resource-id="$MODELS/$GENERAL" priority=1 weight=1 `
+  --selection-order priority | ConvertFrom-Json)
 ```
 </details> <!-- gh -->
 
@@ -1322,8 +1306,9 @@ conversation stays on one model.
 
 ### Add session affinity
 
-Replace the alias: both models at priority `0` without a condition, the session key, and the routing order with
-session affinity first.
+Change the alias: both models at priority `0`, the session key, and the routing order with session affinity first.
+`when=null` removes the condition from `gpt-6.1-sol`. Without it, `set` keeps the condition that the model already
+has.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1331,19 +1316,14 @@ session affinity first.
 # Build the session key: the first session-id header value, or an empty string, which means no affinity
 export SESSION_KEY="@cel('session-id' in request.headers ? request.headers['session-id'][0] : '')"
 
-# Build the alias: both models at priority 0 and weight 1, and session affinity before priority
-BODY="$(jq -cn --arg general "$MODELS/$GENERAL" --arg research "$MODELS/$RESEARCH" --arg key "$SESSION_KEY" '
-  {properties: {
-    description: "Keep each session on one backend",
-    backendModels: [
-      {resourceId: $general, priority: 0, weight: 1},
-      {resourceId: $research, priority: 0, weight: 1}],
-    selectionOrder: ["sessionBackendPreference", "priority"],
-    sessionBackendPreference: {key: $key}}}')"
-
-# Replace the alias, then print its routing
+# Change the alias: both models at priority 0 and weight 1 without a condition, and session affinity before
+# priority. Then print its routing
 echo "🔖 Alias $ALIAS routes to:"
-az rest --method put --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$ROUTES"
+az aigateway model-alias set -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" \
+  --description "Keep each session on one backend" \
+  --backend-model resource-id="$MODELS/$GENERAL" priority=0 weight=1 \
+  --backend-model resource-id="$MODELS/$RESEARCH" priority=0 weight=1 when=null \
+  --selection-order sessionBackendPreference priority --session-key "$SESSION_KEY" | jq -r "$ROUTES"
 ```
 </details> <!-- gh -->
 
@@ -1353,19 +1333,14 @@ az rest --method put --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$RO
 # Build the session key: the first session-id header value, or an empty string, which means no affinity
 $SESSION_KEY = "@cel('session-id' in request.headers ? request.headers['session-id'][0] : '')"
 
-# Build the alias: both models at priority 0 and weight 1, and session affinity before priority
-@{ properties = @{
-    description              = "Keep each session on one backend"
-    backendModels            = @(
-      @{ resourceId = "$MODELS/$GENERAL"; priority = 0; weight = 1 },
-      @{ resourceId = "$MODELS/$RESEARCH"; priority = 0; weight = 1 })
-    selectionOrder           = @("sessionBackendPreference", "priority")
-    sessionBackendPreference = @{ key = $SESSION_KEY } } } | ConvertTo-Json -Depth 10 -Compress | Set-Content -Path alias.json
-
-# Replace the alias, print its routing, and delete the file
+# Change the alias: both models at priority 0 and weight 1 without a condition, and session affinity before
+# priority. Then print its routing
 Write-Host "🔖 Alias $ALIAS routes to:"
-Show-Routes (az rest --method put --url "$WS/aliases/${ALIAS}?$API" --body '@alias.json' | ConvertFrom-Json)
-Remove-Item alias.json
+Show-Routes (az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $ALIAS `
+  --description "Keep each session on one backend" `
+  --backend-model resource-id="$MODELS/$GENERAL" priority=0 weight=1 `
+  --backend-model resource-id="$MODELS/$RESEARCH" priority=0 weight=1 when=null `
+  --selection-order sessionBackendPreference priority --session-key $SESSION_KEY | ConvertFrom-Json)
 ```
 </details> <!-- gh -->
 

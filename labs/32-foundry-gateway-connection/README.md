@@ -445,9 +445,10 @@ if ($?) { Write-Host "🔐 Project $PROJECT can call the gateway's models" }
 
 ### Describe the connection
 
-`az cognitiveservices account project connection create` doesn't create gateway connections yet, so write the
-connection as JSON and put it with the Azure Resource Manager API. The metadata describes the gateway and the models
-that the connection exposes, as the Foundry portal writes them:
+`az aigateway` 1.0.0b36 has no command for Foundry connections, and
+`az cognitiveservices account project connection create` has no `ProjectManagedIdentity` authentication type or
+audience, so write the connection as JSON and put it with the Azure Resource Manager API. The metadata describes the
+gateway and the models that the connection exposes, as the Foundry portal writes them:
 
 <details open><summary>Bash</summary> <!-- gh -->
 

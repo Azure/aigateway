@@ -267,10 +267,8 @@ echo "🔑 Anthropic key: in ANTHROPIC_API_KEY (${#ANTHROPIC_API_KEY} characters
 
 # Add Anthropic as a custom provider: the gateway stores the key and sends it in the x-api-key header
 az aigateway model-provider create -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" \
-  --kind Custom --display-name "Anthropic" \
-  --custom "$(jq -cn --arg key "$ANTHROPIC_API_KEY" '{
-      endpoint: "https://api.anthropic.com",
-      authentication: {kind: "ApiKey", apiKey: {headerName: "x-api-key", value: $key}}}')" \
+  --kind Custom --display-name "Anthropic" --custom "{endpoint:{url:'https://api.anthropic.com'}}" \
+  --authentication "$(jq -cn --arg key "$ANTHROPIC_API_KEY" '{headers: [{name: "x-api-key", value: $key}]}')" \
   --query "{name:name,kind:properties.modelProviderType,endpoint:properties.custom.endpoint.url}" &&
   echo "🔌 Model provider $PROVIDER is ready, and its key stays in the gateway"
 
@@ -287,21 +285,20 @@ unset ANTHROPIC_API_KEY &&
 $key = Read-Host "Anthropic API key" -MaskInput
 Write-Host "🔑 Anthropic key: in the key variable ($($key.Length) characters, not shown)"
 
-# Write the provider settings to a file: the endpoint, and the key that the gateway sends in the x-api-key header
-@{
-  endpoint       = 'https://api.anthropic.com'
-  authentication = @{ kind = 'ApiKey'; apiKey = @{ headerName = 'x-api-key'; value = $key } }
-} | ConvertTo-Json -Depth 10 -Compress | Set-Content -Path custom.json
+# Write the provider authentication to a file: the key that the gateway sends in the x-api-key header
+@{ headers = @(@{ name = 'x-api-key'; value = $key }) } |
+  ConvertTo-Json -Depth 10 -Compress | Set-Content -Path auth.json
 
 # Add Anthropic as a custom provider: the gateway stores the key, and apps never receive it
 az aigateway model-provider create -g $RG --gateway-name $GATEWAY -n $PROVIDER `
-  --kind Custom --display-name "Anthropic" --custom '@custom.json' `
+  --kind Custom --display-name "Anthropic" --custom "{endpoint:{url:'https://api.anthropic.com'}}" `
+  --authentication '@auth.json' `
   --query "{name:name,kind:properties.modelProviderType,endpoint:properties.custom.endpoint.url}"
 if ($?) { Write-Host "🔌 Model provider $PROVIDER is ready, and its key stays in the gateway" }
 
 # Delete the file and the variable right away, because they held the key
-Remove-Item custom.json; Remove-Variable key
-if ($?) { Write-Host "🚮 custom.json and the key variable are deleted" }
+Remove-Item auth.json; Remove-Variable key
+if ($?) { Write-Host "🚮 auth.json and the key variable are deleted" }
 ```
 </details> <!-- gh -->
 
@@ -345,11 +342,12 @@ foreach ($model in $FAST_MODEL, $SMART_MODEL) {
 > OpenAI-compatible endpoints. Leave out `--api-format` for custom providers. If the service rejects either
 > command, create the provider and models with the **Portal** tab, then continue here with the aliases.
 >
-> The CLI stores the provider in the shape of the GA management API (`2026-11-01`): `modelProviderType: "Custom"`,
-> the URL in `custom.endpoint.url`, and the key in `authentication.headers`, a list with exactly one
-> `{name, value}` header. That's why the command's output shows `"kind": "Custom"` and the URL. A `GET`, like
+> The command sends the provider in the shape of the GA management API (`2026-11-01`): the URL in
+> `custom.endpoint.url`, and the key in `--authentication` as `headers`, a list with exactly one `{name, value}`
+> header. The output shows `"kind": "Custom"` (`modelProviderType`) and the URL. A `GET`, like
 > `az aigateway model-provider show`, returns the header name but never its value, so a full `PUT` to the provider
-> must send the key again.
+> must send the key again. If you later change the provider's endpoint host, `model-provider update` asks for the
+> key again in `--authentication` in the same command.
 
 ### Create the aliases
 

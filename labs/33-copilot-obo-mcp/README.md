@@ -454,8 +454,9 @@ if ($?) { Write-Host "👤 The gateway identity is attached to $GATEWAY" }
 
 Create the `obo-demo` MCP server with one backend. Its `oauth2` authentication uses the `tokenExchange` grant with
 the `entraOnBehalfOf` profile: the gateway signs in as the token exchange app with the identity's **client** ID, and
-asks for the backend's scope. The `az aigateway mcp create` command has no dedicated flags for these settings, so pass
-the whole backend as JSON with `--endpoints`.
+asks for the backend's scope. The `az aigateway` extension 1.0.0b36 has no flags for the token exchange, and its
+`--credentials` option rejects the `authentication` object that the API returns, so pass the whole backend as JSON
+with `--endpoints`.
 
 <details open><summary>Bash</summary> <!-- gh -->
 

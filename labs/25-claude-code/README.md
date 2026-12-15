@@ -370,8 +370,9 @@ Remove-Item policies.json
 
 ### Add the daily budget to Opus
 
-`--policies` replaces the alias's whole list of policies, so give the Opus alias both: the token limit, and a cost
-limit of $5 per day for each caller. The cost limit's `id` names its counter.
+`model-alias update` keeps the policies when you leave out `--policies`, but `--policies` replaces the alias's whole
+list, so give the Opus alias both: the token limit, and a cost limit of $5 per day for each caller. The cost limit's
+`id` names its counter.
 
 <details open><summary>Bash</summary> <!-- gh -->
 

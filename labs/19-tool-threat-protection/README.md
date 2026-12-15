@@ -1259,44 +1259,39 @@ steps. Find your calls by time and compare the allowed call with the key-only ca
   `properties.policies`, as described in
   [Agent 365 tool threat protection](https://ai.gateway.azure.com/docs/policies/tool-threat-protection).
   The Bicep + azd track declares it in `infra/protected-tool-server.bicep`, and the Terraform track in
-  `terraform/tool-server.tf`. With the Azure CLI,
-  `az aigateway mcp update --policies` replaces the whole `policies` array, so read the current array first and
-  keep any other policies, such as the request rate limits from
+  `terraform/tool-server.tf`. With the Azure CLI, `az aigateway mcp update --policies` merges from the `aigateway`
+  extension 1.0.0b36: the policy that you pass replaces only the server's policy of the same type, and the others
+  stay, such as the request rate limit from
   [Control which tools agents can call](../05-mcp-tool-controls/README.md):
 
   <details open><summary>Bash</summary> <!-- gh -->
 
   ```bash title="Bash"
-  # Write the server's other policies, plus a toolThreatProtection policy with both stages on, to a file
-  az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" --query properties -o json \
-    | jq -c '[(.policies // [])[] | select(.type != "toolThreatProtection") | del(.scope)]
-        + [{type:"toolThreatProtection",preInvocation:true,postInvocation:true}]' > policies.json
-
-  # Replace the server's whole policy array with the file's, print the new array, then delete the file
-  az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" --policies @policies.json \
+  # Add a toolThreatProtection policy with both stages on, keep the server's other policies, and print the new array
+  az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" \
+    --policies '[{"type": "toolThreatProtection", "preInvocation": true, "postInvocation": true}]' \
     --query properties.policies &&
     echo "🔐 Tool threat protection is on for the $MCP_SERVER MCP server, before and after each tool call"
-  rm policies.json
   ```
   </details> <!-- gh -->
 
   <details><summary>PowerShell</summary> <!-- gh -->
 
   ```powershell title="PowerShell"
-  # Write the server's other policies, plus a toolThreatProtection policy with both stages on, to a file
-  $p = az aigateway mcp show -g $RG --gateway-name $GATEWAY -n $MCP_SERVER --query properties.policies -o json |
-       ConvertFrom-Json
-  $p = @($p | Where-Object { $_ -and $_.type -ne 'toolThreatProtection' } | Select-Object * -ExcludeProperty scope) +
-       @(@{ type = 'toolThreatProtection'; preInvocation = $true; postInvocation = $true })
+  # Write a toolThreatProtection policy with both stages on to a file, which --policies reads with the @ prefix
+  $p = @([pscustomobject]@{ type = 'toolThreatProtection'; preInvocation = $true; postInvocation = $true })
   ConvertTo-Json -Depth 10 -Compress -InputObject $p | Set-Content policies.json
 
-  # Replace the server's whole policy array with the file's, print the new array, then delete the file
+  # Add the policy, keep the server's other policies, print the new array, then delete the file
   az aigateway mcp update -g $RG --gateway-name $GATEWAY -n $MCP_SERVER --policies "@policies.json" `
     --query properties.policies
   if ($?) { Write-Host "🔐 Tool threat protection is on for the $MCP_SERVER MCP server, before and after each tool call" }
   Remove-Item policies.json
   ```
   </details> <!-- gh -->
+
+  To remove the policy with the Azure CLI, pass the policies that you keep with `--replace-policies true`, as
+  [lab 05's Clean up](../05-mcp-tool-controls/README.md#clean-up) does for its rate limit.
 
 - **Govern servers centrally.** [Govern MCP servers with Agent 365](../20-agent-365-governance/README.md) adds
   inventory and blocking from the Microsoft 365 admin center on top of this policy.

@@ -166,8 +166,8 @@ Attaching an identity to the gateway doesn't change which identity an asset uses
 so you can move assets one at a time.
 
 The table uses the field names of API version `2026-11-01`, where `authentication` sits at the top level of the
-provider's properties, next to `foundry`. The `az aigateway` output shows the same shape. Only its `--foundry`
-argument still takes `authentication` as one of the Foundry settings, and the CLI writes it to the top level.
+provider's properties, next to `foundry`. The `az aigateway model-provider` commands take it with `--authentication`
+and show it in the same shape.
 
 ## Check the system-assigned identity
 
@@ -1181,10 +1181,10 @@ managed identity settings and keeps the rest:
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Set clientId to your identity's client ID; the CLI merges it into the provider's other settings
+# Set clientId to your identity's client ID; the CLI merges it into the provider's authentication settings
 echo "🔌 Authentication of $PROVIDER:"
 az aigateway model-provider update -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" \
-  --foundry "{authentication:{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}}" \
+  --authentication "{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}" \
   --query properties.authentication
 ```
 </details> <!-- gh -->
@@ -1192,10 +1192,10 @@ az aigateway model-provider update -g "$RG" --gateway-name "$GATEWAY" -n "$PROVI
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Set clientId to your identity's client ID; the CLI merges it into the provider's other settings
+# Set clientId to your identity's client ID; the CLI merges it into the provider's authentication settings
 Write-Host "🔌 Authentication of ${PROVIDER}:"
 az aigateway model-provider update -g $RG --gateway-name $GATEWAY -n $PROVIDER `
-  --foundry "{authentication:{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}}" `
+  --authentication "{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}" `
   --query properties.authentication
 ```
 </details> <!-- gh -->
@@ -1206,17 +1206,18 @@ az aigateway model-provider update -g $RG --gateway-name $GATEWAY -n $PROVIDER `
 
 ### Update the provider's authentication
 
-`--foundry` takes only the settings to change: the CLI merges them into the provider's settings, and writes
-`authentication` to the top level of its properties. Set `clientId`, and the endpoint and accounts stay as they
-are. Models are separate resources, so they don't change.
+`--authentication` takes only the settings to change: the CLI merges them into the provider's authentication, so
+`resource` stays. Set `clientId`, and the endpoint and accounts stay as they are. Models are separate resources, so
+they don't change. If you also change the endpoint's host, pass the complete authentication in the same command: the
+CLI won't send a saved credential to a new host.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Set clientId to your identity's client ID; the CLI merges it into the provider's other settings
+# Set clientId to your identity's client ID; the CLI merges it into the provider's authentication settings
 echo "🔌 Authentication of $PROVIDER:"
 az aigateway model-provider update -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" \
-  --foundry "{authentication:{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}}" \
+  --authentication "{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}" \
   --query properties.authentication
 ```
 </details> <!-- gh -->
@@ -1224,10 +1225,10 @@ az aigateway model-provider update -g "$RG" --gateway-name "$GATEWAY" -n "$PROVI
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Set clientId to your identity's client ID; the CLI merges it into the provider's other settings
+# Set clientId to your identity's client ID; the CLI merges it into the provider's authentication settings
 Write-Host "🔌 Authentication of ${PROVIDER}:"
 az aigateway model-provider update -g $RG --gateway-name $GATEWAY -n $PROVIDER `
-  --foundry "{authentication:{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}}" `
+  --authentication "{managedIdentity:{clientId:$IDENTITY_CLIENT_ID}}" `
   --query properties.authentication
 ```
 </details> <!-- gh -->
@@ -1625,15 +1626,23 @@ identity in this order, so the provider never points at an identity it can't use
 
 ### Switch the provider back to the system-assigned identity
 
-Removing `clientId` selects the system-assigned identity again. A `null` value removes a setting:
+Removing `clientId` selects the system-assigned identity again. `model-provider update` merges what you pass into
+the saved settings, so it can't remove one: in `1.0.0b36`, `clientId:null` keeps the saved client ID. Send the
+provider's authentication without `clientId` to the management API, version `2026-11-01`, with `az rest`. A PATCH
+replaces `authentication` and keeps the provider's other settings:
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Remove clientId (null removes a setting), so the provider signs in with the system-assigned identity again
+# Read the provider's resource ID, and build its management URL, with the API version
+PROVIDER_ID="$(az aigateway model-provider show -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" --query id -o tsv)"
+URL="https://management.azure.com$PROVIDER_ID?api-version=2026-11-01"
+
+# Replace the authentication with managed identity settings without clientId, so the provider signs in with the
+# system-assigned identity again
 echo "🔌 Authentication of $PROVIDER:"
-az aigateway model-provider update -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" \
-  --foundry "{authentication:{managedIdentity:{clientId:null}}}" \
+az rest --method patch --url "$URL" \
+  --body '{"properties":{"authentication":{"managedIdentity":{"resource":"https://cognitiveservices.azure.com/"}}}}' \
   --query properties.authentication
 ```
 </details> <!-- gh -->
@@ -1641,11 +1650,17 @@ az aigateway model-provider update -g "$RG" --gateway-name "$GATEWAY" -n "$PROVI
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Remove clientId (null removes a setting), so the provider signs in with the system-assigned identity again
+# Read the provider's resource ID, and build its management URL, with the API version
+$PROVIDER_ID = az aigateway model-provider show -g $RG --gateway-name $GATEWAY -n $PROVIDER --query id -o tsv
+$URL = "https://management.azure.com$PROVIDER_ID`?api-version=2026-11-01"
+
+# Write the request body to a file, which --body reads with the @ prefix, so that its quotes reach az intact
+# Then replace the authentication with managed identity settings without clientId, and delete the file
 Write-Host "🔌 Authentication of ${PROVIDER}:"
-az aigateway model-provider update -g $RG --gateway-name $GATEWAY -n $PROVIDER `
-  --foundry "{authentication:{managedIdentity:{clientId:null}}}" `
-  --query properties.authentication
+'{"properties":{"authentication":{"managedIdentity":{"resource":"https://cognitiveservices.azure.com/"}}}}' |
+  Set-Content -Path patch.json
+az rest --method patch --url $URL --body '@patch.json' --query properties.authentication
+Remove-Item patch.json
 ```
 </details> <!-- gh -->
 

@@ -74,7 +74,7 @@ Before you create, change, or delete Azure resources, confirm the subscription a
 | Track | Marker id | How to use it |
 | :-- | :-- | :-- |
 | Portal | `portal` | Click-by-click steps in the AI Gateway portal. You can't run them from a shell, so guide the user through them one screen at a time. |
-| Azure CLI | `cli` | `az aigateway` commands (extension 1.0.0b34 or later), plus `az rest` calls to Azure Resource Manager for what the extension can't do yet, in Bash and PowerShell variants. This is the easiest track for an agent to run. |
+| Azure CLI | `cli` | `az aigateway` commands (extension 1.0.0b36 or later), plus `az rest` calls to Azure Resource Manager for what the extension can't do yet, in Bash and PowerShell variants. This is the easiest track for an agent to run. |
 | REST API | `rest` | Raw Azure Resource Manager requests, for users who script against the API themselves. |
 | Bicep + azd | `iac` | A self-contained azd template in the lab folder (`azure.yaml` and `infra/main.bicep`): clone the repo, run `azd up` in the lab folder to create a new resource group with its own gateway, model, and the lab's feature, read the outputs with `azd env get-value`, change settings with `azd env set` and `azd provision`, and delete everything with `azd down --purge --force`. Lab 09 labels its track **Policy as code** (JSON policies applied by a script), and lab 21 **Bicep** (`az deployment sub create` with parameter files). |
 | Terraform | `terraform` | A root module in the lab's `terraform/` folder (the `azapi` provider for AI Gateway resources at API version `2026-11-01`, `azurerm` for the resource group, Foundry, and role assignments): clone the repo, set `ARM_SUBSCRIPTION_ID`, run `terraform init`, `terraform plan -out tfplan`, and `terraform apply tfplan` in that folder to create a new resource group `rg-aigw-labNN-tf` with its own gateway, model, and the lab's feature, read the outputs with `terraform output -raw`, change settings with `-var`, and delete everything with `terraform destroy -auto-approve`. Run the lab's scripts (`./infra/…`) from the lab's folder, not `terraform/`: from there, use `terraform -chdir=terraform …`. Needs Terraform 1.9 or later. |
@@ -100,29 +100,38 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   (display names; `az account list-locations` maps them to `--location` names), as in the Setup guide's
   **Find the available regions**. The portal can offer fewer regions than the CLI and Bicep. Templates that deploy
   Foundry models need a region where those models are available too.
-- The CLI track uses the `az aigateway` extension 1.0.0b34 or later (the Setup guide installs it). It calls API
+- The CLI track uses the `az aigateway` extension 1.0.0b36 or later (the Setup guide installs it). It calls API
   version `2026-11-01` and prints the same names as REST, Bicep, and Terraform (`modelProviderType`, a top-level
   `authentication`, `foundry.endpoint.url`, `telemetryExporterType`, `blockList`, `mode`, `count`, `period`).
   `--foundry` and `--custom` on `model-provider create` and `update` still take the preview input shape (a string
-  `endpoint`). Use it for gateways (including `network update`), providers, models
+  `endpoint`); write a URL in `--custom` as `"{endpoint:{url:'https://…'}}"`. Use it for gateways (including
+  `network update` and `network private-link-resource list`), providers (`--authentication` for credentials), models
   (`model create --foundry-resource-id … --deployment …` or `--deployment-config "{resourceId:…,modelName:…}"`),
-  aliases (`model-alias update --policies` for an alias's policies), model policies
-  (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies (`az aigateway policy`, which
-  keeps the other policies), telemetry exporters (`az aigateway telemetry-exporter`), API keys, and MCP servers
-  (`mcp update --versions`, `--allow-list`, `--block-list`, and `--policies` for agent hooks).
-  `az aigateway create` takes no `--sku`, secrets come from `api-key list-secrets --query primaryKey`, regeneration uses
+  aliases (`--backend-model … when=… selector-model-name=…`, `--selection-order`, `--session-key`,
+  `--selection-objective`, `--request-overrides`, `--failure`, `--max-retry-attempts`, and `--policies`), model
+  policies (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies
+  (`az aigateway policy`, which keeps the other policies), telemetry exporters (`az aigateway telemetry-exporter`),
+  API keys, and MCP servers (`mcp update --versions`, `--allow-list`, `--block-list`, and `--policies` for agent
+  hooks). `az aigateway create` takes no `--sku` (the extension allows only `Consumption`, which the service
+  rejects), secrets come from `api-key list-secrets --query primaryKey`, regeneration uses
   `api-key regenerate --key-type primary` (`regeneratePrimaryKey`), `api-key update --state suspended|active` pauses a key, and
-  `model-alias set` creates an alias or updates the existing one. `--token-counter-key` takes one or more values,
-  such as `Identity IPAddress`. `model-provider update --foundry` and `--custom` merge a partial JSON value into the
-  provider's settings, and `mcp update --versions` and `--endpoints` change only what you pass, while `--policies`
-  replaces the whole array. 1.0.0b34 removed the content safety options: at model scope, read the policies, merge,
-  and write them with `model update --policies`; at Gateway scope, use `az rest`. `mcp create --failure-mode` is
-  ignored. `--api-format` can't express embeddings or decision models: pass
-  `--supported-endpoints /openai/v1/embeddings` or `typesafe/v1/systemone`. The track keeps `az rest` for what the
-  extension can't do yet: MCP server access (`accessState`), backend conditions, session affinity, failover, auto
-  model selection, content safety at Gateway scope, a gateway's private link resources, and writing a whole policy
-  array from a file. `model-alias show` reads every alias field, but `model-alias set` and
-  `update --backend-model` drop `when` and `selectorModelName`, so change those aliases only with `az rest`. In zsh, read secrets with
+  `model-alias set` creates an alias or updates the existing one. `model create` runs again only when every option
+  matches; otherwise it fails with `already exists and differs at`, so use `model update`. `--token-counter-key`
+  (or `--counter-key`) takes one or more values, such as `Identity IPAddress`. `model-provider update --foundry`,
+  `--custom`, and `--authentication` merge a partial JSON value into the provider's settings (and ignore `null`),
+  and `mcp update --versions` and `--endpoints` change only what you pass. `mcp update --policies` merges by policy
+  type and ID, `--policies '[]'` clears them, and `--replace-policies true` writes the whole array, while
+  `model update --policies` and `model-alias update --policies` replace the whole array. 1.0.0b34 removed the content
+  safety options, and 1.0.0b36 has none: at model scope, read the policies, merge, and write them with
+  `model update --policies`; at Gateway scope, use `az rest`. `mcp create --failure-mode` sets the `mode` of a
+  single `--url` endpoint and is rejected with `--endpoints`. `--api-format` can't express embeddings or decision
+  models: pass `--supported-endpoints /openai/v1/embeddings` or `typesafe/v1/systemone`. Identities with a workspace
+  role (AI Gateway Developer or Contributor) can't read the gateway, so their commands take `--gateway-id` (`list`)
+  or `--ids`, not `-g` and `--gateway-name`. The track keeps `az rest` for what the extension can't do yet: MCP
+  server access (`accessState`, because `mcp update --access-state` sends `Blocked` and the service accepts only
+  `blocked`), content safety at Gateway scope, resetting a provider's whole `authentication`, and writing a whole
+  policy array from a file. The CLI can't remove an alias's session affinity, auto model selection, or failure
+  rules: delete the alias and create it again. In zsh, read secrets with
   `printf "Prompt: " && read -rs VAR && echo`, never `read -rsp`. Tool servers have no top-level `failureMode`: an
   endpoint's `mode` (`failClosed` or `failOpen`) decides, and it defaults to `failOpen`. Connector tools come from an existing Azure Connector Namespace
   (`Microsoft.Web/connectorGateways`): create its MCP server and authorize its connections in Azure, then import it
@@ -203,8 +212,8 @@ Before you create, change, or delete Azure resources, confirm the subscription a
 - Policy changes take 20 to 60 seconds to apply. A token or request rate limit answers `429` with `Retry-After`, and
   a cost budget answers `403` `LlmCostQuotaExceeded`. At the time of writing, content safety is saved but not
   enforced on AI Gateway resources: only the Foundry deployment's content filter blocks, with `400` `content_filter`.
-- Alias routing at `2026-11-01` (the CLI has no flags for it, so use `az rest`; a `PATCH` replaces the whole
-  `backendModels` array and the whole `autoModelSelection` object):
+- Alias routing at `2026-11-01` (the CLI sets it with `model-alias set` and `update`, from 1.0.0b36; a REST `PATCH`
+  replaces the whole `backendModels` array and the whole `autoModelSelection` object):
   - Backend conditions: `backendModels[].when: "@cel(…)"` over `request.headers` and the caller. Guard header reads
     with `'h' in request.headers`; an unguarded read fails the request with `500`.
   - Session affinity: `sessionBackendPreference.key: "@cel(…)"` keeps a session on one backend model. Responses
@@ -221,7 +230,7 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   `endpoint.url` and a managed identity audience. The gateway POSTs an Agent Hooks v0.1 `AgentContext` for each
   `tools/call` and expects `{"decision":"allow"|"deny","reason":"…"}`. A deny reaches the caller as HTTP `200` with
   `isError: true`, without the reason; with `failClosed`, a failure or a timeout of about 30 seconds looks the same.
-  The portal edits one intervention point per policy, and the CLI can't set it.
+  The portal edits one intervention point per policy; `mcp update --policies` (with `--replace-policies true`) sets both.
 - On-behalf-of MCP backends: `authentication.oauth2` with `grantType: tokenExchange` and
   `tokenExchange.profile: entraOnBehalfOf`, a `federatedClientApplication` (the token exchange app's client ID, and
   the client ID, not the principal ID, of a user-assigned identity attached to the gateway), and full delegated

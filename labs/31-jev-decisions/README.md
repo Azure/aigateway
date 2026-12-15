@@ -291,7 +291,8 @@ requires exactly one API-key header.`
 
 Register `jev-latest` under the provider with the System One endpoint. Write `typesafe/v1/systemone` without a
 leading slash: with one, the command fails with `The reserved System One endpoint must be typesafe/v1/systemone
-without a leading '/'.`
+without a leading '/'.` Use `--supported-endpoints`, not `--endpoint`: in 1.0.0b36, `--endpoint` requires a path
+that begins with `/`, which System One rejects.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
