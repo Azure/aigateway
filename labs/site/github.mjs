@@ -27,9 +27,9 @@ export const VIDEO_RE = /^<!--\s*video:\s*(\S+)\s*(?:\|\s*([^>]*?))?\s*-->[ \t]*
 const SETUP_LINE_RE = /^<!--\s*setup:\s*([\w\s-]+?)\s*-->[ \t]*$/;
 const LONG_INCLUDE = 28;
 
-export const GH_TRACK_LABELS = { portal: 'Portal', cli: 'Azure CLI', rest: 'REST API', iac: 'Bicep + azd', terraform: 'Terraform', code: 'Code' };
-const SHORT_TRACK_LABELS = { portal: 'Portal', cli: 'CLI', rest: 'REST', iac: 'Bicep', terraform: 'Terraform', code: 'Code' };
-const TRACK_EMOJI = { portal: '🖥️', cli: '⌨️', rest: '🔗', iac: '🏗️', terraform: '🌍', code: '🧑‍💻' };
+export const GH_TRACK_LABELS = { portal: 'Portal', cli: 'Azure CLI', rest: 'REST API', iac: 'Bicep + azd', terraform: 'Terraform', code: 'Code', notebook: 'Notebook' };
+const SHORT_TRACK_LABELS = { portal: 'Portal', cli: 'CLI', rest: 'REST', iac: 'Bicep', terraform: 'Terraform', code: 'Code', notebook: 'Notebook' };
+const TRACK_EMOJI = { portal: '🖥️', cli: '⌨️', rest: '🔗', iac: '🏗️', terraform: '🌍', code: '🧑‍💻', notebook: '📓' };
 const WIDGET_TITLES = {
   'request-lifecycle': 'request lifecycle explorer',
   'policy-layers': 'policy layers explorer',

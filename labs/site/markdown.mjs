@@ -283,8 +283,9 @@ const TRACK_ICONS = {
   terraform: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 1.5 7 4v5L2.5 6.5Z"/><path d="M8.5 4.8 13 7.3v5l-4.5-2.5Z"/><path d="M8.5 11 13 13.5v5L8.5 16Z"/><path d="M14.5 7.3 19 4.8v5l-4.5 2.5Z"/></svg>',
   code: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 6-4 4 4 4M13 6l4 4-4 4"/></svg>',
   rest: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h14M3 13h14"/><path d="m13 4 4 3-4 3M7 10l-4 3 4 3"/></svg>',
+  notebook: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="2.5" width="12" height="15" rx="2"/><path d="M3 6h3M3 10h3M3 14h3M9 7h4.5M9 10.5h4.5"/></svg>',
 };
-export const TRACK_LABELS = { portal: 'Portal', cli: 'Azure CLI', iac: 'Bicep + azd', terraform: 'Terraform', code: 'Code', rest: 'REST' };
+export const TRACK_LABELS = { portal: 'Portal', cli: 'Azure CLI', iac: 'Bicep + azd', terraform: 'Terraform', code: 'Code', rest: 'REST', notebook: 'Notebook' };
 export { TRACK_ICONS };
 
 export async function renderLab(markdown, ctx) {

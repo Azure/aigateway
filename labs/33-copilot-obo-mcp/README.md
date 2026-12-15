@@ -2993,6 +2993,7 @@ Keep the gateway and the `learn` MCP server from lab 04: the next labs reuse the
 ## Next steps
 
 - [Call backends with managed identities](../12-backend-identity/README.md)
+- [Send email as the signed-in user with Connector Namespace MCP tools](../34-connector-namespace-obo/README.md)
 - [Control which tools agents can call](../05-mcp-tool-controls/README.md)
 - [Govern MCP tool calls with agent hooks](../30-agent-hooks/README.md)
 - [Protect tool calls with Agent 365 threat protection](../19-tool-threat-protection/README.md)
@@ -3006,7 +3007,7 @@ Keep the gateway and the `learn` MCP server from lab 04: the next labs reuse the
 
 | ⬅️ Previous | 🏠 | Next ➡️ |
 | :-- | :-: | --: |
-| [30 · Agent hooks](../30-agent-hooks/README.md) | [All labs](../README.md) |   |
+| [30 · Agent hooks](../30-agent-hooks/README.md) | [All labs](../README.md) | [34 · Connector Namespace on-behalf-of](../34-connector-namespace-obo/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (12 of 15) · [Security & compliance](../README.md#learning-paths) (8 of 9)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (12 of 16) · [Security & compliance](../README.md#learning-paths) (8 of 10)</sub>
 <!-- gh:end -->
