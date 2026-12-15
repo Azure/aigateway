@@ -63,10 +63,14 @@ the ingestion job with a token limit.
 <!-- gh:end -->
 
 > [!TIP]
-> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
-> account with both models, aliases, token limit, and key, so you can skip this section. Run that track in
-> [Publish the embedding model](#publish-the-embedding-model) first: it sets the variables that the next sections
-> and **Verify** use. You need only the one-time setup above, and Python 3.10 or later.
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
+> account with both models, aliases, token limit, and the named key `app-first-call`, so you can skip the rest of this
+> section. Run that track in [Publish the embedding model](#publish-the-embedding-model) first: it sets the variables
+> that the next sections and **Verify** use. You need only the one-time setup above, and Python 3.10 or later.
+> Your calls use an Entra token. Only the API-key client exercises send the key: the Python SDK samples, the
+> [mini RAG app](#api-key-clients-build-a-mini-rag-app), and the ingestion burst in **Verify**. The key works only after
+> a gateway **Owner** enables [key-based access](../10-api-keys/README.md#key-based-access-prerequisite), which new
+> Phase 2 gateways disable by default and the templates can't enable yet.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need the
   gateway and the `gpt-5-mini` alias. Use Microsoft Entra ID with **AI Gateway Models User** on each alias.
@@ -998,7 +1002,7 @@ with `/default/models/openai/v1`, and calls `client.embeddings.create`. The **cU
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Embed one sentence through the gateway: the embeddings alias in model, and the runtime key as a bearer token
+# Embed one sentence through the gateway: the embeddings alias in model, and your Entra token as a bearer token
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
   -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_EMBEDDINGS_MODEL\",\"input\":\"How do I reset my password?\"}" \
@@ -1012,7 +1016,7 @@ curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
 # Build the request: the embeddings alias in model, and one sentence as input
 $body = @{ model = $env:AI_GATEWAY_EMBEDDINGS_MODEL; input = "How do I reset my password?" } | ConvertTo-Json
 
-# Embed the sentence through the gateway, with the runtime key as a bearer token
+# Embed the sentence through the gateway, with your Entra token as a bearer token
 $result = Invoke-RestMethod -Method Post `
   -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/embeddings" `
   -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body

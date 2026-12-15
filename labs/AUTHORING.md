@@ -205,7 +205,10 @@ lab. Follow [lab 06](06-token-limits/) and the quick start:
 - The track's sections are **Review the templates** (with `<!-- include: -->`), **Deploy with azd up** (`cd` into the
   lab folder, `azd env new aigw-labNN --location eastus2 --subscription …`, then `azd up`), and **Read the outputs and
   the key**. Its **Clean up** section runs `azd down --purge --force`, which deletes the resource group and purges the
-  Foundry account. Add a `[!TIP]` to **Before you begin** saying the track needs no earlier lab.
+  Foundry account. Add a `[!TIP]` to **Before you begin** saying the track needs no earlier lab. When the track
+  creates a runtime API key, the tip also names the key, lists the steps that send it, and says that it works only
+  after a gateway **Owner** enables key-based access, as in lab 26. If the track belongs only to the API-key client
+  exercises, as in lab 02, the tip says so first, so readers don't take the whole lab for a key-based one.
 - The track's label is **Bicep + azd**. The site shows the label of the lab's first `iac` marker instead when a lab
   uses another one, such as **Policy as code** in lab 09 or **Bicep** in lab 21.
 

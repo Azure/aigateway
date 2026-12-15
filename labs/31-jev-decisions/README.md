@@ -65,10 +65,14 @@ Use Entra ID and alias-scoped RBAC for callers. The SDK and infrastructure exerc
 <!-- gh:end -->
 
 > [!TIP]
-> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the
-> TypeSafe provider, the Jev model, the alias with its rate limit, and a key, so you can skip this section. Run that
-> track in [Publish Jev behind an alias](#publish-jev-behind-an-alias) first: it sets the variables that the next
-> sections and **Verify** use. You need only the one-time setup above, a TypeSafe API key, and Python 3.10 or later.
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the
+> TypeSafe provider, the Jev model, the alias with its rate limit, and the named key `app-ticket-triage`, so you can
+> skip the rest of this section. Run that track in [Publish Jev behind an alias](#publish-jev-behind-an-alias) first:
+> it sets the variables that the next sections and **Verify** use. You need only the one-time setup above, a TypeSafe
+> API key, and Python 3.10 or later. Your decision requests use an Entra token. Only the API-key client exercises send
+> the gateway key: the TypeSafe SDK sample and the burst in **Verify**. The key works only after a gateway **Owner**
+> enables [key-based access](../10-api-keys/README.md#key-based-access-prerequisite), which new Phase 2 gateways
+> disable by default and the templates can't enable yet.
 
 - A gateway from [Provision your AI Gateway](../01-provision-gateway/README.md). This lab doesn't need a Foundry
   account. [Publish a Foundry model and make your first call](../02-first-model-call/README.md) explains aliases and

@@ -60,9 +60,14 @@ Use Entra ID for runtime calls. The explicitly labeled API-key exercises below t
 <!-- gh:end -->
 
 > [!TIP]
-> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
-> account, model, and key, so you can skip this section. You need only the one-time setup above, plus the language
-> runtime for the code track if you follow it.
+> The **Bicep + azd** and **Terraform** tracks belong to the optional
+> [API-key client exercises](#publish-the-model-and-create-a-key), not to the Entra ID path. `azd up` or
+> `terraform apply` creates its own gateway, Foundry account, model, and the named key `app-first-call`, which
+> [Make your first call](#make-your-first-call) and **Verify** send as a bearer token. On those tracks, you can skip
+> the rest of this section: you need only the one-time setup above, plus the language runtime for the code track. The
+> key works only after a gateway **Owner** enables
+> [key-based access](../10-api-keys/README.md#key-based-access-prerequisite), which new Phase 2 gateways disable by
+> default and the templates can't enable yet.
 
 - Complete [Provision your AI Gateway](../01-provision-gateway/README.md). You need the gateway, its resource
   group, and its runtime URL.
