@@ -3009,5 +3009,5 @@ Keep the gateway and the `learn` MCP server from lab 04: the next labs reuse the
 | :-- | :-: | --: |
 | [30 · Agent hooks](../30-agent-hooks/README.md) | [All labs](../README.md) | [34 · Connector Namespace on-behalf-of](../34-connector-namespace-obo/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (12 of 16) · [Security & compliance](../README.md#learning-paths) (8 of 10)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (12 of 17) · [Security & compliance](../README.md#learning-paths) (8 of 11)</sub>
 <!-- gh:end -->

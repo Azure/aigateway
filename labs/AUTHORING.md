@@ -448,8 +448,9 @@ Kinds: `NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`. A blockquote starting w
   `jev-01…15-*.webp` (lab 31), `foundry-conn-01…14-*.webp` (lab 32, in the Microsoft Foundry portal),
   `agent-365-01…07-*.webp` (lab 20, in the Microsoft 365 admin center and the AI Gateway portal), and
   `copilot-obo-01…12-*.webp` (lab 33, in the AI Gateway portal, the Teams Developer Portal, the Microsoft 365 admin
-  center, and Copilot Cowork), and `connector-obo-01…12-*.webp` (lab 34, in the AI Gateway portal, the Microsoft
-  Entra admin center, and connectors.azure.com).
+  center, and Copilot Cowork), `connector-obo-01…12-*.webp` (lab 34, in the AI Gateway portal, the Microsoft
+  Entra admin center, and connectors.azure.com), and `toolbox-obo-01…12-*.webp` (lab 35, in connectors.azure.com,
+  the AI Gateway portal, the Microsoft Entra admin center, and the Microsoft Foundry portal).
 - New screenshots: crop to the relevant area, replace real names, emails, and IDs with Contoso placeholders, mask
   every key, highlight the controls to select with magenta (`#e3008c`) boxes, and save as WebP, 1600 px wide at most.
 - Diagrams in `assets/diagrams/`: `architecture.svg`, `request-lifecycle.svg`, `aliases.svg`,
@@ -457,7 +458,8 @@ Kinds: `NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`. A blockquote starting w
   `private-networking.svg`, `hosted-agent.svg`, `agent-365.svg`, `threat-protection.svg`, `token-limits.svg`,
   `alias-routing.svg`, `streaming-usage.svg`, `quickstart.svg`, `github-copilot-byok.svg`, `claude-code.svg`,
   `embeddings.svg`, `conditional-routing.svg`, `auto-model-selection.svg`, `model-failover.svg`, `agent-hooks.svg`,
-  `jev-decisions.svg`, `foundry-connection.svg`, `copilot-obo.svg`, `connector-obo.svg`.
+  `jev-decisions.svg`, `foundry-connection.svg`, `copilot-obo.svg`, `connector-obo.svg`,
+  `toolbox-obo.svg`.
 - Provider logos in `assets/providers/`: `microsoft-foundry.png`, `azure-openai.png`, `openai.png`,
   `anthropic.png`, `aws-bedrock.png`, `google-vertex.png`, `custom-models.png`.
 
@@ -532,8 +534,8 @@ Keep the video optional: every step it shows must also be written in the lab.
   [lab 01's template](01-provision-gateway/infra/gateway.bicep) does: omit `sku`, so the service default, `Standard`, applies,
   and set no publisher properties. Don't declare a `Microsoft.Web/connectorGateways` resource (a Connector
   Namespace) in a gateway template: creating a gateway doesn't create one, and connector tools are imported from an
-  existing namespace. Lab 34 is the exception: its own `connector-namespace.bicep` and `connector-namespace.tf`
-  create the namespace that its per-user Outlook MCP server needs, separately from the gateway.
+  existing namespace. Labs 34 and 35 are the exception: their own `connector-namespace.bicep` and `connector-namespace.tf`
+  create the namespace that their per-user Outlook and SharePoint MCP servers need, separately from the gateway.
   A subscription can have at most five gateways in each region.
   Gateway names have 24 characters or fewer. The runtime URL is `https://` plus `properties.frontend.defaultHostname`: the name's first 10 characters
   (without a trailing hyphen), a hyphen, a 13-character hash, and `.<region>-01.ai.gateway.azure.com`, for example
