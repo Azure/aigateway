@@ -6,6 +6,9 @@
 // Conventions (all degrade gracefully on github.com):
 //   <!-- track: portal | Portal -->     starts a track panel; consecutive tracks form one tab group
 //   <!-- /tracks -->                    ends the current track group
+//   <!-- provider: openai, aws-bedrock | Label -->  starts a provider panel for one or more providers (see PROVIDERS
+//   <!-- /providers -->                 in github.mjs); consecutive panels form one tab group, and every group on
+//                                       the page follows the reader's provider. Panels can't hold H2 or H3 headings
 //   <!-- steps --> ... <!-- /steps -->  turns H3 headings in the region into numbered steps
 //   <!-- include: infra/main.bicep -->  inlines a file from the lab folder as a code viewer
 //   <!-- widget: name {"json":1} -->    mounts an interactive widget from site.js
@@ -19,7 +22,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Marked } from 'marked';
 import { createHighlighter } from 'shiki';
-import { stripGitHub, videoInfo } from './github.mjs';
+import { fileURLToPath } from 'node:url';
+import { stripGitHub, videoInfo, fenceTracker, PROVIDER_RE, PROVIDERS_END_RE, PROVIDERS, providerIds, providerLabel } from './github.mjs';
 import { SETUP_RE, SETUP_DONE_RE, setupKeys, inlineMd, plainMd } from './setup.mjs';
 
 const LANGS = ['bash', 'shellscript', 'powershell', 'python', 'json', 'jsonc', 'typescript', 'javascript',
@@ -288,6 +292,82 @@ const TRACK_ICONS = {
 export const TRACK_LABELS = { portal: 'Portal', cli: 'Azure CLI', iac: 'Bicep + azd', terraform: 'Terraform', code: 'Code', rest: 'REST', notebook: 'Notebook' };
 export { TRACK_ICONS };
 
+const PROVIDER_LOGOS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'providers');
+
+// Lifts each run of <!-- provider: … --> panels out of the source and leaves a placeholder. The panels render after
+// the page, so a group can sit inside a track or a step.
+function extractProviderGroups(src) {
+  const out = [];
+  const groups = [];
+  const fence = fenceTracker();
+  let group = null;
+  for (const line of src.split('\n')) {
+    const inFence = fence.feed(line);
+    const m = !inFence && line.match(PROVIDER_RE);
+    if (m) {
+      if (!group) {
+        group = { panels: [] };
+        groups.push(group);
+        out.push('', `<div data-provider-group="${groups.length - 1}"></div>`, '');
+      }
+      const ids = providerIds(m[1]);
+      const dup = ids.find((id) => group.panels.some((p) => p.ids.includes(id)));
+      if (dup) throw new Error(`provider "${dup}" has two panels in one group (<!-- provider: ${m[1]} -->)`);
+      group.panels.push({ ids, label: providerLabel(ids, m[2]), md: [] });
+      continue;
+    }
+    if (!inFence && PROVIDERS_END_RE.test(line)) {
+      if (!group) throw new Error('<!-- /providers --> without a <!-- provider: … --> panel');
+      group = null;
+      continue;
+    }
+    if (group) {
+      if (!inFence && /^#{2,3}\s/.test(line)) throw new Error(`a provider panel can't hold the heading "${line.trim()}"`);
+      if (!inFence && /^<!--\s*(track:|\/tracks|steps|\/steps)/.test(line)) throw new Error(`a provider panel can't hold ${line.trim()}`);
+      group.panels[group.panels.length - 1].md.push(line);
+    } else out.push(line);
+  }
+  if (group) throw new Error(`the provider group of "${group.panels[0].label}" has no <!-- /providers -->`);
+  return { src: out.join('\n'), groups };
+}
+
+function providerLogo(id, ctx, size = 16) {
+  const { logo, mono } = PROVIDERS[id];
+  return (mono ? ['light', 'dark'] : ['']).map((t) => {
+    const file = path.join(PROVIDER_LOGOS, `${logo}${t ? `-${t}` : ''}.svg`);
+    const src = ctx.resolveAsset(path.relative(ctx.labDir, file).split(path.sep).join('/'));
+    return `<img class="provider-logo${t ? ` logo-${t}` : ''}" src="${src}" alt="" width="${size}" height="${size}">`;
+  }).join('');
+}
+
+function renderProviderGroups(html, groups, ctx, marked) {
+  const all = Object.keys(PROVIDERS).filter((id) => groups.some((g) => g.panels.some((p) => p.ids.includes(id))));
+  return html.replace(/<div data-provider-group="(\d+)"><\/div>\n?/g, (_, n) => {
+    const g = groups[+n];
+    const ids = all.filter((id) => g.panels.some((p) => p.ids.includes(id)));
+    const missing = all.filter((id) => !ids.includes(id));
+    if (missing.length) (ctx.warn || ((msg) => { throw new Error(msg); }))(`the provider group of "${g.panels[0].label}" has no panel for ${missing.join(', ')}`);
+    const gid = `pg${n}`;
+    const panelOf = (id) => g.panels.findIndex((p) => p.ids.includes(id));
+    const tabs = ids.map((id, i) => `<button role="tab" class="provider-tab" type="button" data-provider="${id}" aria-selected="${i === 0}" tabindex="${i ? -1 : 0}" id="${gid}-${id}" aria-controls="${gid}-p${panelOf(id)}">${providerLogo(id, ctx)}<span>${escapeHtml(PROVIDERS[id].label)}</span></button>`).join('');
+    const panels = g.panels.map((p, i) => `<div class="provider-panel" role="tabpanel" id="${gid}-p${i}" data-providers="${p.ids.join(' ')}" aria-label="${escapeHtml(p.label)}"${p.ids.includes(ids[0]) ? '' : ' hidden'}>${marked.parse(p.md.join('\n'))}</div>`).join('');
+    g.placed = true;
+    return `<div class="providers"><div class="provider-bar"><span class="provider-bar-label">Provider</span><div class="provider-tabs" role="tablist" aria-label="Model provider">${tabs}</div></div>${panels}</div>\n`;
+  });
+}
+
+// Raw <img> provider logos in the Markdown, such as the ones in a table. On GitHub a <picture> picks the mark for the
+// theme; the site has its own theme switch, so it shows both marks and lets the CSS pick one.
+function providerImages(html, ctx) {
+  html = html.replace(/<picture>\s*<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">\s*<img ([^>]*?)>\s*<\/picture>/g, (all, dark, attrs) => {
+    const light = attrs.match(/\bsrc="([^"]+)"/)?.[1];
+    if (!light || attrs.includes('class=')) return all;
+    return `<img class="provider-logo logo-light" ${attrs}><img class="provider-logo logo-dark" ${attrs.replace(/\bsrc="[^"]+"/, `src="${dark}"`)}>`;
+  });
+  return html.replace(/<img ((?:(?!class=)[^>])*?\bsrc="([^"]*\/assets\/providers\/[^"]+)"[^>]*)>/g, '<img class="provider-logo" $1>')
+    .replace(/<img class="provider-logo[^"]*" [^>]*?\bsrc="([^"]+)"/g, (all, src) => { ctx.resolveAsset(src); return all; });
+}
+
 export async function renderLab(markdown, ctx) {
   ctx.toc = [];
   // includes
@@ -326,6 +406,9 @@ export async function renderLab(markdown, ctx) {
     if (unknown.length) throw new Error(`unknown setup task "${unknown.join('", "')}" in <!-- setup-done: ${list} -->`);
     return `<div hidden data-setup-done="${tasks.map((t) => t.key).join(' ')}"></div>`;
   });
+
+  const providers = extractProviderGroups(src);
+  src = providers.src;
 
   // Split into segments by track / steps markers
   const markerRe = /<!--\s*(track:\s*([\w-]+)\s*(?:\|\s*([^>]*?))?|\/tracks|steps|\/steps)\s*-->/g;
@@ -369,7 +452,10 @@ export async function renderLab(markdown, ctx) {
       html += `<div class="tracks" data-tracks="${seg.tracks.map((t) => t.id).join(' ')}"><div class="track-bar"><span class="track-bar-label">Choose your track</span><div class="track-tabs" role="tablist" aria-label="Lab track">${tabs}</div></div>${panels}</div>`;
     }
   }
-  html = enhanceHtml(html);
+  html = renderProviderGroups(html, providers.groups, ctx, marked);
+  const lost = providers.groups.find((g) => !g.placed);
+  if (lost) throw new Error(`the provider group of "${lost.panels[0].label}" didn't render; put it outside lists and HTML blocks`);
+  html = providerImages(enhanceHtml(html), ctx);
   return { html, toc: ctx.toc, tracks: [...new Set(tracks)], steps };
 }
 

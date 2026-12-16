@@ -332,6 +332,35 @@ az aigateway model policy set-token-limit -g "$RG" --gateway-name "$GATEWAY" --p
 - Each `###` inside a track is a step. Keep steps small: one screen or one command block.
 - Use `<!-- steps -->` … `<!-- /steps -->` to number `###` steps outside track tabs.
 
+### Provider panels
+
+A lab that works with any of several model providers, such as lab 03, shows one example per provider. The reader
+picks a provider once in a toggle above the first group, and every group on the page follows that choice, which
+is remembered across labs. On GitHub, each panel is a collapsed `<details>` with the provider's name.
+
+````markdown
+<!-- provider: anthropic -->
+```bash title="Bash"
+curl -sS "$AI_GATEWAY_URL/default/models/anthropic/v1/messages" ...
+```
+
+<!-- provider: openai, aws-bedrock, google-vertex-ai, gemini-api, hugging-face | Other providers -->
+```bash title="Bash"
+curl -sS "$AI_GATEWAY_URL/default/models/openai/v1/chat/completions" ...
+```
+
+<!-- /providers -->
+````
+
+- Consecutive `<!-- provider: id[, id…] | Label -->` markers form one group; `<!-- /providers -->` closes it. The
+  label is optional and defaults to the providers' names.
+- Provider ids: `anthropic`, `openai`, `aws-bedrock`, `google-vertex-ai`, `gemini-api`, `hugging-face`
+  (`PROVIDERS` in `site/github.mjs`). Each group must cover every id exactly once, or the build warns.
+- A group can sit inside a track or between steps, but a panel can't contain `##` or `###` headings, track or
+  steps markers, or another group. Don't put a group inside a list, a blockquote, a table, or an HTML block.
+- Inside a panel, title the fences as anywhere else (`title="Bash"`, `title="PowerShell"`): the site shows them
+  as tabs, and sync wraps them in `<details>` lines for GitHub.
+
 ### Click paths
 
 Write UI navigation as bold items separated by `›`: `**Policies** › **Add policy** › **Token rate limit**`.
@@ -471,8 +500,10 @@ Kinds: `NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`. A blockquote starting w
   `embeddings.svg`, `conditional-routing.svg`, `auto-model-selection.svg`, `model-failover.svg`, `agent-hooks.svg`,
   `jev-decisions.svg`, `foundry-connection.svg`, `copilot-obo.svg`, `connector-obo.svg`,
   `toolbox-obo.svg`.
-- Provider logos in `assets/providers/`: `microsoft-foundry.png`, `azure-openai.png`, `openai.png`,
-  `anthropic.png`, `aws-bedrock.png`, `google-vertex.png`, `custom-models.png`.
+- Provider logos in `assets/providers/`, as SVG: `microsoft-foundry.svg`, `anthropic.svg`, `amazon-bedrock.svg`,
+  `google-vertex-ai.svg`, `hugging-face.svg`, `custom-api.svg`, `typesafe-ai-light.svg`, and the light and dark
+  pairs `openai-light.svg`/`openai-dark.svg` and `google-gemini-light.svg`/`google-gemini-dark.svg`. A logo that
+  ends in `-light.svg` gets its `-dark.svg` twin in the dark theme: reference only the light one.
 
 ### Interactive widgets
 
