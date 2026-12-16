@@ -380,9 +380,11 @@ az aigateway telemetry-exporter list -g $RG --gateway-name $GATEWAY --query "[].
 </details> <!-- gh -->
 
 To change the exporter later, such as to turn on `--payload-capture`, run `az aigateway telemetry-exporter update`
-with the same name and only the settings that change. `create` doesn't overwrite an exporter: when you run this step
-again, it fails with `The telemetry exporter already exists; use telemetry-exporter update.` Run the same command
-with `update` in place of `create` instead.
+with the same name and only the settings that change. `--open-telemetry` and `--telemetry` each replace their whole
+setting, so to change one endpoint or claim, pass all three endpoints or every claim again. `create` doesn't
+overwrite an exporter: when you run this step again, it fails with
+`The telemetry exporter already exists; use telemetry-exporter update.` Run the same command with `update` in place
+of `create` instead.
 
 > [!NOTE]
 > `--open-telemetry` takes each endpoint as a URL and nests the managed identity as `credentials`. The `aigateway`

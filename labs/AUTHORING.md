@@ -205,7 +205,10 @@ lab. Follow [lab 06](06-token-limits/) and the quick start:
 - The track's sections are **Review the templates** (with `<!-- include: -->`), **Deploy with azd up** (`cd` into the
   lab folder, `azd env new aigw-labNN --location eastus2 --subscription …`, then `azd up`), and **Read the outputs and
   the key**. Its **Clean up** section runs `azd down --purge --force`, which deletes the resource group and purges the
-  Foundry account. Add a `[!TIP]` to **Before you begin** saying the track needs no earlier lab.
+  Foundry account. Add a `[!TIP]` to **Before you begin** saying the track needs no earlier lab. When the track
+  creates a runtime API key, the tip also names the key, lists the steps that send it, and says that it works only
+  after a gateway **Owner** enables key-based access, as in lab 26. If the track belongs only to the API-key client
+  exercises, as in lab 02, the tip says so first, so readers don't take the whole lab for a key-based one.
 - The track's label is **Bicep + azd**. The site shows the label of the lab's first `iac` marker instead when a lab
   uses another one, such as **Policy as code** in lab 09 or **Bicep** in lab 21.
 
@@ -329,6 +332,35 @@ az aigateway model policy set-token-limit -g "$RG" --gateway-name "$GATEWAY" --p
 - Each `###` inside a track is a step. Keep steps small: one screen or one command block.
 - Use `<!-- steps -->` … `<!-- /steps -->` to number `###` steps outside track tabs.
 
+### Provider panels
+
+A lab that works with any of several model providers, such as lab 03, shows one example per provider. The reader
+picks a provider once in a toggle above the first group, and every group on the page follows that choice, which
+is remembered across labs. On GitHub, each panel is a collapsed `<details>` with the provider's name.
+
+````markdown
+<!-- provider: anthropic -->
+```bash title="Bash"
+curl -sS "$AI_GATEWAY_URL/default/models/anthropic/v1/messages" ...
+```
+
+<!-- provider: openai, aws-bedrock, google-vertex-ai, gemini-api, hugging-face | Other providers -->
+```bash title="Bash"
+curl -sS "$AI_GATEWAY_URL/default/models/openai/v1/chat/completions" ...
+```
+
+<!-- /providers -->
+````
+
+- Consecutive `<!-- provider: id[, id…] | Label -->` markers form one group; `<!-- /providers -->` closes it. The
+  label is optional and defaults to the providers' names.
+- Provider ids: `anthropic`, `openai`, `aws-bedrock`, `google-vertex-ai`, `gemini-api`, `hugging-face`
+  (`PROVIDERS` in `site/github.mjs`). Each group must cover every id exactly once, or the build warns.
+- A group can sit inside a track or between steps, but a panel can't contain `##` or `###` headings, track or
+  steps markers, or another group. Don't put a group inside a list, a blockquote, a table, or an HTML block.
+- Inside a panel, title the fences as anywhere else (`title="Bash"`, `title="PowerShell"`): the site shows them
+  as tabs, and sync wraps them in `<details>` lines for GitHub.
+
 ### Click paths
 
 Write UI navigation as bold items separated by `›`: `**Policies** › **Add policy** › **Token rate limit**`.
@@ -377,6 +409,14 @@ short status line with an emoji, so that readers see at a glance what happened. 
   `echo "<emoji> …"` with no variables on the next line. `&&` works in Bash and in PowerShell 7, which the labs
   need.
 - **Pitfalls:** no `!` in Bash echo strings, and write `"${VAR}:"` instead of `"$VAR:"` in PowerShell strings.
+- **Python packages:** install a sample's `requirements.txt` in a virtual environment, created in the same block as
+  `pip install`, because macOS has no `python` or `pip` command outside one, and Homebrew's Python refuses global
+  installs with `error: externally-managed-environment`. In Bash, run
+  `python3 -m venv .venv && source .venv/bin/activate`. In PowerShell, set `$python = $IsWindows ? "python" : "python3"`,
+  then run `& $python -m venv .venv` and `& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")`. In a
+  `title="Python"` language tab, use the Bash form with a `# PowerShell: …` comment. Follow it with a checkpoint
+  that the prompt starts with `(.venv)`, and say "in the shell where `.venv` is active" before a later section runs
+  `python`. Lab 32's **Install the SDK** is the model.
 - **Secret prompts:** read a secret with `printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && echo` in Bash,
   never `read -rsp` or `read -p`, which zsh rejects with `-p: no coprocess`. In PowerShell, use
   `Read-Host -AsSecureString` and convert the value only where a command needs it.
@@ -460,8 +500,10 @@ Kinds: `NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`. A blockquote starting w
   `embeddings.svg`, `conditional-routing.svg`, `auto-model-selection.svg`, `model-failover.svg`, `agent-hooks.svg`,
   `jev-decisions.svg`, `foundry-connection.svg`, `copilot-obo.svg`, `connector-obo.svg`,
   `toolbox-obo.svg`.
-- Provider logos in `assets/providers/`: `microsoft-foundry.png`, `azure-openai.png`, `openai.png`,
-  `anthropic.png`, `aws-bedrock.png`, `google-vertex.png`, `custom-models.png`.
+- Provider logos in `assets/providers/`, as SVG: `microsoft-foundry.svg`, `anthropic.svg`, `amazon-bedrock.svg`,
+  `google-vertex-ai.svg`, `hugging-face.svg`, `custom-api.svg`, `typesafe-ai-light.svg`, and the light and dark
+  pairs `openai-light.svg`/`openai-dark.svg` and `google-gemini-light.svg`/`google-gemini-dark.svg`. A logo that
+  ends in `-light.svg` gets its `-dark.svg` twin in the dark theme: reference only the light one.
 
 ### Interactive widgets
 
@@ -542,37 +584,48 @@ Keep the video optional: every step it shows must also be written in the lab.
   `https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com` for `aigw-labs-001`. Always read it from the
   gateway, never build it from the name, and write it as `<gateway-url>` in commands and code.
 - Policy `counterKey` values are arrays: `counterKey: [ 'identity' ]` or `[ 'ipAddress' ]`.
-- CLI tracks use the `az aigateway` extension (1.0.0b34 or later, see
+- CLI tracks use the `az aigateway` extension (1.0.0b36 or later, see
   [Install the aigateway extension](SETUP.md#install-the-aigateway-extension)). It calls API version `2026-11-01`
   and prints the same names as REST, Bicep, and Terraform (`modelProviderType`, a top-level `authentication`,
   `foundry.endpoint.url`, `telemetryExporterType`, `blockList`, `mode`, `count`, `period`), so every checkpoint
   quotes those names. `model-provider create` and `update` still take the preview input shape in `--foundry` and
-  `--custom` (a string `endpoint`). Use the extension for gateways (including `network update`), providers,
-  models, aliases (`model-alias update --policies` for an alias's policies), model policies
-  (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies (`az aigateway policy`, with
-  `--gateway-name`), telemetry exporters, API keys (including `api-key update --state` and
-  `api-key regenerate --key-type primary`, the `regeneratePrimaryKey` operation), and MCP servers (including `mcp update --versions`, `--allow-list`,
-  `--block-list`, and `--policies` for agent hooks). The `policy set-*` and `policy remove` commands keep the
-  other Gateway scope policies. 1.0.0b34 removed the content safety options: at model scope, read the policies,
-  merge, and write them back with `model update --policies`; at Gateway scope, use `az rest`. Don't pass
-  `--failure-mode` to `mcp create`: it never sends `failureMode`, and an endpoint's `mode` (`failClosed` or
-  `failOpen`) decides. Don't pass `--sku` to `az aigateway create`: the service default, `Standard`, is the only
-  SKU it accepts. `api-key create` sets the display name to the key name when you omit `--display-name`. Create a
-  model with `model create --foundry-resource-id --deployment` or with
+  `--custom` (a string `endpoint`); write a URL in `--custom` as `"{endpoint:{url:'https://…'}}"`, because a colon
+  ends a shorthand value. Use the extension for gateways (including `network update` and
+  `network private-link-resource list`), providers (`--authentication` for a provider's credentials), models,
+  aliases (including `--backend-model … when=… selector-model-name=…`, `--selection-order`, `--session-key`,
+  `--selection-objective`, `--request-overrides`, `--failure`, `--max-retry-attempts`, and `--policies`), model
+  policies (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies
+  (`az aigateway policy`, with `--gateway-name`), telemetry exporters, API keys (including
+  `api-key update --state` and `api-key regenerate --key-type primary`, the `regeneratePrimaryKey` operation), and
+  MCP servers (including `mcp update --versions`, `--allow-list`, `--block-list`, and `--policies` for agent hooks).
+  The `policy set-*` and `policy remove` commands keep the other Gateway scope policies. 1.0.0b34 removed the content
+  safety options, and 1.0.0b36 has none: at model scope, read the policies, merge, and write them back with
+  `model update --policies`; at Gateway scope, use `az rest`. MCP servers have no top-level failure mode: each
+  endpoint's `mode` (`failClosed` or `failOpen`) decides. With `--url`, `mcp create --failure-mode` sets that
+  endpoint's `mode`; with `--endpoints`, the extension rejects `--failure-mode`, so set `mode` in each endpoint, and
+  `mcp update` has no `--failure-mode`. Don't
+  pass `--sku` to `az aigateway create`: the service default, `Standard`, is the only SKU it accepts, and the
+  extension allows only `Consumption`. `api-key create` sets the display name to the key name when you omit
+  `--display-name`. Create a model with `model create --foundry-resource-id --deployment` or with
   `--deployment-config "{resourceId:…,modelName:…}"`, or import every deployment with
-  `model-provider import --foundry-resource-id`.
+  `model-provider import --foundry-resource-id`. Running `model create` again succeeds only when every option
+  matches; otherwise it fails with `already exists and differs at`, so change a model with `model update`.
   `--api-format` can't express embeddings or decision models: pass `--supported-endpoints /openai/v1/embeddings`
-  or `typesafe/v1/systemone` instead. Call ARM with `az rest` only for what the extension can't do yet: MCP server
-  access (`accessState`), backend conditions, session affinity, failover, auto model selection, content safety at
-  Gateway scope, a gateway's private link resources, and writing a whole policy array from a file. Read any alias
-  with `model-alias show`, but change aliases with conditions, failover rules, or auto model selection only with
-  `az rest`: `model-alias set` and `update --backend-model` drop `when` and `selectorModelName`. Say why in one
-  sentence. Set `GATEWAY_ID` with `az aigateway show`, plus `WS`
+  or `typesafe/v1/systemone` instead. An identity with a workspace role (AI Gateway Developer or Contributor) can't
+  read the gateway, so its commands take `--gateway-id` (`list`) or `--ids` (other commands), never `-g` and
+  `--gateway-name`. Call ARM with `az rest` only for what the extension can't do yet: MCP server access
+  (`accessState`, because `mcp update --access-state` sends `Blocked` and the service accepts only `blocked`),
+  content safety at Gateway scope, resetting a provider's whole `authentication` (`model-provider update` merges
+  and ignores `null`), and writing a whole Gateway scope policy array from a file. Say why in one sentence. The CLI
+  can't remove an alias's session affinity, auto model selection, or failure rules: delete the alias and create
+  it again. Set `GATEWAY_ID` with `az aigateway show`, plus `WS`
   (`https://management.azure.com$GATEWAY_ID/workspaces/default`) and `API` (`api-version=2026-11-01`), only in
   tracks that still call `az rest`. Publish aliases with `model-alias set`, which creates the alias or updates it,
-  so a step can run again. `--token-counter-key` takes one or more values (`Identity IPAddress`).
-  `model-provider update --foundry` and `--custom` merge a partial JSON value into the provider's settings.
-  `PATCH` and `--policies` replace whole arrays such as `properties.policies`, so read, edit, then write.
+  so a step can run again. `--token-counter-key` (or `--counter-key`) takes one or more values
+  (`Identity IPAddress`). `model-provider update --foundry`, `--custom`, and `--authentication` merge a partial
+  JSON value into the provider's settings. `mcp update --policies` merges by policy type and ID, `--policies '[]'`
+  clears them, and `--replace-policies true` writes the whole array. `PATCH`, `model update --policies`, and
+  `model-alias update --policies` replace whole arrays such as `properties.policies`, so read, edit, then write.
 - Parameterize names and locations; default `location` to `resourceGroup().location` in resource-group-scoped
   modules.
 - Mirror the structure of the existing labs: lab 06 for a Bicep + azd track (see [azd templates](#azd-templates)),

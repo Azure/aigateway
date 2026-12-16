@@ -1,6 +1,7 @@
 // Lab 03 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then an Anthropic provider with two Claude models behind three
-// aliases. The Anthropic key comes from ANTHROPIC_API_KEY in the azd environment and is never an output.
+// model, default alias, and runtime API key, then a custom model provider with two models behind three aliases. The
+// defaults add Anthropic; set the PROVIDER_* values in the azd environment for another provider. The provider key
+// comes from PROVIDER_API_KEY in the azd environment and is never an output.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -12,17 +13,36 @@ param environmentName string
 @metadata({ azd: { type: 'location' } })
 param location string
 
-@secure()
-@description('The Anthropic API key. azd reads it from ANTHROPIC_API_KEY.')
-param anthropicApiKey string
+@description('Name of the custom provider. azd reads it from PROVIDER_NAME.')
+param providerName string = 'anthropic'
 
-@description('A fast model that your Anthropic key can call. azd reads it from FAST_MODEL.')
+@description('Display name of the provider. azd reads it from PROVIDER_DISPLAY_NAME.')
+param providerDisplayName string = 'Anthropic'
+
+@description('Base URL of the provider\'s API. azd reads it from PROVIDER_ENDPOINT.')
+param endpointUrl string = 'https://api.anthropic.com'
+
+@description('Header that carries the key. azd reads it from PROVIDER_AUTH_HEADER.')
+param authHeaderName string = 'x-api-key'
+
+@description('Scheme before the key: empty or Bearer. azd reads it from PROVIDER_AUTH_SCHEME.')
+@allowed([ '', 'Bearer' ])
+param authScheme string = ''
+
+@secure()
+@description('The provider\'s API key or access token. azd reads it from PROVIDER_API_KEY.')
+param apiKey string
+
+@description('Path that the gateway appends to the endpoint. azd reads it from PROVIDER_PATH.')
+param providerPath string = '/v1/messages'
+
+@description('A fast model that your key can call. azd reads it from FAST_MODEL.')
 param fastModel string = 'claude-haiku-5-5'
 
-@description('A bigger model that your Anthropic key can call. azd reads it from SMART_MODEL.')
+@description('A bigger model that your key can call. azd reads it from SMART_MODEL.')
 param smartModel string = 'claude-sonnet-5-5'
 
-@description('The backend model behind support-chat: empty for fastModel, or smartModel. azd reads it from SUPPORT_CHAT_MODEL.')
+@description('The backend model behind support-chat: empty for fastModel, or smartModel as the model ID or the resource name. azd reads it from SUPPORT_CHAT_MODEL.')
 param supportChatModel string = ''
 
 @description('Per-caller tokens per minute for support-chat. azd reads it from SUPPORT_CHAT_TOKENS_PER_MINUTE.')
@@ -54,12 +74,18 @@ module base '../../quickstart/infra/resources.bicep' = {
   }
 }
 
-module anthropic 'anthropic-aliases.bicep' = {
-  name: 'aigw-anthropic-aliases'
+module providerAliases 'provider-aliases.bicep' = {
+  name: 'aigw-provider-aliases'
   scope: rg
   params: {
     gatewayName: base.outputs.gatewayName
-    anthropicApiKey: anthropicApiKey
+    providerName: providerName
+    providerDisplayName: providerDisplayName
+    endpointUrl: endpointUrl
+    authHeaderName: authHeaderName
+    authScheme: authScheme
+    apiKey: apiKey
+    providerPath: providerPath
     fastModel: fastModel
     smartModel: smartModel
     supportChatModel: empty(supportChatModel) ? fastModel : supportChatModel
@@ -76,6 +102,7 @@ output AI_GATEWAY_PROVIDER string = base.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = base.outputs.modelName
 output AI_GATEWAY_MODEL string = base.outputs.aliasName
 output FOUNDRY_ACCOUNT_NAME string = base.outputs.foundryName
-output ANTHROPIC_PROVIDER string = anthropic.outputs.providerName
-output ANTHROPIC_FAST_MODEL string = anthropic.outputs.fastModel
-output ANTHROPIC_SMART_MODEL string = anthropic.outputs.smartModel
+output PROVIDER_NAME string = providerAliases.outputs.providerName
+output PROVIDER_FAST_MODEL string = providerAliases.outputs.fastModel
+output PROVIDER_SMART_MODEL string = providerAliases.outputs.smartModel
+output PROVIDER_CALL_URL string = providerAliases.outputs.callUrl

@@ -325,11 +325,11 @@ if ($?) { Write-Host "🔐 Token limit, request rate limit, and IP filter are on
 
 ### Add content safety
 
-The `aigateway` extension 1.0.0b34 removed its content safety options until they match API version
-`2026-11-01`, so this step calls the management API with `az rest`. Gateway scope policies live in the
-`properties.policies` array of the gateway's `default` workspace, and a `PATCH` **replaces the whole array**, so
-the commands read it, swap in **Balanced** (`Medium`) content safety, and write the result back. That keeps the
-three policies you just set and every other Gateway scope policy.
+The `aigateway` extension 1.0.0b36 has no content safety option, so this step calls the management API with
+`az rest`. Gateway scope policies live in the `properties.policies` array of the gateway's `default` workspace,
+and a `PATCH` **replaces the whole array**, so the commands read it, swap in **Balanced** (`Medium`) content
+safety, and write the result back. That keeps the three policies you just set and every other Gateway scope
+policy.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1002,7 +1002,7 @@ Select **Policies**. For each of the four policies with **Gateway** scope, selec
 ### Remove the baseline
 
 `az aigateway policy remove` removes the token limit, request rate limit, and IP filter. Content safety has no
-`az aigateway` option in extension 1.0.0b34, so the second command reads the Gateway scope policies, drops the
+`az aigateway` option in extension 1.0.0b36, so the second command reads the Gateway scope policies, drops the
 content safety policy, and writes the rest back with `az rest`.
 
 <details open><summary>Bash</summary> <!-- gh -->

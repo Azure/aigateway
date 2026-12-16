@@ -234,7 +234,8 @@ if ($?) { Write-Host "🔐 Token limit of 1,000 tokens per minute is on $MODEL" 
 
 The command prints the model's policies. `--token-period` accepts `minute` (the default), `hour`, or `day`.
 `--token-counter-key` accepts `Identity` (the default), `IPAddress`, or both, as the portal's **Counter dimensions**
-allows: `--token-counter-key Identity IPAddress` gives each caller identity and IP address its own counter.
+allows: `--token-counter-key Identity IPAddress` gives each caller identity and IP address its own counter. From
+extension 1.0.0b36, `--counter-key`, the name that `set-cost-limit` uses, works too.
 
 ### Confirm the policy
 

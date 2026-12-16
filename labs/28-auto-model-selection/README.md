@@ -107,10 +107,6 @@ export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --quer
 echo "🆔 Gateway: $GATEWAY_ID"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Build the management URL of the gateway's default workspace, and the API version, for the az rest calls
-export WS="https://management.azure.com$GATEWAY_ID/workspaces/default"
-export API="api-version=2026-11-01"
-
 # Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
 export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n app-first-call \
   --query primaryKey -o tsv)"
@@ -148,10 +144,6 @@ $FOUNDRY_ID = az cognitiveservices account show -g $FOUNDRY_RG -n $FOUNDRY_ACCOU
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🆔 Gateway: $GATEWAY_ID"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
-
-# Build the management URL of the gateway's default workspace, and the API version, for the az rest calls
-$WS  = "https://management.azure.com$GATEWAY_ID/workspaces/default"
-$API = "api-version=2026-11-01"
 
 # Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
 $env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets -g $RG --gateway-name $GATEWAY -n app-first-call `
@@ -370,11 +362,11 @@ if ($?) { Write-Host "✨ Model $LARGE_BACKEND is published through $PROVIDER" }
 
 ### Create the auto alias
 
-The `az aigateway model-alias` commands have no options yet for auto model selection, so this step sends the whole
-alias to the management API with `az rest`, at API version `2026-11-01`. A `PUT` creates the alias or replaces all
-of it. Each backend model gets its `selectorModelName`, and `selectionOrder` runs priority before Model Router.
-`az aigateway model-alias show` prints these settings, but `model-alias set` and `update --backend-model` can't send
-`selectorModelName`, so they fail on this alias.
+`az aigateway model-alias set` creates the alias, or changes only the options that you pass when the alias
+exists. Each `--backend-model` adds a backend model with its `resource-id`, `priority`, `weight`, and the
+`selector-model-name` that Model Router knows it by. `--selection-order` runs priority before Model Router, and
+`--selection-objective` sets the objective. These options need the `aigateway` extension 1.0.0b36 or later. Later
+`set` and `update` commands keep a backend model's selector model when you pass the model again without it.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -382,19 +374,14 @@ of it. Each backend model gets its `selectorModelName`, and `selectionOrder` run
 # Build the resource ID prefix of the provider's backend models
 export MODELS="$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models"
 
-# Build the alias: both models at priority 0 with their selector names, priority first, then the Balanced objective
-BODY="$(jq -cn --arg small "$SMALL" --arg large "$LARGE" --arg models "$MODELS" --arg backend "$LARGE_BACKEND" '
-  {properties: {
-    description: "Model Router picks \($small) or \($large) for each prompt",
-    backendModels: [
-      {resourceId: "\($models)/\($small)", priority: 0, weight: 1, selectorModelName: $small},
-      {resourceId: "\($models)/\($backend)", priority: 0, weight: 1, selectorModelName: $large}],
-    selectionOrder: ["priority", "autoModelSelection"],
-    autoModelSelection: {objective: "Balanced", allowedRequestOverrides: []}}}')"
-
-# Create or replace the alias, then print its auto model selection
+# Create or update the alias: both models at priority 0 with their selector names, priority first, then the
+# Balanced objective. Then print its auto model selection
 echo "🔖 Alias $ALIAS:"
-az rest --method put --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$AUTO"
+az aigateway model-alias set -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" \
+  --description "Model Router picks $SMALL or $LARGE for each prompt" \
+  --backend-model resource-id="$MODELS/$SMALL" priority=0 weight=1 selector-model-name="$SMALL" \
+  --backend-model resource-id="$MODELS/$LARGE_BACKEND" priority=0 weight=1 selector-model-name="$LARGE" \
+  --selection-order priority autoModelSelection --selection-objective Balanced | jq -r "$AUTO"
 ```
 </details> <!-- gh -->
 
@@ -404,21 +391,14 @@ az rest --method put --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$AU
 # Build the resource ID prefix of the provider's backend models
 $MODELS = "$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models"
 
-# Build the alias: both models at priority 0 with their selector names, priority first, then the Balanced objective
-# Write it to a file, which --body reads with the @ prefix, so that its quotes reach az intact
-@{ properties = @{
-    description        = "Model Router picks $SMALL or $LARGE for each prompt"
-    backendModels      = @(
-      @{ resourceId = "$MODELS/$SMALL"; priority = 0; weight = 1; selectorModelName = $SMALL },
-      @{ resourceId = "$MODELS/$LARGE_BACKEND"; priority = 0; weight = 1; selectorModelName = $LARGE })
-    selectionOrder     = @("priority", "autoModelSelection")
-    autoModelSelection = @{ objective = "Balanced"; allowedRequestOverrides = @() } } } |
-  ConvertTo-Json -Depth 10 -Compress | Set-Content -Path alias.json
-
-# Create or replace the alias, print its auto model selection, and delete the file
+# Create or update the alias: both models at priority 0 with their selector names, priority first, then the
+# Balanced objective. Then print its auto model selection
 Write-Host "🔖 Alias ${ALIAS}:"
-Show-Auto (az rest --method put --url "$WS/aliases/${ALIAS}?$API" --body '@alias.json' | ConvertFrom-Json)
-Remove-Item alias.json
+Show-Auto (az aigateway model-alias set -g $RG --gateway-name $GATEWAY -n $ALIAS `
+  --description "Model Router picks $SMALL or $LARGE for each prompt" `
+  --backend-model resource-id="$MODELS/$SMALL" priority=0 weight=1 selector-model-name="$SMALL" `
+  --backend-model resource-id="$MODELS/$LARGE_BACKEND" priority=0 weight=1 selector-model-name="$LARGE" `
+  --selection-order priority autoModelSelection --selection-objective Balanced | ConvertFrom-Json)
 ```
 </details> <!-- gh -->
 
@@ -1368,16 +1348,15 @@ the alias's objective to **Cost**. The apps don't change.
 
 ### Switch the objective
 
-A `PATCH` changes only the fields that it sends, but it replaces `autoModelSelection` as a whole: a body with only
-`objective` also clears `allowedRequestOverrides`. Always send both fields.
+`az aigateway model-alias update` changes only the options that you pass. `--selection-objective` switches the
+objective, and the backend models, the routing order, and the caller overrides stay as they are.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Switch the objective to Cost, and send the overrides too, because a PATCH replaces all of autoModelSelection
+# Switch the objective to Cost, then print the alias's auto model selection
 echo "🔖 Alias $ALIAS:"
-az rest --method patch --url "$WS/aliases/$ALIAS?$API" \
-  --body '{"properties": {"autoModelSelection": {"objective": "Cost", "allowedRequestOverrides": []}}}' |
+az aigateway model-alias update -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" --selection-objective Cost |
   jq -r "$AUTO"
 ```
 </details> <!-- gh -->
@@ -1385,12 +1364,10 @@ az rest --method patch --url "$WS/aliases/$ALIAS?$API" \
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Switch the objective to Cost, and send the overrides too, because a PATCH replaces all of autoModelSelection
-@{ properties = @{ autoModelSelection = @{ objective = "Cost"; allowedRequestOverrides = @() } } } |
-  ConvertTo-Json -Depth 10 -Compress | Set-Content -Path alias.json
+# Switch the objective to Cost, then print the alias's auto model selection
 Write-Host "🔖 Alias ${ALIAS}:"
-Show-Auto (az rest --method patch --url "$WS/aliases/${ALIAS}?$API" --body '@alias.json' | ConvertFrom-Json)
-Remove-Item alias.json
+Show-Auto (az aigateway model-alias update -g $RG --gateway-name $GATEWAY -n $ALIAS --selection-objective Cost |
+  ConvertFrom-Json)
 ```
 </details> <!-- gh -->
 
@@ -1516,7 +1493,7 @@ gpt-5-mini-2025-08-07     10 requests     376 prompt tokens    5498 output token
 
 Every prompt now goes to `gpt-5-mini`, the hard ones too. That's the trade-off that the portal hint warns about:
 the bill drops, and the hard answers come from the smaller model. `gpt-5-mini` also used the whole 1,000-token cap
-on every hard prompt, so some of its answers stop before the end. Compare its answers to the hard prompts with the
+on most hard prompts, so some of its answers stop before the end. Compare its answers to the hard prompts with the
 earlier run's before you pick this objective for a real workload.
 
 > **Checkpoint**
@@ -1582,16 +1559,15 @@ The gateway refuses the request with `HTTP 403` before it reaches a model. Allow
 
 ### Allow per-request overrides
 
-`allowedRequestOverrides` accepts `objective`, for the request's objective, and `model`, for its model pool. Send
-both, with the same objective.
+`--request-overrides` takes `objective`, for the request's objective, and `model`, for its model pool. `update`
+keeps the `Cost` objective.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Let callers override the objective and narrow the model pool, and keep the Cost objective
+# Let callers override the objective and narrow the model pool, then print the alias's auto model selection
 echo "🔖 Alias $ALIAS:"
-az rest --method patch --url "$WS/aliases/$ALIAS?$API" \
-  --body '{"properties": {"autoModelSelection": {"objective": "Cost", "allowedRequestOverrides": ["model", "objective"]}}}' |
+az aigateway model-alias update -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" --request-overrides model objective |
   jq -r "$AUTO"
 ```
 </details> <!-- gh -->
@@ -1599,12 +1575,10 @@ az rest --method patch --url "$WS/aliases/$ALIAS?$API" \
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Let callers override the objective and narrow the model pool, and keep the Cost objective
-@{ properties = @{ autoModelSelection = @{ objective = "Cost"; allowedRequestOverrides = @("model", "objective") } } } |
-  ConvertTo-Json -Depth 10 -Compress | Set-Content -Path alias.json
+# Let callers override the objective and narrow the model pool, then print the alias's auto model selection
 Write-Host "🔖 Alias ${ALIAS}:"
-Show-Auto (az rest --method patch --url "$WS/aliases/${ALIAS}?$API" --body '@alias.json' | ConvertFrom-Json)
-Remove-Item alias.json
+Show-Auto (az aigateway model-alias update -g $RG --gateway-name $GATEWAY -n $ALIAS `
+  --request-overrides model objective | ConvertFrom-Json)
 ```
 </details> <!-- gh -->
 

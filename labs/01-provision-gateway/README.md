@@ -209,7 +209,9 @@ az group create --name "$RG" --location "$LOCATION" --output none &&
 
 `az aigateway create` only needs the name, the region, and the managed identity. Without `--sku`, the gateway gets
 the service's default SKU, `Standard`, like a gateway that you create in the portal. There's no capacity or
-publisher to set. The command waits until provisioning finishes, usually within a few minutes.
+publisher to set. Public network access is enabled by default. With `--public-network-access Disabled`, the gateway
+rejects calls from the internet with `403`, so keep the default for these labs. The command waits until
+provisioning finishes, usually within a few minutes.
 
 <details open><summary>Bash</summary> <!-- gh -->
 

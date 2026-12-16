@@ -1832,8 +1832,10 @@ portal's policy with one that has both intervention points.
 
 ### Write the policy
 
-`az aigateway mcp update --policies` replaces the server's whole policy array. Read the server's policies with
-`az aigateway mcp show`, keep the others, and add the hook.
+By default, `az aigateway mcp update --policies` merges: it updates the policy with the same type and ID, and keeps
+the others. A server takes only one agent hooks policy, though, and a hook added in the portal has another ID. Read
+the server's policies with `az aigateway mcp show`, drop every agent hooks policy, add the hook, and write the whole
+array with `--replace-policies true`.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1847,8 +1849,9 @@ POLICIES="$(az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SE
   jq -c --argjson hook "$HOOK_POLICY" '[(.properties.policies // [])[] | select(.type != "agentHooks")] + [$hook]')"
 echo "📝 Policies to write: $(jq length <<< "$POLICIES"), including tool-guard"
 
-# Replace the server's whole policies array with the merged one
-az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" --policies "$POLICIES" -o none &&
+# Replace the server's whole policies array with the new one, so that no other agent hooks policy stays
+az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" --policies "$POLICIES" \
+  --replace-policies true -o none &&
   echo "🔐 Agent hooks policy tool-guard is on the $MCP_SERVER MCP server"
 ```
 </details> <!-- gh -->
@@ -1873,7 +1876,8 @@ Write-Host "📝 Policies to write: $($policies.Count), including tool-guard"
 
 # Write the policies to a file, which --policies reads with the @ prefix, then replace the whole policies array
 ConvertTo-Json -InputObject $policies -Depth 10 -Compress | Set-Content -Path policies.json
-az aigateway mcp update -g $RG --gateway-name $GATEWAY -n $MCP_SERVER --policies '@policies.json' -o none
+az aigateway mcp update -g $RG --gateway-name $GATEWAY -n $MCP_SERVER --policies '@policies.json' `
+  --replace-policies true -o none
 if ($?) { Write-Host "🔐 Agent hooks policy tool-guard is on the $MCP_SERVER MCP server" }
 Remove-Item policies.json
 ```
@@ -2409,21 +2413,26 @@ them with the **Azure CLI** track's last three commands below.
 # Remove the agent hooks policy from the MCP server, and keep its other policies
 POLICIES="$(az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" -o json |
   jq -c '[(.properties.policies // [])[] | select(.type != "agentHooks")]')"
-az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" --policies "$POLICIES" -o none &&
+az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n "$MCP_SERVER" --policies "$POLICIES" \
+  --replace-policies true -o none &&
   echo "🚮 The agent hooks policy is removed from the $MCP_SERVER MCP server"
 
 # Delete the decision service's resource group: the function app, its network, storage, and logs
 az group delete -n "$HOOK_RG" --yes --no-wait &&
   echo "⏳ Resource group $HOOK_RG is being deleted"
 
-# Read the app registration's object ID, which the purge needs, then delete the app registration
+# Read the object IDs of the app registration and its service principal, which the purge needs, then delete the
+# app registration, which deletes its service principal too
 HOOK_OBJECT_ID="$(az ad app show --id "$HOOK_CLIENT_ID" --query id -o tsv)" &&
+  HOOK_SP_OBJECT_ID="$(az ad sp show --id "$HOOK_CLIENT_ID" --query id -o tsv)" &&
   az ad app delete --id "$HOOK_CLIENT_ID" &&
   echo "🚮 App registration $HOOK_CLIENT_ID is deleted"
 
-# Purge the app registration from the deleted items
-az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$HOOK_OBJECT_ID" &&
-  echo "🚮 App registration $HOOK_OBJECT_ID is purged"
+# Purge the app registration and its service principal from the deleted items
+for id in "$HOOK_OBJECT_ID" "$HOOK_SP_OBJECT_ID"; do
+  az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$id" &&
+    echo "🚮 Directory object $id is purged"
+done
 ```
 </details> <!-- gh -->
 
@@ -2434,7 +2443,8 @@ az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/delete
 $current  = az aigateway mcp show -g $RG --gateway-name $GATEWAY -n $MCP_SERVER -o json | ConvertFrom-Json
 $policies = @($current.properties.policies | Where-Object { $_ -and $_.type -ne 'agentHooks' })
 ConvertTo-Json -InputObject $policies -Depth 10 -Compress | Set-Content -Path policies.json
-az aigateway mcp update -g $RG --gateway-name $GATEWAY -n $MCP_SERVER --policies '@policies.json' -o none
+az aigateway mcp update -g $RG --gateway-name $GATEWAY -n $MCP_SERVER --policies '@policies.json' `
+  --replace-policies true -o none
 if ($?) { Write-Host "🚮 The agent hooks policy is removed from the $MCP_SERVER MCP server" }
 Remove-Item policies.json
 
@@ -2442,14 +2452,18 @@ Remove-Item policies.json
 az group delete -n $HOOK_RG --yes --no-wait
 if ($?) { Write-Host "⏳ Resource group $HOOK_RG is being deleted" }
 
-# Read the app registration's object ID, which the purge needs, then delete the app registration
-$HOOK_OBJECT_ID = az ad app show --id $HOOK_CLIENT_ID --query id -o tsv
+# Read the object IDs of the app registration and its service principal, which the purge needs, then delete the
+# app registration, which deletes its service principal too
+$HOOK_OBJECT_ID    = az ad app show --id $HOOK_CLIENT_ID --query id -o tsv
+$HOOK_SP_OBJECT_ID = az ad sp show --id $HOOK_CLIENT_ID --query id -o tsv
 az ad app delete --id $HOOK_CLIENT_ID
 if ($?) { Write-Host "🚮 App registration $HOOK_CLIENT_ID is deleted" }
 
-# Purge the app registration from the deleted items
-az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$HOOK_OBJECT_ID"
-if ($?) { Write-Host "🚮 App registration $HOOK_OBJECT_ID is purged" }
+# Purge the app registration and its service principal from the deleted items
+foreach ($id in $HOOK_OBJECT_ID, $HOOK_SP_OBJECT_ID) {
+  az rest --method delete --url "https://graph.microsoft.com/v1.0/directory/deletedItems/$id"
+  if ($?) { Write-Host "🚮 Directory object $id is purged" }
+}
 ```
 </details> <!-- gh -->
 

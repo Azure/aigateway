@@ -486,11 +486,17 @@ The first `output_item` pair is the model's reasoning item; the second is the me
 ### Install the SDK
 
 Each sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from the environment. Run the
-commands from the lab folder.
+commands from the lab folder. The Python tab installs the SDK in a virtual environment: macOS has no `python` or
+`pip` command outside one, and Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
 <details open><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Move into the samples' folder, and install their requirements
 cd infra
 pip install -r requirements.txt     # the openai package

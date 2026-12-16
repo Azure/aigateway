@@ -338,9 +338,12 @@ az cognitiveservices account deployment create -g $FOUNDRY_RG -n $FOUNDRY_ACCOUN
 ### Register the model with its token limit
 
 Register the deployment under the provider, then give the backend model a token limit of 100,000 tokens per minute
-for each caller. `az aigateway model policy set-token-limit` keeps any other policy that's already on the model. If
-you registered `gpt-6.1-sol` under this provider in another lab, `model create` fails with
-`The model already exists`: carry on with the token limit, which applies to the existing model.
+for each caller. `az aigateway model policy set-token-limit` keeps any other policy that's already on the model. You
+can run the step again: `model create` succeeds when the model already exists with the same settings, and
+`set-token-limit` warns `The existing token limit policy will be updated.` If you registered `gpt-6.1-sol` under this
+provider in another lab with other settings, `model create` fails with
+`The model already exists and differs at '<property>'`: carry on with the token limit, which applies to the existing
+model.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1624,7 +1627,9 @@ if __name__ == "__main__":
 
 ### Run a sample
 
-Run the commands from the lab folder (`labs/24-github-copilot-byok`).
+Run the commands from the lab folder (`labs/24-github-copilot-byok`). The Python tab installs the SDK in a virtual
+environment: macOS has no `python` or `pip` command outside one, and Homebrew's Python refuses global installs with
+`error: externally-managed-environment`.
 
 <details open><summary>TypeScript</summary> <!-- gh -->
 
@@ -1643,6 +1648,11 @@ npm start            # runs copilot-sdk.ts on Node.js 22.18 or later
 <details><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the samples' dependencies in the infra folder: the Copilot SDK, which brings the Copilot runtime with it
 cd infra
 pip install -r requirements.txt     # github-copilot-sdk
@@ -1950,8 +1960,8 @@ Expected output:
 🔌 MCP endpoint: https://<gateway-host>/default/toolservers/learn/mcp
 🔧 Tools on the learn MCP server:
 learn_microsoft_docs_search
-learn_microsoft_code_sample_search
 learn_microsoft_docs_fetch
+learn_microsoft_code_sample_search
 ```
 
 Each name starts with the backend's namespace, `learn`. The Learn server can add tools over time, and **Allow all
@@ -2220,7 +2230,8 @@ the tools without asking.
 
 ### Run a sample with the tools
 
-Run the commands from `labs/24-github-copilot-byok/infra`, in the shell where you set `AI_GATEWAY_MCP_URL`.
+Run the commands from `labs/24-github-copilot-byok/infra`, in the shell where you set `AI_GATEWAY_MCP_URL`. For
+Python, that shell also needs `.venv` active, from **Run a sample**.
 
 <details open><summary>TypeScript</summary> <!-- gh -->
 

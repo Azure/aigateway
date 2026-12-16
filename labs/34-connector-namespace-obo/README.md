@@ -989,8 +989,9 @@ if ($?) { Write-Host "👤 The gateway identity is attached to $GATEWAY" }
 
 Create the `outlook-mail` MCP server with one backend, the Outlook MCP server's URL. Its `oauth2` authentication uses
 the `tokenExchange` grant with the `entraOnBehalfOf` profile: the gateway signs in as the token exchange app with the
-identity's **client** ID, and asks for `https://apihub.azure.com/Runtime.All`. The `az aigateway mcp create` command
-has no dedicated flags for these settings, so pass the whole backend as JSON with `--endpoints`.
+identity's **client** ID, and asks for `https://apihub.azure.com/Runtime.All`. The `az aigateway` extension 1.0.0b36
+has no flags for the token exchange, and its `--credentials` option rejects the `authentication` object that the API
+returns, so pass the whole backend as JSON with `--endpoints`.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -3075,9 +3076,12 @@ pip install -r requirements.txt &&
 cd infra
 if ($?) { Write-Host "📂 Agent folder: $(Get-Location)" }
 
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python -m venv .venv
-.venv\Scripts\Activate.ps1
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the pinned packages for LangChain, LangGraph, the MCP adapters, and the Azure Identity library

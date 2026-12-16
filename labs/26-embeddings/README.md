@@ -63,10 +63,14 @@ the ingestion job with a token limit.
 <!-- gh:end -->
 
 > [!TIP]
-> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
-> account with both models, aliases, token limit, and key, so you can skip this section. Run that track in
-> [Publish the embedding model](#publish-the-embedding-model) first: it sets the variables that the next sections
-> and **Verify** use. You need only the one-time setup above, and Python 3.10 or later.
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, Foundry
+> account with both models, aliases, token limit, and the named key `app-first-call`, so you can skip the rest of this
+> section. Run that track in [Publish the embedding model](#publish-the-embedding-model) first: it sets the variables
+> that the next sections and **Verify** use. You need only the one-time setup above, and Python 3.10 or later.
+> Your calls use an Entra token. Only the API-key client exercises send the key: the Python SDK samples, the
+> [mini RAG app](#api-key-clients-build-a-mini-rag-app), and the ingestion burst in **Verify**. The key works only after
+> a gateway **Owner** enables [key-based access](../10-api-keys/README.md#key-based-access-prerequisite), which new
+> Phase 2 gateways disable by default and the templates can't enable yet.
 
 - Complete [Publish a Foundry model and make your first call](../02-first-model-call/README.md). You need the
   gateway and the `gpt-5-mini` alias. Use Microsoft Entra ID with **AI Gateway Models User** on each alias.
@@ -998,7 +1002,7 @@ with `/default/models/openai/v1`, and calls `client.embeddings.create`. The **cU
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Embed one sentence through the gateway: the embeddings alias in model, and the runtime key as a bearer token
+# Embed one sentence through the gateway: the embeddings alias in model, and your Entra token as a bearer token
 curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
   -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" \
   -d "{\"model\":\"$AI_GATEWAY_EMBEDDINGS_MODEL\",\"input\":\"How do I reset my password?\"}" \
@@ -1012,7 +1016,7 @@ curl -sS "${AI_GATEWAY_URL%/}/default/models/openai/v1/embeddings" \
 # Build the request: the embeddings alias in model, and one sentence as input
 $body = @{ model = $env:AI_GATEWAY_EMBEDDINGS_MODEL; input = "How do I reset my password?" } | ConvertTo-Json
 
-# Embed the sentence through the gateway, with the runtime key as a bearer token
+# Embed the sentence through the gateway, with your Entra token as a bearer token
 $result = Invoke-RestMethod -Method Post `
   -Uri "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/embeddings" `
   -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -ContentType "application/json" -Body $body
@@ -1074,13 +1078,43 @@ The key-creating Bicep and Terraform tracks do not enable key-based access. Thei
 default-disabled gateways remains pending the Phase 2 API update.
 
 The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from
-the environment. Run the commands from the lab folder.
+the environment. Run the commands from the lab folder. Install the SDK in a virtual environment: macOS has no
+`python` or `pip` command outside one, and Homebrew's Python refuses global installs with
+`error: externally-managed-environment`.
 
-```bash title="Python"
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the samples' requirements: the openai package
 pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK is installed"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the samples' requirements: the openai package
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The OpenAI SDK is installed" }
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your prompt starts with `(.venv)`. Run the samples' `python` commands in this shell. In a new shell, activate
+> `.venv` again from the lab's folder before you run them.
 
 ### Embed with the OpenAI SDK
 
@@ -1296,8 +1330,17 @@ print(f"Tokens:   {completion.usage.total_tokens} with {chat_model}" if completi
 
 ### Ask a question
 
-```bash title="Bash or PowerShell"
-# Install the openai package that the app uses, if you haven't on the Code track
+If you didn't install the SDK on the Code track, create the virtual environment and install it here. Skip the first
+two commands when your prompt already starts with `(.venv)`.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
+# Install the openai package that the app uses
 pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK is installed"
 
@@ -1305,6 +1348,28 @@ pip install -r infra/requirements.txt &&
 echo "🤖 Mini RAG through the gateway:"
 python infra/rag.py
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the openai package that the app uses
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The OpenAI SDK is installed" }
+
+# Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
+Write-Host "🤖 Mini RAG through the gateway:"
+python infra/rag.py
+```
+</details> <!-- gh -->
 
 Expected output (your answer differs):
 
@@ -1319,6 +1384,8 @@ Tokens:   373 with gpt-5-mini
 ```
 
 ### Ask your own question
+
+Run it in the same shell, where `.venv` is active:
 
 ```bash title="Bash or PowerShell"
 # Ask a question that no article answers: the app should say so instead of making something up
@@ -1514,8 +1581,9 @@ Expected output:
 ### Run an ingestion burst (API-key client)
 
 [infra/ingest.py](infra/ingest.py) sends eight batches of 20 short chunks, about 800 tokens each, with the SDK's
-retries turned off so that you see every response. The gateway applies a new token limit within about 30 seconds, so
-if you added it a moment ago, wait half a minute first.
+retries turned off so that you see every response. Run it in the shell where `.venv` is active, from the Code track
+or **Ask a question**. The gateway applies a new token limit within about 30 seconds, so if you added it a moment
+ago, wait half a minute first.
 
 <!-- include: infra/ingest.py -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->

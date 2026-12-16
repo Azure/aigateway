@@ -7,7 +7,8 @@
 //   <!-- gh:begin <kind>: ... -->...<!-- gh:end -->   generated regions: navigation, lab header, footer, the
 //                                                      code of included files, and widget and video fallbacks
 //   <line> <!-- gh -->                                 generated single lines: <details> wrappers that make
-//                                                      tracks and Bash/PowerShell tabs collapsible on GitHub
+//                                                      tracks, provider panels, and Bash/PowerShell tabs
+//                                                      collapsible on GitHub
 //
 // The site strips all of it with stripGitHub() before rendering, so both views show the same content.
 // The metadata block at the top is YAML wrapped in an HTML comment, which GitHub hides.
@@ -21,11 +22,31 @@ const REGION_RE = /^<!-- gh:begin\b[^>]*-->[\s\S]*?^<!-- gh:end -->[ \t]*(?:\n|$
 const FENCE_OPEN_RE = /^(\s*)(`{3,}|~{3,})(.*)$/;
 const TRACK_RE = /^<!--\s*track:\s*([\w-]+)\s*(?:\|\s*([^>]*?))?\s*-->\s*$/;
 const TRACKS_END_RE = /^<!--\s*\/tracks\s*-->\s*$/;
+export const PROVIDER_RE = /^<!--\s*provider:\s*([\w\s,-]+?)\s*(?:\|\s*([^>]*?))?\s*-->[ \t]*$/;
+export const PROVIDERS_END_RE = /^<!--\s*\/providers\s*-->[ \t]*$/;
 const INCLUDE_RE = /^<!--\s*include:\s*(\S+)(?:\s+(\S+))?\s*-->\s*$/;
 const WIDGET_RE = /^<!--\s*widget:\s*([\w-]+)/;
 export const VIDEO_RE = /^<!--\s*video:\s*(\S+)\s*(?:\|\s*([^>]*?))?\s*-->[ \t]*$/;
 const SETUP_LINE_RE = /^<!--\s*setup:\s*([\w\s-]+?)\s*-->[ \t]*$/;
 const LONG_INCLUDE = 28;
+
+// The model providers that <!-- provider: … --> panels can target, in tab order. The logos are in
+// labs/assets/providers; a mono logo ships a -light and a -dark file.
+export const PROVIDERS = {
+  anthropic: { label: 'Anthropic', logo: 'anthropic' },
+  openai: { label: 'OpenAI', logo: 'openai', mono: true },
+  'aws-bedrock': { label: 'AWS Bedrock', logo: 'amazon-bedrock' },
+  'google-vertex-ai': { label: 'Vertex AI', logo: 'google-vertex-ai' },
+  'gemini-api': { label: 'Gemini API', logo: 'google-gemini', mono: true },
+  'hugging-face': { label: 'Hugging Face', logo: 'hugging-face' },
+};
+export function providerIds(list) {
+  const ids = list.split(/[\s,]+/).filter(Boolean);
+  const unknown = ids.filter((id) => !PROVIDERS[id]);
+  if (unknown.length) throw new Error(`unknown provider "${unknown.join('", "')}" in <!-- provider: ${list} --> (known: ${Object.keys(PROVIDERS).join(', ')})`);
+  return ids;
+}
+export const providerLabel = (ids, label) => (label || ids.map((id) => PROVIDERS[id].label).join(', ')).trim();
 
 export const GH_TRACK_LABELS = { portal: 'Portal', cli: 'Azure CLI', rest: 'REST API', iac: 'Bicep + azd', terraform: 'Terraform', code: 'Code', notebook: 'Notebook' };
 const SHORT_TRACK_LABELS = { portal: 'Portal', cli: 'CLI', rest: 'REST', iac: 'Bicep', terraform: 'Terraform', code: 'Code', notebook: 'Notebook' };
@@ -78,7 +99,7 @@ export function parseLab(raw) {
   return { data: file.data, matter: file.matter.trim(), body: file.content };
 }
 
-function fenceTracker() {
+export function fenceTracker() {
   let open = null;
   return {
     get open() { return open !== null; },
@@ -260,7 +281,16 @@ export function syncLab(raw, { lab, labs, catalog, site, setupTasks = [], troubl
     out.push(...region('intro', intro), '');
   }
 
+  // Provider logos for the <summary> of a provider panel; <picture> picks the mark for GitHub's theme.
+  const logoDir = path.relative(lab.dir, path.join(path.dirname(lab.dir), 'assets', 'providers')).split(path.sep).join('/');
+  const ghLogo = (id) => {
+    const { logo, mono } = PROVIDERS[id];
+    const img = (f) => `<img src="${logoDir}/${f}.svg" alt="" width="16" height="16">`;
+    return mono ? `<picture><source media="(prefers-color-scheme: dark)" srcset="${logoDir}/${logo}-dark.svg">${img(`${logo}-light`)}</picture>` : img(logo);
+  };
+
   let inTracks = false;
+  let inProviders = false;
   for (let i = start; i < lines.length; i += 1) {
     const line = lines[i];
     const f = fenceAt.get(i);
@@ -287,6 +317,20 @@ export function syncLab(raw, { lab, labs, catalog, site, setupTasks = [], troubl
         inTracks = true;
       } else {
         inTracks = false;
+      }
+      continue;
+    }
+    const prov = line.match(PROVIDER_RE);
+    if (prov || PROVIDERS_END_RE.test(line)) {
+      if (inProviders) { ensureBlank(); out.push(`</details> ${SENTINEL}`); }
+      out.push(line);
+      if (prov) {
+        const ids = providerIds(prov[1]);
+        out.push(`<details${!inProviders ? ' open' : ''}><summary>${ids.map(ghLogo).join(' ')} <b>${esc(providerLabel(ids, prov[2]))}</b></summary> ${SENTINEL}`);
+        blankIfNext(i + 1);
+        inProviders = true;
+      } else {
+        inProviders = false;
       }
       continue;
     }

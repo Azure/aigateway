@@ -132,10 +132,10 @@ cover every backend of the server. For one backend only, start the pattern with 
 
 > [!NOTE]
 > The tool controls are the MCP server's `allowList`, `blockList`, and `accessState` properties. The `aigateway`
-> extension sets the first two with `--allow-list` and `--block-list`, but has no option for server access yet, so
-> the Azure CLI track in [Take the whole server offline](#take-the-whole-server-offline) sets `accessState` with
-> `az rest`. In a template, the preview name `blocked` is ignored without an error, so check the server after you
-> deploy.
+> extension sets the first two with `--allow-list` and `--block-list`. Its `--access-state` option sends `Active` or
+> `Blocked`, which the service rejects, so the Azure CLI track in
+> [Take the whole server offline](#take-the-whole-server-offline) sets `accessState` with `az rest`. In a template,
+> the preview name `blocked` is ignored without an error, so check the server after you deploy.
 
 ## Publish only approved tools
 
@@ -918,7 +918,8 @@ confirm that the four tools are back.
 
 ### Block the server
 
-The `aigateway` extension 1.0.0b34 has no option for server access, so this step calls the management API with
+The `aigateway` extension 1.0.0b36 adds `--access-state` to `az aigateway mcp update`, but it sends `Blocked` and
+`Active`, and the service accepts only `blocked` and `active`. So this step calls the management API with
 `az rest`. The `PATCH` changes only the MCP server's `accessState`, so its backends, tool rules, and policies stay
 as they are.
 
@@ -1267,54 +1268,45 @@ callers share one counter. Select **Create**.
 
 ### Read the current policies
 
-Policies live inline in the MCP server's `properties.policies` array. `az aigateway mcp update --policies`
-**replaces the whole array**, so always read it first and keep the policies you didn't mean to change.
+Policies live inline in the MCP server's `properties.policies` array. From the `aigateway` extension 1.0.0b36,
+`az aigateway mcp update --policies` **merges**: each policy that you pass replaces the server's policy of the same
+type, and the other policies stay. Read the array first to see what the server already has.
 
 The command is the same in Bash and PowerShell.
 
 ```bash
-# Read the policies on the learn MCP server, so that you can keep the ones you don't change
+# Read the policies on the learn MCP server
 echo "🔐 Policies on the learn MCP server:"
 az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn --query properties.policies
 ```
 
-The `mcp show` command prints nothing if the server has never had a policy, and `[]` if you removed its last one.
+The `mcp show` command prints `[]` if the server has no policies.
 
 ### Replace the request rate limit and keep everything else
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Read the whole MCP server, keep every policy except the request rate limit, and add the new one:
-# 5 calls per 30 seconds for each caller identity, in a file that --policies reads with the @ prefix
-az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn -o json | jq -c '
-    [(.properties.policies // [])[] | select(.type != "requestRateLimit")]
-    + [{type: "requestRateLimit", count: 5, period: "PT30S", counterKey: ["identity"]}]' > policies.json &&
-  echo "📄 policies.json has the merged policies"
-
-# Replace the server's whole policies array with the file, show the result, and delete the file
-az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n learn --policies @policies.json \
+# Add a request rate limit of 5 calls per 30 seconds for each caller identity
+# --policies merges, so it replaces only the server's request rate limit and keeps its other policies
+az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n learn \
+  --policies '[{"type": "requestRateLimit", "count": 5, "period": "PT30S", "counterKey": ["identity"]}]' \
   --query properties.policies &&
   echo "🔐 Request rate limit of 5 calls per 30 seconds is on learn"
-rm policies.json
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Read the whole MCP server, keep every policy except the request rate limit, and add the new one:
-# 5 calls per 30 seconds for each caller identity
-$current  = az aigateway mcp show -g $RG --gateway-name $GATEWAY -n learn -o json | ConvertFrom-Json
-$policies = @($current.properties.policies | Where-Object { $_ -and $_.type -ne 'requestRateLimit' })
-$policies += [pscustomobject]@{ type = 'requestRateLimit'; count = 5; period = 'PT30S'; counterKey = @('identity') }
-Write-Host "📝 Policies to write: $($policies.Count), including the request rate limit"
-
-# Write the merged array to a file, which --policies reads with the @ prefix
+# Write a request rate limit of 5 calls per 30 seconds for each caller identity to a file,
+# which --policies reads with the @ prefix, so that its quotes reach az intact
+$policies = @([pscustomobject]@{ type = 'requestRateLimit'; count = 5; period = 'PT30S'; counterKey = @('identity') })
 ConvertTo-Json -Depth 10 -Compress -InputObject $policies | Set-Content -Path policies.json
-if ($?) { Write-Host "📄 policies.json has the merged policies" }
+if ($?) { Write-Host "📄 policies.json has the request rate limit" }
 
-# Replace the server's whole policies array with the file, show the result, and delete the file
+# --policies merges, so it replaces only the server's request rate limit and keeps its other policies
+# Show the result, and delete the file
 az aigateway mcp update -g $RG --gateway-name $GATEWAY -n learn --policies "@policies.json" `
   --query properties.policies
 if ($?) { Write-Host "🔐 Request rate limit of 5 calls per 30 seconds is on learn" }
@@ -1322,14 +1314,15 @@ Remove-Item policies.json
 ```
 </details> <!-- gh -->
 
-The commands read the whole MCP server, not just `properties.policies`, because the array is missing until the
-server has had a policy. `mcp update` changes only the properties you pass, so the backends and versions stay as
-they are. `period` is the renewal period: an ISO 8601 duration from `PT1S` to `PT300S`, such as `PT30S`, or
-`"minute"`. The portal offers 30, 60, 120, and 300 seconds. `counterKey` is an array with `identity`, `ipAddress`,
-or both. An empty array gives all callers one shared counter.
+`mcp update` changes only the properties you pass, so the backends and versions stay as they are. `period` is the
+renewal period: an ISO 8601 duration from `PT1S` to `PT300S`, such as `PT30S`, or `"minute"`. The portal offers
+30, 60, 120, and 300 seconds. `counterKey` is an array with `identity`, `ipAddress`, or both. An empty array gives
+all callers one shared counter. To replace the whole array instead of merging, add `--replace-policies true`, as
+[Clean up](#clean-up) does to remove the rate limit.
 
 > [!TIP]
-> The same read, merge, and replace pattern sets policies on models, aliases, and the `default` workspace.
+> Models and the `default` workspace have their own policy commands, `az aigateway model policy` and
+> `az aigateway policy`, which also keep the policies that you don't change.
 
 > **Checkpoint**
 > `mcp update` returns your other policies unchanged plus one entry like this:
@@ -1521,6 +1514,8 @@ Expected output (your `Retry-After` values will differ):
 
 ```text
 🚦 Expect 429 Too Many Requests after the limit of 5 calls per 30 seconds:
+MCP endpoint: <gateway-url>/default/toolservers/learn/mcp
+
 Request  Method                      Status  Retry-After
 1        initialize                  200     -
 2        notifications/initialized   202     -
@@ -1600,17 +1595,20 @@ A 5-call limit will throttle real agents. Remove it, and open the tool catalog a
 
 ### Remove the policy
 
+`--policies` merges, so passing only the other policies wouldn't remove the rate limit. Add `--replace-policies true`
+to replace the server's whole `policies` array with the ones you keep.
+
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Read the whole MCP server, and keep every policy except the request rate limit, in a file for --policies
-az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn -o json \
-  | jq -c '[(.properties.policies // [])[] | select(.type != "requestRateLimit")]' > policies.json &&
+# Read the policies on the learn MCP server, and keep every policy except the request rate limit, in a file
+az aigateway mcp show -g "$RG" --gateway-name "$GATEWAY" -n learn --query properties.policies -o json \
+  | jq -c '[.[] | select(.type != "requestRateLimit")]' > policies.json &&
   echo "📄 policies.json has every policy except the request rate limit"
 
 # Replace the server's whole policies array with the file, show the result, and delete the file
 az aigateway mcp update -g "$RG" --gateway-name "$GATEWAY" -n learn --policies @policies.json \
-  --query properties.policies &&
+  --replace-policies true --query properties.policies &&
   echo "🚮 Request rate limit is removed from learn"
 rm policies.json
 ```
@@ -1619,9 +1617,10 @@ rm policies.json
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Read the whole MCP server, and keep every policy except the request rate limit
-$current  = az aigateway mcp show -g $RG --gateway-name $GATEWAY -n learn -o json | ConvertFrom-Json
-$policies = @($current.properties.policies | Where-Object { $_ -and $_.type -ne 'requestRateLimit' })
+# Read the policies on the learn MCP server, and keep every policy except the request rate limit
+$current  = az aigateway mcp show -g $RG --gateway-name $GATEWAY -n learn --query properties.policies -o json |
+  ConvertFrom-Json
+$policies = @($current | Where-Object { $_ -and $_.type -ne 'requestRateLimit' })
 Write-Host "📝 Policies to keep: $($policies.Count)"
 
 # Write the remaining policies to a file, which --policies reads with the @ prefix
@@ -1630,7 +1629,7 @@ if ($?) { Write-Host "📄 policies.json has every policy except the request rat
 
 # Replace the server's whole policies array with the file, show the result, and delete the file
 az aigateway mcp update -g $RG --gateway-name $GATEWAY -n learn --policies "@policies.json" `
-  --query properties.policies
+  --replace-policies true --query properties.policies
 if ($?) { Write-Host "🚮 Request rate limit is removed from learn" }
 Remove-Item policies.json
 ```

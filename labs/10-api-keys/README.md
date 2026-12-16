@@ -1202,7 +1202,8 @@ fi
 ### Update the client
 
 Update the client's configuration with the replacement value and restart it, or reload the Key Vault secret.
-The old value is already invalid. Check the client with the new value before declaring the update complete.
+The old value stops working within about 10 seconds. Check the client with the new value before declaring the
+update complete.
 
 </details> <!-- gh -->
 <!-- /tracks -->
