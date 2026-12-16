@@ -1251,13 +1251,42 @@ A gateway **Owner** enables key-based access and acknowledges the risks first. T
 their all-in-one key deployment on new default-disabled gateways remains pending the Phase 2 API update.
 
 The sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_API_KEY`, and `AI_GATEWAY_MODEL` from the environment. Run the
-commands from the lab folder.
+commands from the lab folder. Install the SDK in a virtual environment: macOS has no `python` or `pip` command
+outside one, and Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
-```bash title="Python"
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the sample's requirements: the TypeSafe SDK
 pip install -r infra/requirements.txt &&
   echo "📦 The TypeSafe SDK is installed"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the sample's requirements: the TypeSafe SDK
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The TypeSafe SDK is installed" }
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your prompt starts with `(.venv)`. Run the sample's `python` commands, including the burst in **Verify**, in this
+> shell. In a new shell, activate `.venv` again from the lab's folder before you run them.
 
 ### Point the TypeSafe SDK at the gateway
 
@@ -1690,7 +1719,8 @@ foreach ($i in 1..8) {
 ```
 </details> <!-- gh -->
 
-On the code track, the sample sends the same burst with the TypeSafe SDK, with its retries off:
+On the code track, the sample sends the same burst with the TypeSafe SDK, with its retries off. Run it in the shell
+where `.venv` is active:
 
 ```bash title="Python"
 # Wait a minute, then send eight decision requests in a row with the TypeSafe SDK

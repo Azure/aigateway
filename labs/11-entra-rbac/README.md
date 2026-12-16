@@ -1232,7 +1232,8 @@ cd infra
 echo "📂 Sample folder: infra"
 
 # Create a virtual environment for the packages, and activate it
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate
 echo "📦 The virtual environment .venv is active"
 
 # Install the OpenAI and Azure Identity packages that the sample uses

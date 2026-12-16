@@ -1627,7 +1627,9 @@ if __name__ == "__main__":
 
 ### Run a sample
 
-Run the commands from the lab folder (`labs/24-github-copilot-byok`).
+Run the commands from the lab folder (`labs/24-github-copilot-byok`). The Python tab installs the SDK in a virtual
+environment: macOS has no `python` or `pip` command outside one, and Homebrew's Python refuses global installs with
+`error: externally-managed-environment`.
 
 <details open><summary>TypeScript</summary> <!-- gh -->
 
@@ -1646,6 +1648,11 @@ npm start            # runs copilot-sdk.ts on Node.js 22.18 or later
 <details><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the samples' dependencies in the infra folder: the Copilot SDK, which brings the Copilot runtime with it
 cd infra
 pip install -r requirements.txt     # github-copilot-sdk
@@ -2223,7 +2230,8 @@ the tools without asking.
 
 ### Run a sample with the tools
 
-Run the commands from `labs/24-github-copilot-byok/infra`, in the shell where you set `AI_GATEWAY_MCP_URL`.
+Run the commands from `labs/24-github-copilot-byok/infra`, in the shell where you set `AI_GATEWAY_MCP_URL`. For
+Python, that shell also needs `.venv` active, from **Run a sample**.
 
 <details open><summary>TypeScript</summary> <!-- gh -->
 

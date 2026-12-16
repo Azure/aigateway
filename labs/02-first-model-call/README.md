@@ -1581,11 +1581,18 @@ Write-Host "🤖 Calling $env:AI_GATEWAY_MODEL with Chat Completions and the Res
 ### Install the SDK
 
 Each sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_MODEL`, and `AI_GATEWAY_API_KEY` from the environment, so the
-key never lives in code. Run the commands from the lab folder.
+key never lives in code. Run the commands from the lab folder. The Python tab installs the SDK in a virtual
+environment: macOS has no `python` or `pip` command outside one, and Homebrew's Python refuses global installs with
+`error: externally-managed-environment`.
 
 <details open><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Move into the samples folder, and install the OpenAI SDK for Python that requirements.txt lists
 cd infra
 pip install -r requirements.txt     # the openai package

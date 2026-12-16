@@ -1437,13 +1437,42 @@ with the project's own identity.
 ### Install the SDK
 
 The sample reads `FOUNDRY_PROJECT_ENDPOINT` and `FOUNDRY_MODEL` from the environment and signs in with your Azure CLI
-credentials. Run the commands from the lab's folder.
+credentials. Run the commands from the lab's folder. Install the SDK in a virtual environment: macOS has no `python`
+or `pip` command outside one, and Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
-```bash title="Python"
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the sample's requirements: the Foundry projects SDK, Azure Identity, and OpenAI
 pip install -r infra/requirements.txt &&
   echo "📦 The Foundry projects SDK is installed"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the sample's requirements: the Foundry projects SDK, Azure Identity, and OpenAI
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The Foundry projects SDK is installed" }
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your prompt starts with `(.venv)`. Run the sample's `python` commands, including the burst in **Verify**, in this
+> shell. In a new shell, activate `.venv` again from the lab's folder before you run them.
 
 ### Call the model and an agent
 
@@ -1856,8 +1885,8 @@ Write-Host "🚨 $($failure.code): $(($failure.message -split ' Request ID')[0])
 ```
 </details> <!-- gh -->
 
-On the code track, the sample sends a burst with the SDK's retries off. By default, the OpenAI client retries a
-`429` twice before it raises the error:
+On the code track, the sample sends a burst with the SDK's retries off, in the shell where `.venv` is active. By
+default, the OpenAI client retries a `429` twice before it raises the error:
 
 ```bash title="Python"
 # Send four requests in a row with the SDK, and print each status

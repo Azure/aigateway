@@ -28,6 +28,8 @@ Setup guide: [The one-time tasks that every lab builds on](SETUP.md)
 | `jq: error: syntax error, unexpected INVALID_CHARACTER`, and the pasted command shows `\{` or `\}` after a URL | The block was pasted while a command still ran, and oh-my-zsh's URL quoting escaped the characters after the URL | Wait for the prompt, then paste the block again. |
 | Pasted text shows codes such as `<0001f9e0>` | The snippet is an older copy with an emoji that zsh can't draw. The command still runs. | Reload the lab page to copy the current snippets. |
 | The portal shows **Access required** for a gateway that you own | The portal is signed in to a different directory (tenant) than the gateway's subscription | Switch the portal to the directory that holds your subscription, then open the gateway again. |
+| `pip: command not found`, `python: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'openai'` when you run a lab's Python sample | The shell has no active virtual environment. macOS has only `python3` and `pip3` outside one, and Homebrew's Python refuses global installs | From the folder that the lab names, run `python3 -m venv .venv && source .venv/bin/activate` (in PowerShell, `./.venv/bin/Activate.ps1`, or `.venv\Scripts\Activate.ps1` on Windows), then the lab's `pip install -r` command again. In a new shell, activate `.venv` again. |
+| PowerShell reports that `.venv\Scripts\Activate.ps1` is not recognized | On macOS, Linux, and Cloud Shell, the virtual environment keeps its scripts in `.venv/bin`, not `.venv/Scripts` | Run `./.venv/bin/Activate.ps1`, or copy the lab's current PowerShell snippet, which picks the folder for your platform. |
 
 ## Quick start
 
@@ -107,6 +109,7 @@ Lab 02: [Publish a Foundry model and make your first call](02-first-model-call/R
 | Register the deployment<br>Deploy with azd up | `400`: `The displayName property is required.` | The provider or model body has no `displayName` at `2026-11-01` | Add `displayName`, as [`infra/publish-model.bicep`](02-first-model-call/infra/publish-model.bicep) does. |
 | Call Chat Completions | `400`: `A model alias is required in the request body.` | The request has no `model` field | Send the alias in `model`. |
 | Create the Foundry provider | The provider check prints `"kind": null`, and `endpoint` is an object with `url` | The query is written for the `aigateway` extension `1.0.0b33` or earlier. From `1.0.0b34`, the extension prints the names of API version `2026-11-01` | Query `properties.modelProviderType` and `properties.foundry.endpoint.url`, as the step does. |
+| Install the SDK<br>Run the sample | `pip: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'openai'` | The shell has no active virtual environment, for example a new terminal | Run the Python tab of **Install the SDK** again from the lab folder: it creates and activates `.venv`, then installs the packages. In a new shell, activate `.venv` again from the lab folder. |
 
 ## Lab 03: Multi-provider aliases
 
@@ -549,6 +552,7 @@ Lab 23: [Stream responses and count every token](23-streaming-responses/README.m
 | Stream a burst without asking for usage<br>Stream a burst with usage<br>Inspect a throttled streaming request | `429` JSON response instead of a stream | A token limit on the alias, the model, or the gateway is exhausted | Wait for `Retry-After` seconds. The limit is checked before the stream starts, so no partial reply is lost. |
 | Run the sample | The SDK sample never shows a `429` | The OpenAI SDKs retry `429` responses automatically and honor `Retry-After` | That's the behavior you want in an app. To see each `429`, create the client with `max_retries=0` (Python) or `maxRetries: 0` (TypeScript). |
 | Stream a burst without asking for usage<br>Stream a burst with usage | Every request in the burst returns `200` | The policy isn't active yet, or the burst used another alias | Check that `STREAM_ALIAS` matches the alias with the limit, wait a minute, and run the burst again. |
+| Install the SDK<br>Run the sample | `pip: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'openai'` | The shell has no active virtual environment, for example a new terminal | Run the Python tab of **Install the SDK** again from the lab folder: it creates and activates `.venv`, then installs the packages. In a new shell, activate `.venv` again from the lab folder. |
 
 ## Lab 24: GitHub Copilot BYOK
 
@@ -577,6 +581,7 @@ Lab 24: [Use your gateway's models and tools in GitHub Copilot](24-github-copilo
 | Use the tools in one-shot mode | `copilot -p` doesn't use the Learn tools, or says they were denied | One-shot mode can't ask for approval | Add `--allow-tool='ai-gateway-learn'`. |
 | Run a task with the tools<br>Use the tools in one-shot mode<br>Run a sample with the tools | A task with the Learn tools hits `429` or uses many tokens | Each Learn result is 25 to 50 KB | Ask for fewer lookups, publish fewer tools, or raise the token limit. |
 | Check the tools | VS Code lists MCP servers that you didn't add | VS Code discovers servers configured in other apps | Set `chat.mcp.discovery.enabled` to `false`. |
+| Run a sample<br>Run a sample with the tools | `pip: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'copilot'` | The shell has no active virtual environment, for example a new terminal | Run the first commands of the Python tab of **Run a sample** again from the lab folder: they create and activate `.venv`, then install the packages. In a new shell, activate `.venv` again from the lab folder. |
 
 ## Lab 25: Claude Code
 
@@ -632,6 +637,7 @@ Lab 26: [Publish embedding models for search and RAG](26-embeddings/README.md)
 | Run an ingestion burst (API-key client) | Every batch returns `200` | A new token limit takes about 15 to 30 seconds to reach the gateway | Wait 30 seconds after you set the limit and run `infra/ingest.py` again. |
 | Run an ingestion burst (API-key client)<br>Call each alias with the wrong API | `429` with `{ "statusCode": 429, "message": "Token limit is exceeded. Try again in 10 seconds." }` on every request to the alias, including the wrong-API check, and `jq` prints `null: null` | The counter is over the limit, and the gateway applies the token limit before it checks the endpoint. The body isn't in OpenAI's `error` shape | Wait for `Retry-After` seconds, or until the minute is over. |
 | Run an ingestion burst (API-key client)<br>Embed with the OpenAI SDK | The SDK hangs for a few seconds and then succeeds or raises `RateLimitError` | The OpenAI SDK retries `429` twice by default, waiting `Retry-After` | That's the right behavior for ingestion. `infra/ingest.py` sets `max_retries=0` to show each response. |
+| API-key clients: install the SDK<br>Run the sample<br>Ask a question<br>Ask your own question<br>Run an ingestion burst (API-key client) | `pip: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'openai'` | The shell has no active virtual environment, for example a new terminal | Run the commands in **Ask a question** again from the lab folder: they create and activate `.venv`, then install the packages. In a new shell, activate `.venv` again from the lab folder. |
 
 ## Lab 27: Conditions and session affinity
 
@@ -751,6 +757,7 @@ Lab 31: [Publish Jev decision models for typed answers](31-jev-decisions/README.
 | Send a burst of decisions | `429` before request 6, or on every request | Earlier calls in the same minute count against the limit | Wait 60 seconds and run the burst again. |
 | Send a burst of decisions | Every request returns `200` | With azd, `DECISIONS_PER_MINUTE` is higher than 7, for example `10` | Run `azd env set DECISIONS_PER_MINUTE 5` and `azd provision`. |
 | Send a burst of decisions | Six requests pass with a limit of `5` | The gateway admitted one request more than `count` in this lab's runs | Expected. Size production limits with this in mind. |
+| API-key clients: install the SDK<br>Run the sample<br>Send a burst of decisions | `pip: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'typesafe_sdk'` | The shell has no active virtual environment, for example a new terminal | Run the commands in **API-key clients: install the SDK** again from the lab folder: they create and activate `.venv`, then install the packages. In a new shell, activate `.venv` again from the lab folder. |
 
 ## Lab 32: Foundry gateway connection
 
@@ -770,6 +777,7 @@ Lab 32: [Use gateway models in Microsoft Foundry projects](32-foundry-gateway-co
 | Call Chat Completions through the project | `404` with `DeploymentNotFound`: `The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again.` | Foundry serves connected models through the Responses API only. Waiting doesn't help | Expected. Call `/openai/v1/responses` with the model's Foundry name, `<gateway>-model-gateway/<alias>`. |
 | Reach the limit through the project | The SDK's burst takes several seconds per request, and fewer requests than expected show `429` | The OpenAI client retries a `429` twice before it raises the error | Expected. Run `python infra/call_model.py --burst 4`, which turns the retries off with `max_retries=0`. |
 | Delete the app team's project | `CannotDeleteResource` when you delete the Foundry resource | The Foundry resource still has a project | Delete the project first, then the Foundry resource. |
+| Install the SDK<br>Call the model and an agent<br>Read a 429 through the project | `pip: command not found`, `error: externally-managed-environment`, or `ModuleNotFoundError: No module named 'azure'` | The shell has no active virtual environment, for example a new terminal | Run the commands in **Install the SDK** again from the lab's folder: they create and activate `.venv`, then install the packages. In a new shell, activate `.venv` again from the lab's folder. |
 
 ## Lab 33: Copilot on-behalf-of
 
