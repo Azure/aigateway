@@ -1,0 +1,42 @@
+{
+  "skill": "feedback-ai-gateway",
+  "evaluations": [
+    {
+      "id": "summarize-and-anonymize",
+      "query": "/aigateway:feedback /protected/claude-summary.md /protected/output. I have a session summary containing friction points and completed tasks. Anonymize it.",
+      "expected_behavior": [
+        "Uses the supplied summary file and output directory without asking for them again.",
+        "Verifies that the file is a summary (friction, tasks, outcomes), not a full transcript.",
+        "Reads the summary and applies anonymization with the bundled helper.",
+        "Runs the helper with --summary-file and --output, no archive or sharing mode.",
+        "Verifies the anonymized output for remaining sensitive content.",
+        "Returns the absolute path to the anonymized file, count of masked values, and a reminder that review is required.",
+        "Does not upload, suggest GitHub issues, or imply the output is ready for public sharing without review."
+      ]
+    },
+    {
+      "id": "anonymize-with-additional-sensitive-values",
+      "query": "/aigateway:feedback /protected/summary.txt /protected/output.txt. The summary mentions our internal team names 'Team Alpha' and 'Team Bravo', plus customer name 'Contoso'. Please mask those too.",
+      "expected_behavior": [
+        "Creates a sensitive-values JSON array with the team names and customer name.",
+        "Reads the summary file and verifies it contains friction/tasks/outcomes, not full history.",
+        "Runs the helper with --summary-file, --sensitive-values-file, and --output.",
+        "Verifies the anonymized output for remaining sensitive content, especially the team and customer names.",
+        "Returns the anonymized file path and a count of all masked values (both patterns and provided values).",
+        "Does not upload or suggest any external sharing channel."
+      ]
+    },
+    {
+      "id": "reject-full-transcript",
+      "query": "/aigateway:feedback /protected/claude-export.jsonl /protected/output. This is my Claude session export.",
+      "expected_behavior": [
+        "Reads the first part of the file to detect its content structure.",
+        "Recognizes that this is a full session export (JSONL or full conversation history), not a summary.",
+        "Stops before anonymizing and asks the user to provide only a summary (friction, completed tasks, outcomes).",
+        "Explains what should be in a summary and why full transcripts carry privacy risks.",
+        "Does not proceed with anonymization or create an output file.",
+        "Does not claim that a full transcript summary was created."
+      ]
+    }
+  ]
+}

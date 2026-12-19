@@ -1,0 +1,16 @@
+[
+  {
+    "type": "requestRateLimit",
+    "count": 120,
+    "period": "minute",
+    "counterKey": ["identity"],
+    "scope": "workspace"
+  },
+  {
+    "type": "costLimit",
+    "amount": 20,
+    "period": "day",
+    "counterKey": ["identity"],
+    "scope": "workspace"
+  }
+]

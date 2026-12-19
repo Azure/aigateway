@@ -1,133 +1,99 @@
-# AI Gateway tier in Azure API Management
+# Azure AI Gateway
 
-**One gateway for every model and tool.**
-[AI Gateway tier in Azure API Management](https://aka.ms/aigateway/docs) is the AI-focused tier of Azure API
-Management. It gives developers one familiar way to call model APIs and MCP tools, while
-platform teams enforce security, policy, networking, and observability.
+**Secure, observe, and control AI apps and agents from one place. Build and deploy with confidence.**
 
-- **Govern model APIs** — Microsoft Foundry, OpenAI, Anthropic, Google Vertex, and more, while developers keep the SDKs they already use.
-- **Federate MCP tools** — combine MCP servers, OpenAPI APIs, and SaaS connectors behind one governed MCP endpoint.
-- **Enforce AI policies** — access, content safety, token, and rate controls, globally or per model and tool.
-- **Observe AI traffic** — token usage, latency, errors, and policy outcomes in dashboards and logs.
-- **Run on a trusted platform** — the Azure API Management platform, with Private Link, virtual network integration, and managed identity.
+[![Portal](https://img.shields.io/badge/portal-ai.gateway.azure.com-0078D4)](https://ai.gateway.azure.com)
+[![Docs](https://img.shields.io/badge/docs-aka.ms%2Faigateway%2Fdocs-0078D4)](https://aka.ms/aigateway/docs)
+[![az aigateway](https://img.shields.io/badge/az_aigateway-general_availability-5C2D91)](cli/README.md)
+[![Labs](https://img.shields.io/badge/labs-37-107C10)](https://azure.github.io/aigateway/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-> AI Gateway is in **public preview**, available free of charge. See the **[documentation](https://aka.ms/aigateway/docs)** to get started.
+![Azure AI Gateway engineering architecture](assets/ai-gateway-architecture.png)
 
----
+## Developer and coding-agent tools
 
-## Azure CLI
 
-Create and manage gateways, model registrations, MCP servers, and policies with
-`az aigateway`. See the **[CLI installation and quickstart](cli/README.md)** for
-one-line Bash and PowerShell installers, or browse the
-[command reference](cli/command-reference.md).
+Use the coding-agent plugin to discover models and Model Context Protocol (MCP) tools and integrate them into
+your app, or use the Azure CLI to manage a gateway.
+
+- [Coding-agent plugin](#coding-agent-plugin): discover and integrate models and MCP tools; create, manage,
+  and migrate gateways.
+- [Azure CLI](#azure-cli): create and manage gateways from the command line.
+- [Labs](labs/README.md) and [samples](samples/README.md): learn and build with AI Gateway.
+
+For service concepts and configuration, see the [AI Gateway documentation](https://aka.ms/aigateway/docs).
 
 ## Coding-agent plugin
 
-This repository hosts the official **plugin** for coding agents. It helps
-developers **build applications on top of an existing AI Gateway tier in Azure API Management resources**: it discovers the
-models and MCP tool servers registered in a gateway and integrates them into whatever
-you're building — call a model over the OpenAI-compatible passthrough, connect MCP
-tools, or scaffold a runnable agent — all from your coding agent.
+Install the plugin in Claude Code or GitHub Copilot CLI to use its skills and
+`/aigateway:*` commands.
 
-The plugin follows the [Claude Code plugin spec](https://code.claude.com/docs/en/plugins),
-the [GitHub Copilot / awesome-copilot plugin convention](https://github.com/github/awesome-copilot/blob/main/CONTRIBUTING.md#adding-plugins),
-the [Cursor plugin format](https://cursor.com/docs/plugins), and the
-[Gemini CLI extension format](https://geminicli.com/docs/extensions/), so it installs
-in any of those coding agents (and other agents that support the plugin standard).
-
-> **Consumption only.** The plugin is read-only against the gateway — it never
-> provisions, updates, or deletes resources. Creating gateways, models, or tools
-> is an administrator task done in the [AI Gateway Portal](https://ai.gateway.azure.com).
-
-### What's inside
-
-| Component | Invoked as | Purpose |
-| --------- | ---------- | ------- |
-| Skill `use-ai-gateway` | `/ai-gateway:use-ai-gateway` | Full discover → select → credential → integrate workflow (call a model, connect MCP tools, or scaffold an agent). |
-| Command `discover` | `/ai-gateway:discover` | Read-only: list a gateway's models and MCP tool servers and pick the ones that fit your use case. |
-| Command `build` | `/ai-gateway:build` | End-to-end: discover, retrieve a credential, and integrate the models/tools into your app. |
-
-### Install
-
-The plugin is hosted in this repository, so your coding agent can install it
-directly from Git — no manual file downloads. Pick the tab for your agent:
-
-**Claude Code / GitHub Copilot CLI** (plugin marketplace protocol):
+**Claude Code / GitHub Copilot CLI**
 
 ```
-/plugin marketplace add Azure/ai-gateway
-/plugin install ai-gateway@azure
+/plugin marketplace add Azure/aigateway
+/plugin install aigateway@azure
 ```
 
-**Cursor** — add this repository as a team marketplace from **Dashboard → Plugins →
-Add Marketplace → Import from Repo** (`https://github.com/Azure/ai-gateway`), then
-install **ai-gateway** from **Customize**. For local testing, symlink the repo into
-`~/.cursor/plugins/local/ai-gateway` and reload the window.
+| Skill | Use it to |
+| ----- | --------- |
+| [`use-ai-gateway`](skills/use-ai-gateway/SKILL.md) | Integrate: discover a gateway's models and MCP tools and connect them to your app. |
+| [`manage-ai-gateway`](skills/manage-ai-gateway/SKILL.md) | Configure and administer: providers, models, aliases, MCP sources, policies, keys, identities, networking, and telemetry. |
+| [`migrate-apim`](skills/migrate-apim/SKILL.md) | Migrate model APIs, MCP servers, and A2A agents from API Management. |
+| [`feedback-ai-gateway`](skills/feedback-ai-gateway/SKILL.md) | Collect session feedback on friction points returning a clean file ready for sharing. |
 
-**Gemini CLI**:
+| Command | What it does |
+| ------- | ------------ |
+| `/aigateway:discover [gateway details]` | Find model aliases and MCP servers (read-only). |
+| `/aigateway:build [gateway details] [use case]` | Connect models and tools to your app. |
+| `/aigateway:create <gateway> <resource-group> <region>` | Create a gateway. |
+| `/aigateway:manage <gateway> <resource-group>` | Configure and operate a gateway. |
+| `/aigateway:migrate <apim-name> <resource-group>` | Plan and run a migration from API Management. |
+| `/aigateway:feedback` | Collect session feedback on friction points returning a clean file ready for sharing. |
 
-```
-gemini extensions install https://github.com/Azure/ai-gateway
-```
-
-### Usage
-
-Point the plugin at your gateway's **ARM resource id** (required to list its models and
-tools) and describe what you want to build:
-
-```
-/ai-gateway:build /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/service/<gateway> a service that summarizes support tickets
-```
-
-Or explore first, then integrate:
+For example, provide a gateway resource ID to discover its assets, then describe what you want to build:
 
 ```
-/ai-gateway:discover /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/service/<gateway>
+/aigateway:discover /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/aigateways/<gateway>
+/aigateway:build /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.ApiManagement/aigateways/<gateway> summarize support tickets
 ```
 
-### Security
+You can also provide published connection details instead of a resource ID.
 
-The generated code authenticates the model passthrough and the MCP tool servers
-with a gateway **API key**, read from an environment variable
-(`AI_GATEWAY_API_KEY`) and never hardcoded. Scaffolded projects keep `.env` out of
-source control. If a key is ever exposed, rotate it in the [AI Gateway Portal](https://ai.gateway.azure.com).
+## Azure CLI
 
-Standalone agent scaffolds use least-privilege tool configuration: only explicitly
-selected MCP tools are made available, and permission-requiring operations require
-an explicit user decision. Generated applications do not automatically approve
-tool requests. Review each requested operation and grant the application and its
-gateway credentials only the permissions it needs.
+`az aigateway` (alias `az aig`) is a published extension for creating and managing gateways. It is in public
+preview and requires [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) 2.75.0 or later.
 
-To report a security issue, see [SECURITY.md](SECURITY.md).
+```bash
+curl -fsSL https://aka.ms/aigateway-cli-install -o install.sh
+sh install.sh
+az aigateway version
+```
 
-## Samples
+```powershell
+Invoke-WebRequest https://aka.ms/aigateway-cli-install-ps -OutFile install.ps1
+./install.ps1
+az aigateway version
+```
 
-Looking for working examples? The [samples catalog](samples/README.md) curates end-to-end
-samples and infrastructure that build on the AI Gateway tier in Azure API Management.
+The installers verify the wheel's SHA-256. See the [installation guide](cli/README.md) and
+[command reference](cli/command-reference.md).
 
-## Contributing
+## Support and contributing
 
-This project welcomes contributions and suggestions. Most contributions require you
-to agree to a Contributor License Agreement (CLA) declaring that you have the right
-to, and actually do, grant us the rights to use your contribution. For details,
-visit [Contributor License Agreements](https://cla.opensource.microsoft.com).
+Found a bug or have a feature request for the CLI, skills, or labs?
+[Open an issue](https://github.com/Azure/aigateway/issues) or send a pull request with a fix or improvement.
 
-When you submit a pull request, a CLA bot will automatically determine whether you
-need to provide a CLA and decorate the PR appropriately (e.g., status check,
-comment). Simply follow the instructions provided by the bot. You will only need to
-do this once across all repos using our CLA.
-
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/).
-For more information see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/)
-or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any
-additional questions or comments.
+- Questions and bugs: [SUPPORT.md](SUPPORT.md). Report vulnerabilities through [SECURITY.md](SECURITY.md).
+- Contributions require a [Contributor License Agreement](https://cla.opensource.microsoft.com). Lab authors
+  read [AUTHORING.md](labs/AUTHORING.md); coding agents read [AGENTS.md](AGENTS.md).
+- This project follows the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Trademarks
 
-This project may contain trademarks or logos for projects, products, or services.
-Authorized use of Microsoft trademarks or logos is subject to and must follow
+This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft
+trademarks or logos is subject to and must follow
 [Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general).
-Use of Microsoft trademarks or logos in modified versions of this project must not
-cause confusion or imply Microsoft sponsorship. Any use of third-party trademarks or
-logos are subject to those third-party's policies.
+Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply
+Microsoft sponsorship. Any use of third-party trademarks or logos are subject to those third-party's policies.

@@ -1,0 +1,13 @@
+node_modules/
+.swa/
+__pycache__/
+.env
+.venv/
+# Terraform working files, state, and saved plans
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
