@@ -152,7 +152,8 @@ inbound callers. When a client workload cannot use Microsoft Entra ID, see
 [Authentication and keys](command-reference.md#authentication-and-keys) and
 [caller authentication and outbound identity](../skills/manage-ai-gateway/references/keys-and-identities.md).
 
-Use the [coding-agent plugin](../README.md#coding-agent-plugin) to discover
+Find the [gateway runtime URL](command-reference.md#output-and-verification),
+then use the [coding-agent plugin](../README.md#coding-agent-plugin) to discover
 the published aliases or MCP endpoints and integrate the intended protocol.
 A successful management read is not a model or tool invocation test.
 Authorize any runtime test separately, especially for tools with side effects.
