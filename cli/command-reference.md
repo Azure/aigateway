@@ -296,8 +296,12 @@ and source URL user info/queries/fragments are redacted from CLI output and
 
 ```bash
 az aigateway show --subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY" \
-  --query '{id:id,state:properties.provisioningState,url:properties.gatewayUrl}' -o json
+  --query '{id:id,state:properties.provisioningState,hostname:properties.frontend.defaultHostname}' -o json
 ```
+
+Prefix the returned `hostname` with `https://` to get the gateway runtime
+URL. If the hostname is missing, ask the gateway owner for the published
+runtime URL rather than deriving it from the gateway name.
 
 For list commands exposing `--max-items` and `--next-token`, retain and
 follow continuation tokens before claiming an inventory is complete.
