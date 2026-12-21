@@ -135,11 +135,11 @@ az aigateway version
 > **Checkpoint**
 > The installer printed `📦 aigateway extension … is installed`, and `az aigateway version` prints JSON with the
 > extension version, `extensionVersion`, and the API version it calls, `"apiVersion": "2026-11-01"`. The labs need
-> version `1.0.0b34` or later; run the installer again to upgrade an older one.
+> version `1.0.0b36` or later; run the installer again to upgrade an older one.
 
 > [!NOTE]
-> The labs use `az aigateway` commands wherever the extension covers an operation. A few operations, such as
-> an MCP server's tool rules or an alias's backend conditions and failover, aren't in the extension yet. For
+> The labs use `az aigateway` commands wherever the extension covers an operation. A few operations don't work in
+> the extension yet, such as content safety at Gateway scope or blocking an MCP server. For
 > those, the labs call the Azure Resource Manager REST API with `az rest` and API version `2026-11-01`, and say
 > why. The extension calls the same API version, so its output uses the same field names as the REST and Bicep
 > tracks, such as `modelProviderType` for a provider's type.

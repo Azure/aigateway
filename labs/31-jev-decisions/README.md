@@ -65,10 +65,14 @@ Use Entra ID and alias-scoped RBAC for callers. The SDK and infrastructure exerc
 <!-- gh:end -->
 
 > [!TIP]
-> **API-key client exercises:** on the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the
-> TypeSafe provider, the Jev model, the alias with its rate limit, and a key, so you can skip this section. Run that
-> track in [Publish Jev behind an alias](#publish-jev-behind-an-alias) first: it sets the variables that the next
-> sections and **Verify** use. You need only the one-time setup above, a TypeSafe API key, and Python 3.10 or later.
+> On the **Bicep + azd** and **Terraform** tracks, `azd up` or `terraform apply` creates its own gateway, the
+> TypeSafe provider, the Jev model, the alias with its rate limit, and the named key `app-ticket-triage`, so you can
+> skip the rest of this section. Run that track in [Publish Jev behind an alias](#publish-jev-behind-an-alias) first:
+> it sets the variables that the next sections and **Verify** use. You need only the one-time setup above, a TypeSafe
+> API key, and Python 3.10 or later. Your decision requests use an Entra token. Only the API-key client exercises send
+> the gateway key: the TypeSafe SDK sample and the burst in **Verify**. The key works only after a gateway **Owner**
+> enables [key-based access](../10-api-keys/README.md#key-based-access-prerequisite), which new Phase 2 gateways
+> disable by default and the templates can't enable yet.
 
 - A gateway from [Provision your AI Gateway](../01-provision-gateway/README.md). This lab doesn't need a Foundry
   account. [Publish a Foundry model and make your first call](../02-first-model-call/README.md) explains aliases and
@@ -287,7 +291,8 @@ requires exactly one API-key header.`
 
 Register `jev-latest` under the provider with the System One endpoint. Write `typesafe/v1/systemone` without a
 leading slash: with one, the command fails with `The reserved System One endpoint must be typesafe/v1/systemone
-without a leading '/'.`
+without a leading '/'.` Use `--supported-endpoints`, not `--endpoint`: in 1.0.0b36, `--endpoint` requires a path
+that begins with `/`, which System One rejects.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1246,13 +1251,42 @@ A gateway **Owner** enables key-based access and acknowledges the risks first. T
 their all-in-one key deployment on new default-disabled gateways remains pending the Phase 2 API update.
 
 The sample reads `AI_GATEWAY_URL`, `AI_GATEWAY_API_KEY`, and `AI_GATEWAY_MODEL` from the environment. Run the
-commands from the lab folder.
+commands from the lab folder. Install the SDK in a virtual environment: macOS has no `python` or `pip` command
+outside one, and Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
-```bash title="Python"
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the sample's requirements: the TypeSafe SDK
 pip install -r infra/requirements.txt &&
   echo "📦 The TypeSafe SDK is installed"
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the sample's requirements: the TypeSafe SDK
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The TypeSafe SDK is installed" }
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your prompt starts with `(.venv)`. Run the sample's `python` commands, including the burst in **Verify**, in this
+> shell. In a new shell, activate `.venv` again from the lab's folder before you run them.
 
 ### Point the TypeSafe SDK at the gateway
 
@@ -1685,7 +1719,8 @@ foreach ($i in 1..8) {
 ```
 </details> <!-- gh -->
 
-On the code track, the sample sends the same burst with the TypeSafe SDK, with its retries off:
+On the code track, the sample sends the same burst with the TypeSafe SDK, with its retries off. Run it in the shell
+where `.venv` is active:
 
 ```bash title="Python"
 # Wait a minute, then send eight decision requests in a row with the TypeSafe SDK

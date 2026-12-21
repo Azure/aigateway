@@ -6,6 +6,7 @@ function boot() {
   run('search', initSearch);
   run('values', () => applyValues(document));
   run('nav', initNav);
+  run('providers', initProviders);
   run('tracks', initTracks);
   run('codeTabs', initCodeTabs);
   run('steps', initSteps);

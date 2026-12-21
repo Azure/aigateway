@@ -263,8 +263,8 @@ which never gets the gateway's record, so create the zone that your gateway retu
 
 ```bash
 # Show the gateway's private link resource: its group ID and the private DNS zone that clients must resolve
-az rest --method get --url "https://management.azure.com$GATEWAY_ID/privateLinkResources?api-version=2026-11-01" \
-  --query "value[].{groupId:properties.groupId, zones:properties.requiredZoneNames}" -o json
+az aigateway network private-link-resource list -g "$RG" --gateway-name "$GATEWAY" \
+  --query "[].{groupId:properties.groupId, zones:properties.requiredZoneNames}" -o json
 ```
 
 A private endpoint doesn't turn off public access. Once every client resolves the gateway to its private IP, set
@@ -2157,11 +2157,11 @@ Wait until the change finishes, then call the model through the gateway again:
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Wait until the gateway has finished the change, then show its routing type
+# Wait until the gateway has finished the change, then show its integration subnet
 until [ "$(az aigateway show -g "$RG" -n "$GATEWAY" --query properties.provisioningState -o tsv)" = "Succeeded" ]; do
   sleep 10
 done
-echo "🔒 Routing of gateway ${GATEWAY}: $(az aigateway network show -g "$RG" -n "$GATEWAY" --query virtualNetworkType -o tsv)"
+echo "🔒 Integration subnet of gateway ${GATEWAY}: $(az aigateway network show -g "$RG" -n "$GATEWAY" --query "backend.subnet.id || 'none'" -o tsv)"
 
 # Call the model through the gateway, and print the response and the HTTP status code
 echo "🚦 Model call through the gateway:"
@@ -2174,11 +2174,11 @@ curl -sS -w '\nHTTP %{http_code}\n' "${AI_GATEWAY_URL%/}/default/models/openai/v
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Wait until the gateway has finished the change, then show its routing type
+# Wait until the gateway has finished the change, then show its integration subnet
 while ((az aigateway show -g $RG -n $GATEWAY --query properties.provisioningState -o tsv) -ne "Succeeded") {
   Start-Sleep -Seconds 10
 }
-Write-Host "🔒 Routing of gateway ${GATEWAY}: $(az aigateway network show -g $RG -n $GATEWAY --query virtualNetworkType -o tsv)"
+Write-Host "🔒 Integration subnet of gateway ${GATEWAY}: $(az aigateway network show -g $RG -n $GATEWAY --query "backend.subnet.id || 'none'" -o tsv)"
 
 # Build a short request with the alias in model
 $body = @{ model = $env:AI_GATEWAY_MODEL; max_completion_tokens = 128
@@ -2192,7 +2192,7 @@ $r.Content; "HTTP $($r.StatusCode)"
 ```
 </details> <!-- gh -->
 
-The routing is `None`, and the call returns `HTTP 403` with Foundry's error, which the gateway passes on:
+The integration subnet is `none`, and the call returns `HTTP 403` with Foundry's error, which the gateway passes on:
 
 ```json
 {"error":{"code":"403","message": "Public access is disabled. Please configure private endpoint."}}
@@ -2308,8 +2308,8 @@ The gateway matches the configuration again, and a new `terraform plan` with the
 </details> <!-- gh -->
 <!-- /tracks -->
 
-Run the wait and the call from the previous step again. The routing is `External` again, and the call returns
-`HTTP 200` with the model's answer.
+Run the wait and the call from the previous step again. The integration subnet ends with
+`/subnets/snet-aigw-integration` again, and the call returns `HTTP 200` with the model's answer.
 
 > **Checkpoint**
 > Without private routing, the gateway's model call fails, because the gateway reaches Foundry over the internet,
@@ -2376,17 +2376,16 @@ az network private-endpoint create -g "$RG" -n "$GATEWAY_PE" -l "$LOCATION" \
 ### Link the gateway's private DNS zone
 
 Read the zone from the gateway's private link resource, create it, link it to the virtual network, and add it to
-the endpoint's DNS zone group. The `aigateway` extension 1.0.0b34 has no command for private link resources, and
-`az network private-link-resource list` doesn't accept `Microsoft.ApiManagement/aigateways`, so this step reads the
-zone from the management API with `az rest`:
+the endpoint's DNS zone group. `az network private-link-resource list` doesn't accept
+`Microsoft.ApiManagement/aigateways`, so this step reads the zone with `az aigateway network private-link-resource
+list`:
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
 # Read the private DNS zone that the gateway's private link resource requires
-export GATEWAY_ZONE="$(az rest --method get \
-  --url "https://management.azure.com$GATEWAY_ID/privateLinkResources?api-version=2026-11-01" \
-  --query "value[0].properties.requiredZoneNames[0]" -o tsv)"
+export GATEWAY_ZONE="$(az aigateway network private-link-resource list -g "$RG" --gateway-name "$GATEWAY" \
+  --query "[0].properties.requiredZoneNames[0]" -o tsv)"
 echo "🌐 Private DNS zone of the gateway: $GATEWAY_ZONE"
 
 # Create the zone, and link it to the virtual network without auto-registration of records (-e false)
@@ -2406,9 +2405,8 @@ az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$GAT
 
 ```powershell title="PowerShell"
 # Read the private DNS zone that the gateway's private link resource requires
-$GATEWAY_ZONE = az rest --method get `
-  --url "https://management.azure.com$GATEWAY_ID/privateLinkResources?api-version=2026-11-01" `
-  --query "value[0].properties.requiredZoneNames[0]" -o tsv
+$GATEWAY_ZONE = az aigateway network private-link-resource list -g $RG --gateway-name $GATEWAY `
+  --query "[0].properties.requiredZoneNames[0]" -o tsv
 Write-Host "🌐 Private DNS zone of the gateway: $GATEWAY_ZONE"
 
 # Create the zone, and link it to the virtual network without auto-registration of records (-e false)
@@ -2692,9 +2690,8 @@ Whichever track you used, read the zone and the client subnet, then check the pr
 ```bash title="Bash"
 # Name the gateway's private endpoint, and read its private DNS zone and the ID of the client subnet
 export GATEWAY_PE="pe-gateway-$GATEWAY"
-export GATEWAY_ZONE="$(az rest --method get \
-  --url "https://management.azure.com$GATEWAY_ID/privateLinkResources?api-version=2026-11-01" \
-  --query "value[0].properties.requiredZoneNames[0]" -o tsv)"
+export GATEWAY_ZONE="$(az aigateway network private-link-resource list -g "$RG" --gateway-name "$GATEWAY" \
+  --query "[0].properties.requiredZoneNames[0]" -o tsv)"
 export CLIENT_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name vnet-aigw -n snet-clients --query id -o tsv)"
 
 # Show the status of the private endpoint's connection to the gateway
@@ -2702,10 +2699,10 @@ echo "🔒 Connection from $GATEWAY_PE to the gateway:"
 az network private-endpoint show -g "$RG" -n "$GATEWAY_PE" \
   --query "privateLinkServiceConnections[0].privateLinkServiceConnectionState.{status:status, description:description}" -o table
 
-# Show the same connection from the gateway's side
-echo "🔒 Private endpoint connections of gateway ${GATEWAY}:"
-az aigateway network private-endpoint-connection list -g "$RG" --gateway-name "$GATEWAY" \
-  --query "[].{status:properties.privateLinkServiceConnectionState.status, state:properties.provisioningState}" -o table
+# Show the same connection from the gateway's side, found by the private endpoint's name
+echo "🔒 Connection of $GATEWAY_PE on gateway ${GATEWAY}:"
+az aigateway network private-endpoint-connection show -g "$RG" --gateway-name "$GATEWAY" -n "$GATEWAY_PE" \
+  --query "{status:properties.privateLinkServiceConnectionState.status, state:properties.provisioningState}" -o table
 
 # List the A records in the gateway's private DNS zone: the first label of the host name and its private IP
 echo "🔒 A records in ${GATEWAY_ZONE}:"
@@ -2719,9 +2716,8 @@ az network private-dns record-set a list -g "$RG" -z "$GATEWAY_ZONE" \
 ```powershell title="PowerShell"
 # Name the gateway's private endpoint, and read its private DNS zone and the ID of the client subnet
 $GATEWAY_PE       = "pe-gateway-$GATEWAY"
-$GATEWAY_ZONE     = az rest --method get `
-  --url "https://management.azure.com$GATEWAY_ID/privateLinkResources?api-version=2026-11-01" `
-  --query "value[0].properties.requiredZoneNames[0]" -o tsv
+$GATEWAY_ZONE     = az aigateway network private-link-resource list -g $RG --gateway-name $GATEWAY `
+  --query "[0].properties.requiredZoneNames[0]" -o tsv
 $CLIENT_SUBNET_ID = az network vnet subnet show -g $RG --vnet-name vnet-aigw -n snet-clients --query id -o tsv
 
 # Show the status of the private endpoint's connection to the gateway
@@ -2729,10 +2725,10 @@ Write-Host "🔒 Connection from $GATEWAY_PE to the gateway:"
 az network private-endpoint show -g $RG -n $GATEWAY_PE `
   --query "privateLinkServiceConnections[0].privateLinkServiceConnectionState.{status:status, description:description}" -o table
 
-# Show the same connection from the gateway's side
-Write-Host "🔒 Private endpoint connections of gateway ${GATEWAY}:"
-az aigateway network private-endpoint-connection list -g $RG --gateway-name $GATEWAY `
-  --query "[].{status:properties.privateLinkServiceConnectionState.status, state:properties.provisioningState}" -o table
+# Show the same connection from the gateway's side, found by the private endpoint's name
+Write-Host "🔒 Connection of $GATEWAY_PE on gateway ${GATEWAY}:"
+az aigateway network private-endpoint-connection show -g $RG --gateway-name $GATEWAY -n $GATEWAY_PE `
+  --query "{status:properties.privateLinkServiceConnectionState.status, state:properties.provisioningState}" -o table
 
 # List the A records in the gateway's private DNS zone: the first label of the host name and its private IP
 Write-Host "🔒 A records in ${GATEWAY_ZONE}:"
@@ -2741,7 +2737,7 @@ az network private-dns record-set a list -g $RG -z $GATEWAY_ZONE `
 ```
 </details> <!-- gh -->
 
-The connection is `Approved`, with the description `Automatically approved by AI Gateway.`, the gateway lists it
+The connection is `Approved`, with the description `Automatically approved by AI Gateway.`, the gateway shows it
 as `Approved` and `Succeeded`, and the zone has one `A` record, named after the first label of the gateway's host
 name, with an IP in `10.20.1.0/24`.
 
@@ -3060,13 +3056,14 @@ az aigateway network update -g "$RG" -n "$GATEWAY" --public-network-access Enabl
 ### Check the gateway's private routing
 
 ```bash
-# Show the gateway's network settings: the routing type and the subnet that its outbound calls go through
+# Show the gateway's network settings: its public network access and the subnet that its outbound calls go through
 echo "🔒 Network settings of gateway ${GATEWAY}:"
 az aigateway network show -g "$RG" -n "$GATEWAY" \
-  --query "{routing:virtualNetworkType, subnet:virtualNetworkConfiguration.subnetResourceId}" -o json
+  --query "{publicNetworkAccess:publicNetworkAccess, subnet:backend.subnet.id}" -o json
 ```
 
-The output shows `"routing": "External"`, and `subnet` ends with `/virtualNetworks/vnet-aigw/subnets/snet-aigw-integration`.
+The output shows `"publicNetworkAccess": "Enabled"`, and `subnet` ends with
+`/virtualNetworks/vnet-aigw/subnets/snet-aigw-integration`.
 
 ### Check name resolution for Foundry
 

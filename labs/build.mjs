@@ -230,6 +230,7 @@ function makeCtx(lab, site, knownSlugs, { labsPrefix = '../' } = {}) {
   const ctx = {
     labDir: lab.dir,
     media,
+    warn: (msg) => warn(`${lab.slug}: ${msg}`),
     setupTasks,
     setupHref(id) { return this.resolveLink(`${path.relative(lab.dir, SETUP).split(path.sep).join('/')}#${id}`).url; },
     ghBlob: (file) => `${ghBase}/labs/${lab.slug}/${file}`,

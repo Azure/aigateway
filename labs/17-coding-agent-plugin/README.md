@@ -388,8 +388,12 @@ pip install -r requirements.txt &&
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python -m venv .venv; .\.venv\Scripts\Activate.ps1
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the packages that the generated app lists in requirements.txt

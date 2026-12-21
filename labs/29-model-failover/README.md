@@ -98,10 +98,6 @@ export AI_GATEWAY_URL="https://$(az aigateway show -g "$RG" -n "$GATEWAY" --quer
 echo "🆔 Gateway: $GATEWAY_ID"
 echo "🌐 Runtime URL: $AI_GATEWAY_URL"
 
-# Build the management URL of the gateway's default workspace, and the API version, for the az rest calls
-export WS="https://management.azure.com$GATEWAY_ID/workspaces/default"
-export API="api-version=2026-11-01"
-
 # Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
 export AI_GATEWAY_API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n app-first-call \
   --query primaryKey -o tsv)"
@@ -139,10 +135,6 @@ $FOUNDRY_ID = az cognitiveservices account show -g $FOUNDRY_RG -n $FOUNDRY_ACCOU
 $env:AI_GATEWAY_URL = "https://$(az aigateway show -g $RG -n $GATEWAY --query properties.frontend.defaultHostname -o tsv)"
 Write-Host "🆔 Gateway: $GATEWAY_ID"
 Write-Host "🌐 Runtime URL: $env:AI_GATEWAY_URL"
-
-# Build the management URL of the gateway's default workspace, and the API version, for the az rest calls
-$WS  = "https://management.azure.com$GATEWAY_ID/workspaces/default"
-$API = "api-version=2026-11-01"
 
 # Read the app-first-call key from the gateway, so that it never shows on screen or lands in a file
 $env:AI_GATEWAY_API_KEY = az aigateway api-key list-secrets -g $RG --gateway-name $GATEWAY -n app-first-call `
@@ -321,7 +313,8 @@ Register both deployments in the gateway, then create the `chat-failover` alias 
 ### Register the two models
 
 A backend model registers one deployment under the provider. `modelName` must be the deployment's name: the
-gateway calls the deployment that it names. If you kept `gpt-6.1-sol` in the gateway from lab 22 or 27, skip the
+gateway calls the deployment that it names, and the `aigateway` extension 1.0.0b36 or later rejects a name that
+doesn't match the deployment in `resourceId`. If you kept `gpt-6.1-sol` in the gateway from lab 22 or 27, skip the
 second command.
 
 <details open><summary>Bash</summary> <!-- gh -->
@@ -1295,39 +1288,34 @@ Write-Host "🚦 Sending a burst to $ALIAS without failure rules"
 ```text
 Sending 20 requests with "model": "chat-failover"
 #    Time   Status  Served by                  Retry-After
-1    3s     200     gpt-5-mini-2025-08-07      -
-2    6s     200     gpt-5-mini-2025-08-07      -
-3    8s     429     -                          30
-4    10s    429     -                          30
-5    12s    429     -                          30
-6    16s    200     gpt-6.1-sol-2026-09-29     -
+1    2s     200     gpt-5-mini-2025-08-07      -
+2    4s     200     gpt-5-mini-2025-08-07      -
+3    6s     429     -                          55
+4    8s     429     -                          54
+5    10s    429     -                          52
+6    13s    200     gpt-6.1-sol-2026-09-29     -
 ...
-12   42s    200     gpt-6.1-sol-2026-09-29     -
-13   44s    429     -                          30
-14   46s    429     -                          30
-15   48s    429     -                          30
-16   52s    200     gpt-6.1-sol-2026-09-29     -
-...
-20   67s    200     gpt-6.1-sol-2026-09-29     -
+20   56s    200     gpt-6.1-sol-2026-09-29     -
 
 Outcomes:
-  12 200 gpt-6.1-sol-2026-09-29
-   6 429
+  15 200 gpt-6.1-sol-2026-09-29
+   3 429
    2 200 gpt-5-mini-2025-08-07
 ```
 
 The first two requests fit in the primary's capacity. Then the primary answers `429`, and the gateway passes each
-`429` to the client, with the primary's `Retry-After: 30`: priority prefers a backend, it doesn't fail over. The
-`429` body reads `Your requests to gpt-5-mini for gpt-5-mini-tiny in <region> have exceeded request rate limit`.
+`429` to the client, with the primary's `Retry-After`, the seconds until its one-minute limit renews: priority
+prefers a backend, it doesn't fail over. The `429` body reads
+`Your requests to gpt-5-mini for gpt-5-mini-tiny in <region> have exceeded request rate limit`.
 
-In our tests, after three `429`s in a row, the gateway also stopped choosing the primary for about 30 seconds on its
-own, so `gpt-6.1-sol` served the next requests, and then the cycle repeated. The product docs don't describe this
-protection, and it doesn't save the requests that reach the throttled primary: six of 20 requests failed. A failure
-rule saves them.
+In our tests, after three `429`s in a row, the gateway also stopped choosing the primary on its own until about the
+end of its `Retry-After`, so `gpt-6.1-sol` served the rest of the burst. The product docs don't describe this
+protection, and it doesn't save the requests that reach the throttled primary: three of 20 requests failed. A
+failure rule saves them.
 
 > **Checkpoint**
-> Some requests show `429` with `Retry-After` `30`, and none of them show a served model. Your counts can differ
-> slightly.
+> Some requests show `429` with a `Retry-After` value, in seconds, and none of them show a served model. Your counts
+> and values can differ.
 
 ## Turn on failover
 
@@ -1370,39 +1358,29 @@ once, and keep the throttled backend out of the alias for 30 seconds. Cap each r
 
 ### Add a failure rule
 
-The `az aigateway model-alias` commands have no options yet for failure rules or the retry limit, so this step
-sends them to the management API with `az rest`, at API version `2026-11-01`. A `PATCH` changes only the fields that
-it sends, and keeps the backend models. Send `maxRetryAttempts` with the rules: its default, `0`, allows no send to
-the backup. Later `az aigateway model-alias set` and `update` commands keep the rules and the retry limit.
+`az aigateway model-alias update` changes only the options that you pass, and keeps the backend models. Each
+`--failure` adds a rule, with a `when` condition, an optional `retry-attempts` count of same-backend retries, and an
+optional `exclude-for` duration; the rules replace the alias's earlier ones. Pass `--max-retry-attempts` with the
+rules: its default, `0`, allows no send to the backup. The options need the `aigateway` extension 1.0.0b36 or later.
+Later `set` and `update` commands keep the rules and the retry limit.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Build the change: up to 3 extra sends per request, and one rule that switches on 429 and excludes the backend for 30 s
-BODY="$(jq -cn '{properties: {
-  maxRetryAttempts: 3,
-  failures: [{when: "@cel(response != null && response.status_code == 429)", excludeFor: "PT30S"}]}}')"
-
-# Update the alias, then print it
+# Allow up to 3 extra sends per request, with one rule that switches on 429 and excludes the backend for 30 s
 echo "🔖 Alias $ALIAS routes to:"
-az rest --method patch --url "$WS/aliases/$ALIAS?$API" --body "$BODY" | jq -r "$ROUTES"
+az aigateway model-alias update -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" --max-retry-attempts 3 \
+  --failure when="@cel(response != null && response.status_code == 429)" exclude-for=PT30S | jq -r "$ROUTES"
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Build the change: up to 3 extra sends per request, and one rule that switches on 429 and excludes the backend for 30 s
-# Write it to a file, which --body reads with the @ prefix, so that its quotes reach az intact
-@{ properties = @{
-    maxRetryAttempts = 3
-    failures         = @(@{ when = '@cel(response != null && response.status_code == 429)'; excludeFor = 'PT30S' }) } } |
-  ConvertTo-Json -Depth 10 -Compress | Set-Content -Path failover.json
-
-# Update the alias, print it, and delete the file
+# Allow up to 3 extra sends per request, with one rule that switches on 429 and excludes the backend for 30 s
 Write-Host "🔖 Alias $ALIAS routes to:"
-Show-Routes (az rest --method patch --url "$WS/aliases/${ALIAS}?$API" --body '@failover.json' | ConvertFrom-Json)
-Remove-Item failover.json
+Show-Routes (az aigateway model-alias update -g $RG --gateway-name $GATEWAY -n $ALIAS --max-retry-attempts 3 `
+  --failure when="@cel(response != null && response.status_code == 429)" exclude-for=PT30S | ConvertFrom-Json)
 ```
 </details> <!-- gh -->
 
@@ -1498,7 +1476,7 @@ To go back to priorities only, plan and apply again without `-var`.
 
 ## Watch the failover
 
-Wait a minute, so that the primary has capacity again, then send the same burst.
+Wait a minute, so that both deployments have capacity again, then send the same burst.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1524,22 +1502,20 @@ Sending 20 requests with "model": "chat-failover"
 1    2s     200     gpt-5-mini-2025-08-07      -
 2    4s     200     gpt-5-mini-2025-08-07      -
 3    8s     200     gpt-6.1-sol-2026-09-29     -
-4    12s    200     gpt-6.1-sol-2026-09-29     -
+4    11s    200     gpt-6.1-sol-2026-09-29     -
 ...
-18   68s    200     gpt-6.1-sol-2026-09-29     -
-19   71s    200     gpt-5-mini-2025-08-07      -
-20   75s    200     gpt-6.1-sol-2026-09-29     -
+20   61s    200     gpt-6.1-sol-2026-09-29     -
 
 Outcomes:
-  17 200 gpt-6.1-sol-2026-09-29
-   3 200 gpt-5-mini-2025-08-07
+  18 200 gpt-6.1-sol-2026-09-29
+   2 200 gpt-5-mini-2025-08-07
 ```
 
 Every request succeeds. Request 3 reached the primary, got `429`, matched the rule, and the gateway sent it again to
 `gpt-6.1-sol` before it answered the client, so the client saw only the `200`. The rule also excluded the primary
 for 30 seconds, so the next requests went straight to the backup. Each time the exclusion ends, the gateway tries
 the primary again: if it's still throttled, one more `429` excludes it for another 30 seconds; once it has capacity,
-it serves requests again, as request 19 shows.
+it serves requests again, as **Verify** shows.
 
 > **Checkpoint**
 > All 20 requests show `200`, with no `Retry-After`. Most show `gpt-6.1-sol-2026-09-29`, and the first ones show
@@ -1583,15 +1559,16 @@ $metrics.value[0].timeseries | ForEach-Object {
 
 ```text
 📊 Requests to gpt-5-mini-tiny per minute, by status code:
-03:15  status 200  2
-03:16  status 429  6
-03:18  status 200  2
-03:18  status 429  2
+22:08  status 200  2
+22:08  status 429  3
+22:13  status 200  2
+22:13  status 429  1
+22:14  status 429  1
 ```
 
-The first burst shows the six `429`s that reached your clients. The second burst shows only two or three: each
-`429` kept the primary out for 30 seconds, and the backup served the requests in between. The requests that got
-`429` from the primary were retried on the backup, so no client saw them.
+The first burst shows the three `429`s that reached your clients. The second burst shows only one or two per
+minute: each `429` kept the primary out for 30 seconds, and the backup served the requests in between. The requests
+that got `429` from the primary were retried on the backup, so no client saw them.
 
 > **Checkpoint**
 > The primary shows fewer `429`s for the second burst than for the first, even though every client request got
@@ -1667,9 +1644,9 @@ Write-Host "🚦 Sending a short burst to $ALIAS"
   `response != null && response.status_code in [500, 502, 503, 504]` with a 30-second exclusion, for server
   errors. Only the first matching rule applies, so a catch-all rule such as `true` goes last.
 - **Compare without the exclusion.** In the portal, edit the rule and clear **Temporarily exclude the backend after
-  retries**, or send the rule without `excludeFor` with `az rest`. Clients still get only `200`s, but every request
-  now tries the throttled primary first. In our tests, the primary got 17 `429`s during a burst of 20 requests,
-  instead of 3.
+  retries**, or run the Azure CLI step again without `exclude-for=PT30S`. Clients still get only `200`s, but every
+  request now tries the throttled primary first. In our tests, the primary got 17 `429`s during a burst of 20
+  requests, instead of 2.
 - **Prefer purchased capacity.** Put a provisioned deployment at priority `0` and a pay-as-you-go deployment of the
   same model at priority `1`, with the `429` rule, so that the provisioned capacity serves first and the overflow
   goes to pay as you go.
