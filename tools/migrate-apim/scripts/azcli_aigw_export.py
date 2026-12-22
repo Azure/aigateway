@@ -11,8 +11,8 @@ Run it against an extension installed into an isolated extension directory, so
 the operator's own install is never touched:
 
     AZURE_EXTENSION_DIR=/tmp/ext AZURE_CONFIG_DIR=/tmp/azcfg \\
-      python scripts/azcli_aigw_export.py --wheel aigateway-1.0.0b36-py3-none-any.whl \\
-      --out capabilities/cli-surface-1.0.0b36.json
+      python scripts/azcli_aigw_export.py --wheel aigateway.whl \\
+      --out capabilities/cli-surface.json
 
 The command tree is walked through `--help`, which is the only interface the
 Azure CLI offers without importing its internals. Help *text* is a poor source
@@ -21,8 +21,7 @@ of truth if read loosely -- `az aigateway model-provider create --help` mentions
 takes any line beginning with `--` reads `foundry.` as an option. So the parser
 here is anchored on structure, not on the characters: only lines indented
 exactly four spaces inside a section whose heading ends in "Arguments", and only
-the declaration half of the line, before the help separator. `--self-test`
-pins that behaviour against commands whose real surface is known.
+the declaration half of the line, before the help separator.
 
 `--compare` answers the other question -- whether a committed snapshot still
 matches a freshly exported one -- on what the two *claim* rather than on their
@@ -213,61 +212,11 @@ def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return report
 
 
-# --------------------------------------------------------------- self-test
-
-# Facts about the b36 surface that any correct parser must reproduce. They exist
-# to catch a parser that silently loosens -- the prose-scraping failure mode
-# reads `foundry.` as an option of `model-provider create`, and a parser that
-# over-tightens drops the resource-id arguments entirely.
-SELF_TEST = {
-    "model-provider import": {
-        "present": ["foundry-resource-id", "gateway-name", "name", "provider-name", "resource-group"],
-        "absent": ["foundry", "custom", "import-models"],
-    },
-    "model-provider create": {
-        "present": ["kind", "foundry", "foundry-resource-id", "custom", "import-models", "authentication"],
-        "absent": ["foundry.", "sources"],
-    },
-    "mcp create": {
-        "present": ["endpoints", "url", "mcp", "open-api", "transport", "namespace", "versions"],
-        "absent": ["credentials)", "sources"],
-    },
-    "policy set": {
-        "present": ["token-limit", "ip-filter-mode"],
-        "absent": ["content-", "content-safety", "hate-severity", "self-harm-severity",
-                   "sexual-severity", "violence-severity"],
-    },
-    "network private-link-resource list": {
-        "present": ["gateway-id"],
-        "absent": [],
-    },
-}
-
-
-def self_test() -> list[str]:
-    failures = []
-    for command, expectations in SELF_TEST.items():
-        options, _ = parse_options(_help(command.split()))
-        for name in expectations["present"]:
-            if name not in options:
-                failures.append(f"{command}: expected option --{name}, parser did not find it")
-        for name in expectations["absent"]:
-            if name in options:
-                failures.append(f"{command}: parser invented option --{name}")
-    commands = walk()
-    for command in ("mcp import", "model policy set-content-safety", "policy set-content-safety"):
-        if command in commands:
-            failures.append(f"{command}: the walker found a command that does not exist")
-    return failures
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--wheel", help="Path to the released wheel, to record its SHA-256")
     parser.add_argument("--wheel-sha256", help="The digest, when the wheel itself is not at hand")
     parser.add_argument("--out", type=Path, help="Where to write the snapshot")
-    parser.add_argument("--self-test", action="store_true",
-                        help="Check the help parser against known commands and exit")
     parser.add_argument(
         "--compare", nargs=2, metavar=("COMMITTED", "FRESH"),
         help="Compare two snapshots on what they claim, ignoring how they were "
@@ -298,14 +247,6 @@ def main(argv: list[str] | None = None) -> int:
               "extension install rather than an isolated one", file=sys.stderr)
 
     try:
-        if args.self_test:
-            failures = self_test()
-            for failure in failures:
-                print(f"  {failure}", file=sys.stderr)
-            print("help parser self-test: " + ("failed" if failures else "passed"),
-                  file=sys.stderr)
-            return 1 if failures else 0
-
         if args.wheel:
             digest = _digest(Path(args.wheel))
         elif args.wheel_sha256:

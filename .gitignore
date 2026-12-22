@@ -32,6 +32,7 @@ htmlcov/
 .env.*
 !.env.example
 .ai-gateway-migration/
+tools/migrate-apim/.adoption-report-*.md
 
 # Editors and operating systems
 .vscode/

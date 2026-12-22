@@ -8,9 +8,9 @@ The tool maps APIM assets to Azure AI Gateway capabilities. It does this through
 
 Declares what the `az aigateway` CLI extension can do. Paired to one CLI release, named in its own `cliEvidence.documentedVersion` and in its filename. Contains:
 
-- **`capabilities[]`** — CLI commands that exist (`model create`, `model-provider create`, `policy set`, etc.), with their options, required fields, and known limitations.
-- **`unsupported[]`** — Things the gateway cannot do at all (`arbitrary-policy-xml`, `workspace-creation`, etc.).
-- **`serviceOnly[]`** — Things the gateway can do but the pinned CLI cannot author. Separate from `unsupported` because one means "cannot migrate", the other means "migrate by hand". Alias session keys, selection order and automatic selection are no longer CLI gaps in b36, but the tool does not translate those settings.
+- **`capabilities[]`** — Target-side operations available to the tool, with their options, required fields, and known limitations.
+- **`unsupported[]`** — Behaviors the target cannot provide.
+- **`serviceOnly[]`** — Behaviors the target can provide but the CLI cannot author. Separate from `unsupported` because one means "cannot migrate", the other means "migrate by hand".
 - **`cliEvidence`** — The CLI revision this catalog was written against. Used to verify the installed extension matches.
 - **`sourceProfiles`** — Which APIM SKUs are supported as migration sources.
 
