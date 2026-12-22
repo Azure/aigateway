@@ -247,6 +247,7 @@
       "answer": "choose",
       "capabilityId": "alias.create",
       "proposal": "accept-loss",
+      "rationale": "This API's backend pool pins a session to a backend. There is no verified translation from APIM session affinity to an alias session key, so it is not carried over. Without affinity, requests in a session can move between backends.",
       "options": [
         {
           "value": "accept-loss",

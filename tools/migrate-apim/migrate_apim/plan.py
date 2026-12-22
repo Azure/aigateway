@@ -162,7 +162,7 @@ DIALECT_INDETERMINATE = selector(
 )
 SESSION_AFFINITY_RULE = selector(
     "assets", selects="apim.backends[].pool.sessionAffinity", site="plan._pool_affinity",
-    reads=("verdict", "answer", "capabilityId", "proposal", "options"),
+    reads=("verdict", "answer", "capabilityId", "proposal", "rationale", "options"),
 )
 CATALOGUE_RULE = selector(
     "assets", selects="apim.apis[]", keys=("catalogueFetched", "discoverySource"),
@@ -867,28 +867,20 @@ class PlanBuilder:
             )
 
     def _pool_affinity(self, model: dict[str, Any]) -> None:
-        """Session affinity on an APIM pool, which this tool cannot reproduce.
-
-        The gateway does have it -- an alias takes a `sessionBackendPreference`
-        stage with a CEL key -- but `az aigateway model-alias set` exposes no
-        flag for it, so a migration cannot carry it over. That is a gap in the
-        tooling rather than in the target, and the difference matters: it is
-        work to do by hand afterwards, not a workload that has to stay on APIM.
-
-        Raised only when a pool actually uses it. Pools leave the field null by
-        default, and an item per pool would be a question about nothing.
-        """
+        """Raise a migration decision only when the APIM pool uses session affinity."""
         routing = model.get("routing") or {}
         affinity = routing.get("sessionAffinity")
         if not affinity:
             return
-        entry = self.caps.service_only_entry("alias-session-affinity") or {}
         asset_id = model["id"]
-        # The catalogue writes its own sentences; this one is a clause inside
-        # someone else's.
-        gap = (entry.get("cliGap") or "the installed CLI cannot author it").rstrip(". ")
-        gap = gap[0].lower() + gap[1:] if gap else gap
         rule = SESSION_AFFINITY_RULE.decide(self.caps.asset_rules()) or {}
+        evidence = {"apimSessionAffinity": affinity}
+        if entry := self.caps.service_only_entry("alias-session-affinity"):
+            evidence["targetSupports"] = True
+            for key, field in (("targetProperty", "property"), ("authoring", "authoring"),
+                               ("note", "evidence")):
+                if field in entry:
+                    evidence[key] = entry[field]
         self._add(
             item_id=ids.item(asset_id, "sessionAffinity"),
             source={"assetId": asset_id, "assetKind": "modelApi", "aspect": "sessionAffinity"},
@@ -896,22 +888,9 @@ class PlanBuilder:
             verdict=rule.get("verdict", "gap"),
             capability_id=rule.get("capabilityId", "alias.create"),
             proposal=rule.get("proposal", "accept-loss"),
-            rationale=(
-                "This API's backend pool pins a session to the backend that served it. The gateway "
-                "supports the same idea on an alias (a `sessionBackendPreference` stage with a CEL "
-                f"key), but {gap}, so this "
-                "run cannot configure it. Without it, each request is routed independently and a "
-                "session can move between backends mid-conversation."
-            ),
+            rationale=rule.get("rationale") or "This tool cannot migrate the pool's session affinity.",
             options=_options_of(rule),
-            evidence={
-                "apimSessionAffinity": affinity,
-                "targetProperty": entry.get("property"),
-                "authoring": entry.get("authoring"),
-                "note": entry.get("evidence"),
-                # Said plainly: the target has this, the tool cannot write it.
-                "targetSupports": True,
-            },
+            evidence=evidence,
             blocking=True,
         )
 
