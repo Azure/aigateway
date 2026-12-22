@@ -134,8 +134,8 @@ decision's member digest; a stale answer is not used to build alias objects.
 
 The planner validates the approved proposal offline and attaches conditions to the existing alias
 objects only after decision merge. This keeps one writer per alias. Preflight rejects invalid or
-unmaterialized proposals and checks whether the installed CLI supports writing conditions. Apply
-normalizes stored and desired conditions before comparing them, treating missing and null as
+unmaterialized proposals. Apply relies on the pinned CLI contract and normalizes stored and
+desired conditions before comparing them, treating missing and null as
 unconditional and preserving CEL case. None of these checks proves parity with APIM's routing.
 
 ## Subscription keys and caller identity

@@ -948,8 +948,8 @@ only redacted or truncated source, the tool does not accept a translation.
 
 The planner checks proposal structure and source coverage offline, not CEL syntax, result type,
 or behavioral equivalence. Changes to the routing evidence reopen the decision as stale; review
-and adapt it again. Preflight requires an installed CLI that can write conditions. Apply compares
-the saved conditions on read-back; that does not verify traffic routing. Rehearse the aliases
+and adapt it again. Apply relies on the pinned CLI contract and compares the saved conditions on
+read-back; that does not verify traffic routing. Rehearse the aliases
 phase and validate representative overlapping, missing-input, and fallback requests before cutover.
 
 ## Applying the plan
