@@ -332,6 +332,36 @@ class TestRehearsal:
                 assert not any(part.startswith("@/tmp") for part in step.argv)
                 assert "@<tempfile>" in step.argv or all("@" not in p for p in step.argv)
 
+    def test_a_file_argument_is_redacted_whatever_the_platform_spells_it(self):
+        """The test used to be `@/...`, which is a path shape and not a fact.
+
+        `tempfile.mkstemp` returns `C:\\Users\\...\\tmpX.json` on Windows, so the
+        argument reads `@C:\\...`, nothing matched, and the real path went into
+        journal.json and into every rehearsed command the operator reviews --
+        while the check that was meant to prevent it reported nothing to do.
+        The two tests that caught it ran green on POSIX and red nowhere else.
+        """
+        from migrate_apim.apply import _redact
+
+        for path in (r"C:\Users\ops\AppData\Local\Temp\tmp8f2a.json",
+                     "/tmp/tmp8f2a.json"):
+            assert _redact(["az", "--foundry", f"@{path}"], [path]) == [
+                "az", "--foundry", "@<tempfile>",
+            ]
+
+    def test_an_at_argument_this_run_did_not_write_is_left_alone(self):
+        """Asking what the build wrote cannot over-reach the way a shape can.
+
+        The builder hands back the paths it created beside the argv, so an
+        argument that merely begins with `@` is not one of them.
+        """
+        from migrate_apim.apply import _redact
+
+        argv = ["az", "--display-name", "@contoso", "--foundry", "@/tmp/written.json"]
+        assert _redact(argv, ["/tmp/written.json"]) == [
+            "az", "--display-name", "@contoso", "--foundry", "@<tempfile>",
+        ]
+
 
 class TestExecution:
     def test_an_object_already_in_the_desired_state_is_not_written(self, inventory, settled):
