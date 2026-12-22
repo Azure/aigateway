@@ -2366,63 +2366,6 @@
    "unsettled": 22
   },
   "target": {
-   "capabilities": {
-    "capabilities": {
-     "alias.create": "declared",
-     "alias.update": "declared",
-     "alias.verify": "declared",
-     "connection.update": "declared",
-     "connection.verify": "declared",
-     "gateway.create": "declared",
-     "gateway.verify": "declared",
-     "identity.assign": "declared",
-     "key.create": "declared",
-     "key.update": "declared",
-     "key.verify": "declared",
-     "mcp.create": "declared",
-     "mcp.source.add": "declared",
-     "mcp.update": "declared",
-     "mcp.verify": "declared",
-     "model-policy.verify": "declared",
-     "model.create": "declared",
-     "model.policy": "declared",
-     "model.update": "declared",
-     "model.verify": "declared",
-     "network.update": "declared",
-     "network.verify": "declared",
-     "policy.update": "declared",
-     "policy.verify": "declared",
-     "provider.create": "declared",
-     "provider.import": "declared",
-     "provider.update": "declared",
-     "provider.verify": "declared",
-     "telemetry.create": "declared",
-     "telemetry.update": "declared",
-     "telemetry.verify": "declared"
-    },
-    "catalog": "aigateway-1.0.0b31",
-    "cliVersion": "1.0.0b31",
-    "installedVersion": null,
-    "probed": false,
-    "serviceOnly": [
-     "alias-selection-order",
-     "alias-session-affinity",
-     "alias-auto-model-selection"
-    ],
-    "unsupported": [
-     "subscription-key-copy",
-     "products",
-     "arbitrary-policy-xml",
-     "workspace-creation",
-     "bulk-provider-sync-apply",
-     "source-sku-conversion",
-     "client-cutover",
-     "external-resource-provisioning",
-     "automatic-foundry-rbac",
-     "api-key-rename",
-     "opaque-cost-overrides"
-    ]
-   },
    "publishableRoutes": [
     "/openai/v1/chat/completions",
     "/openai/v1/responses",

@@ -192,6 +192,7 @@ A data-driven contract is only as good as the checking of it. Two claims used to
 | The options exist | Each declared and each required option is in that command's options |
 | Nothing the CLI insists on is missing | Every option the snapshot marks `[Required]`, other than the identity arguments `apply` supplies from the plan's target, is one the catalog marks required |
 | The snapshot is of this release | Its `wheelSha256` and version equal the catalog's `cliEvidence` |
+| Each `serviceOnly` entry is evidenced | It names its `cliGap`, `evidence` and `authoring`, is not also `unsupported`, and one recording no `property` with `values` or a `shape` says what is missing in `incomplete` |
 | One release, named consistently | Catalog filename and `targetCapabilities` agree with the `cliEvidence` version |
 | A newer release exists | With `--newest-release`, whether anything newer than the documented version is published — a suggestion, see below |
 | The shapes are well formed | Both files against `schemas/capabilities.schema.json` and `schemas/rules.schema.json`, `additionalProperties` closed |
