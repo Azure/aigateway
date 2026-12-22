@@ -611,12 +611,16 @@
             "consequence": "Say what the condition was for in the priority and weight of the alias backend models, as far as it can be said that way."
           },
           {
+            "value": "translate-to-cel",
+            "consequence": "Supply operator-approved conditions for the model alias backends, citing the APIM expressions and explaining assumptions, first match and fallthrough."
+          },
+          {
             "value": "retain-in-apim",
             "consequence": "Keep this workload on APIM, where the routing logic still runs."
           }
         ],
         "proposal": "compensate",
-        "rationale": "The source decides where the request goes with logic the target has no place for: a policy expression, a branch of a `choose`, or both. The alias backend pool carries the set of backends and their priority and weight, not the rule that picked among them."
+        "rationale": "The alias backend pool carries backends and their priority and weight, but does not automatically reproduce APIM expressions or the first-match behavior of `choose`."
       }
     },
     {

@@ -34,13 +34,16 @@ from typing import Any, Callable
 
 from . import arm as arm_mod
 from . import ids, secretrefs
-from .azcli import CLI_MISSING, az_argv
+from .azcli import CLI_MISSING, az_argv, az_executable
 # The marker the planner writes where a tool server's OpenAPI contract goes,
 # imported rather than respelled. A `$`-prefixed key is this tool's notation
 # for "resolved on the way out" and every one of them must have a resolver;
 # `$fromExport` had none for several releases, and a marker and its resolver
 # spelled in two places is how that stayed invisible.
-from .plan import KEY_ACCESS_PREREQUISITE, OPENAPI_MARKER, is_master_subscription
+from .plan import (
+    KEY_ACCESS_PREREQUISITE, OPENAPI_MARKER, TRANSLATE_TO_CEL, alias_condition,
+    is_master_subscription, routing_aliases, routing_backend_key, routing_conditions,
+)
 from .resolve import ResolveError, resolve_secret
 
 SCHEMA_VERSION = "1.0"
@@ -268,6 +271,34 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             f"{len(orphans)} settled decision(s) no longer attach to an item.",
             "Re-apply them to the items that replaced them, or confirm they are not needed.",
         )
+
+    alias_steps = [step for step in steps_for(plan) if step.capability_id == "alias.create"]
+    for step in alias_steps:
+        for alias in step.objects:
+            for backend in alias.get("backendModels") or []:
+                if backend.get("when") is None:
+                    continue
+                try:
+                    alias_condition(backend["when"])
+                except ValueError as exc:
+                    finding("invalidAliasCondition", True, f"{step.item_id}: {exc}", "Re-run plan.")
+    items = plan.get("items") or []
+    aliases = routing_aliases(items)
+    for item in items:
+        decision = item.get("decision")
+        value = decision.get("value") if isinstance(decision, dict) else decision
+        if item.get("status") != "adapted" or value != TRANSLATE_TO_CEL:
+            continue
+        evidence = (item.get("evidence") or {}).get("celRouting") or {}
+        targets = aliases.get(evidence.get("assetId"), [])
+        try:
+            conditions = routing_conditions(decision, evidence, targets)
+            if any(conditions[routing_backend_key(alias, backend)] != backend.get("when")
+                   for alias in targets for backend in alias["backendModels"]):
+                raise ValueError("planned alias conditions do not match the settled proposal")
+        except ValueError as exc:
+            finding("invalidCelRouting", True, f"{item['id']}: {exc}",
+                    "Correct the proposal and re-run plan.")
 
     if any(_is_master_key(obj)
            for step in steps_for(plan) if step.capability_id == "key.create"
@@ -1046,7 +1077,10 @@ class Executor:
         # argv missing one would be rejected by the CLI with a less useful
         # message, after the step had already been counted as attempted.
         required = _REQUIRED_FLAGS.get(step.capability_id) or []
-        missing = [flag for flag in required if f"--{flag}" not in argv]
+        supplied = set(argv)
+        if step.capability_id == "alias.create" and "--backend-models" in supplied:
+            supplied.add("--backend-model")
+        missing = [flag for flag in required if f"--{flag}" not in supplied]
         if missing:
             for path in files:
                 try:
@@ -1095,7 +1129,7 @@ class Executor:
         )
         return None
 
-    def _json_file(self, payload: dict[str, Any]) -> str:
+    def _json_file(self, payload: dict[str, Any] | list[dict[str, Any]]) -> str:
         """Write a structured argument out, resolving any credential just in time.
 
         Secrets reach `az` only as `@file` with mode 0600, never as scalar flags,
@@ -1331,6 +1365,16 @@ def _model_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[
     return argv + ["-o", "json"], [path]
 
 
+def _alias_backend_arg(backend: dict[str, Any]) -> str:
+    body = (f"resource-id:{backend['resourceId']},priority:{backend['priority']},"
+            f"weight:{backend['weight']}")
+    if "when" in backend:
+        # AAZ shorthand escapes an embedded single quote with a trailing slash.
+        when = backend["when"].replace("'", "'/")
+        body += f",when:'{when}'"
+    return "{" + body + "}"
+
+
 def _alias_set(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[list[str], list[str]]:
     spec = obj
     # `model-alias set` is the one documented create-or-update, which is what
@@ -1340,6 +1384,7 @@ def _alias_set(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[lis
         "--gateway-name", executor.target.name, "-n", _alias_name(spec),
         "--routing-name", spec["routingName"],
     ]
+    backends = []
     for backend in spec.get("backendModels") or []:
         # A model's ARM id only exists once the models phase has created it, so it
         # is read from the gateway here rather than guessed at planning time.
@@ -1368,16 +1413,23 @@ def _alias_set(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[lis
                 f"{step.item_id}: no registered model named {backend.get('modelName')!r} under "
                 f"provider {backend.get('providerName')!r}; run the models phase first"
             )
-        # `--backend-model` is an az CLI shorthand *object*: it needs brace form,
-        # `{key:value,...}`, in a single token. Both `resource-id=<id> priority=0`
-        # and `resource-id=<id>,priority=0` are read as one bare resource id, and
-        # the service then rejects a model whose id has the other fields glued on.
-        argv += ["--backend-model",
-                 "{{resource-id:{id},priority:{p},weight:{w}}}".format(
-                     id=resource_id,
-                     p=backend.get("priority", 0),
-                     w=backend.get("weight", 100),
-                 )]
+        target = {"resourceId": resource_id, "priority": backend.get("priority", 0),
+                  "weight": backend.get("weight", 100)}
+        if backend.get("when") is not None:
+            try:
+                target["when"] = alias_condition(backend["when"])
+            except ValueError as exc:
+                raise ApplyError(f"{step.item_id}: {exc}") from exc
+        backends.append(target)
+    # az.cmd re-parses arguments as a shell command. Keep CEL metacharacters
+    # out of the batch invocation, just like other structured payloads.
+    if any("when" in backend for backend in backends) and (
+        (az_executable() or "").lower().endswith((".cmd", ".bat"))
+    ):
+        path = executor._json_file(backends)
+        return argv + ["--backend-models", f"@{path}", "-o", "json"], [path]
+    for backend in backends:
+        argv += ["--backend-model", _alias_backend_arg(backend)]
     return argv + ["-o", "json"], []
 
 
@@ -1733,11 +1785,9 @@ def _alias_desired(executor: Executor, obj: dict[str, Any]) -> dict[str, Any]:
     """An alias as `model-alias show` returns it.
 
     The read reports `aliasName` for what was sent as --routing-name, and each
-    backend model as a bare resourceId -- never the modelName, providerName,
-    priority or weight the command carried. The id is what establishes that the
-    alias points at the intended model, so an unresolved one is held as a value
-    that cannot match rather than dropped: a shorter list would compare clean
-    and verify nothing.
+    backend model by resourceId, not modelName or providerName. The id is
+    what establishes that the alias points at the intended model, so an
+    unresolved one is held as a value that cannot match rather than dropped.
     """
     backends = []
     for backend in obj.get("backendModels") or []:
@@ -1746,7 +1796,8 @@ def _alias_desired(executor: Executor, obj: dict[str, Any]) -> dict[str, Any]:
         )
         backends.append({
             "resourceId": resource_id
-            or f"<unresolved model {backend.get('modelName')!r}>"
+            or f"<unresolved model {backend.get('modelName')!r}>",
+            "when": backend.get("when"),
         })
     desired: dict[str, Any] = {
         "aliasName": obj["routingName"],
@@ -2222,6 +2273,15 @@ def _canonical(value: Any) -> Any:
         return value
     out: dict[str, Any] = {key: _canonical(item) for key, item in value.items()}
 
+    for backend in out.get("backendModels") or []:
+        if isinstance(backend, dict):
+            when = backend.get("when")
+            if isinstance(when, str):
+                when = when.strip()
+                if when and not when.startswith("@cel("):
+                    when = f"@cel({when})"
+            backend["when"] = when
+
     # A tool-server source's failure mode. `--endpoints` takes `required` and
     # the service stores `mode`, and the difference the field makes is whether a
     # backend that is down shortens the tool list or fails the discovery call.
@@ -2392,6 +2452,11 @@ def _subset(desired: Any, observed: Any) -> bool:
                 # correctly configured credential.
                 continue
             if key_l in lowered:
+                # Unlike ARM names, CEL literals and identifiers are case-sensitive.
+                if key_l == "when":
+                    if value != lowered[key_l]:
+                        return False
+                    continue
                 if not _subset(value, lowered[key_l]):
                     return False
             elif isinstance(properties, dict) and key_l in {str(k).lower() for k in properties}:

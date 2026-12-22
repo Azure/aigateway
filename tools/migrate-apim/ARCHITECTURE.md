@@ -119,6 +119,25 @@ What one released wheel actually offers: every `az aigateway` command and the op
 
 The catalog says what the tool intends to call; the snapshot says what exists. `compile` compares them.
 
+## Agent-proposed routing translations
+
+CEL is an expression language, not a portable APIM policy. This translation targets alias
+backend `when` because it answers the same routing question as a conditional
+`set-backend-service`: which upstream can handle this request? Other uses of CEL need their
+own target fields and validation rules. The planner does not translate arbitrary APIM expressions.
+
+The policy graph identifies conditional backend selection. The planner groups those sites per
+model API so the operator decides on one complete alias routing proposal, not independent
+branches that may overlap. It records the ordered enclosing branches, expression records,
+include sites and planned alias backends as source evidence. The evidence participates in the
+decision's member digest; a stale answer is not used to build alias objects.
+
+The planner validates the approved proposal offline and attaches conditions to the existing alias
+objects only after decision merge. This keeps one writer per alias. Preflight rejects invalid or
+unmaterialized proposals. Apply relies on the pinned CLI contract and normalizes stored and
+desired conditions before comparing them, treating missing and null as
+unconditional and preserving CEL case. None of these checks proves parity with APIM's routing.
+
 ## Subscription keys and caller identity
 
 Microsoft Entra ID is the default authentication for runtime callers. The planner
