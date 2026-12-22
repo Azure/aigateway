@@ -121,6 +121,11 @@ The catalog says what the tool intends to call; the snapshot says what exists. `
 
 ## Agent-proposed routing translations
 
+CEL is an expression language, not a portable APIM policy. This translation targets alias
+backend `when` because it answers the same routing question as a conditional
+`set-backend-service`: which upstream can handle this request? Other uses of CEL need their
+own target fields and validation rules. The planner does not translate arbitrary APIM expressions.
+
 The policy graph identifies conditional backend selection. The planner groups those sites per
 model API so the operator decides on one complete alias routing proposal, not independent
 branches that may overlap. It records the ordered enclosing branches, expression records,
