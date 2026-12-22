@@ -105,7 +105,8 @@ class TestComparingTwoSnapshots:
 class TestReadingHelpText:
     """Help text is a poor source of truth read loosely. These are the two ways
     the parser can be wrong: inventing an option from prose, and dropping a real
-    one. Both are pinned against the shape `az ... --help` actually prints."""
+    one. Known declaration formats are covered here; unfamiliar structure must
+    fail export instead of producing a partial snapshot."""
 
     HELP = """
 Command
@@ -146,6 +147,43 @@ Global Arguments
     def test_a_wrapped_description_does_not_become_an_option(self):
         options, _ = export.parse_options(self.HELP)
         assert "Accepts" not in options and "resource" not in options
+
+    def test_an_option_line_with_unexpected_indentation_fails_loudly(self):
+        help_text = "Arguments\n  --new-option : Description.\n"
+        with pytest.raises(export.ExportError, match="could not parse option declaration"):
+            export.parse_options(help_text, "az aigateway future command")
+
+    def test_wrapped_description_starting_with_a_flag_is_not_an_option(self):
+        help_text = (
+            "Arguments\n"
+            "    --namespace       [Required] : Unique source identifier. Target it with\n"
+            "                                   --namespace'.\n"
+        )
+        options, required = export.parse_options(help_text)
+        assert options == ["namespace"]
+        assert required == ["namespace"]
+
+    def test_missing_arguments_section_fails_loudly(self):
+        with pytest.raises(export.ExportError, match="no Arguments section"):
+            export.parse_options("Parameters\n    --option : Description.\n")
+
+    def test_unrecognized_command_tree_format_fails_loudly(self, monkeypatch):
+        monkeypatch.setattr(
+            export,
+            "_help",
+            lambda path: (
+                "Subgroups\n  future : New command group.\n"
+                if not path
+                else "Commands\n    list : List resources.\n"
+            ),
+        )
+        with pytest.raises(export.ExportError, match="could not parse command-tree entry"):
+            export.walk()
+
+    def test_missing_command_tree_sections_fail_loudly(self, monkeypatch):
+        monkeypatch.setattr(export, "_help", lambda _path: "Command groups\n    future : New group.\n")
+        with pytest.raises(export.ExportError, match="no Subgroups or Commands section"):
+            export.walk()
 
     @pytest.mark.parametrize("line,expected", [
         ("    --url                        : Absolute URL.", ["url"]),

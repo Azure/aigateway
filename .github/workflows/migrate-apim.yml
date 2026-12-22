@@ -157,13 +157,6 @@ jobs:
           AZURE_EXTENSION_DIR=/tmp/aigw-ext AZURE_CONFIG_DIR=/tmp/aigw-cfg \
             az aigateway version -o json
 
-      - name: Check the help parser still reads what it should
-        working-directory: tools/migrate-apim
-        env:
-          AZURE_EXTENSION_DIR: /tmp/aigw-ext
-          AZURE_CONFIG_DIR: /tmp/aigw-cfg
-        run: python scripts/azcli_aigw_export.py --self-test
-
       - name: Re-export the surface
         working-directory: tools/migrate-apim
         env:

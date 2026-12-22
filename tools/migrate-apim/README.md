@@ -149,7 +149,7 @@ so "I know, and I am migrating without them" is an answer, made once and on purp
 | Option | Purpose |
 | --- | --- |
 | `--apim`, `-g`, `--subscription` | Target, by name plus resource group or by full ARM id |
-| `--api-version` | APIM control-plane version (default `2025-09-01-preview`; MCP and A2A fields need this or newer) |
+| `--api-version` | Override the APIM control-plane version. Use the default unless you need a specific version |
 | `--cognitive-api-version` | Cognitive Services version (default: newest stable, discovered at run time) |
 | `--workspace` | Repeatable. `all` (default) walks every workspace; `none` restricts the scan to the service scope |
 | `--family` | Repeatable: `models`, `mcp`, `a2a` (default: all three) |
@@ -357,7 +357,7 @@ rather than the collector. What `collect` does guarantee:
 **No secret value is ever written to an output file, and `collect` never reads one.**
 
 Instead, every credential in APIM becomes a `secretRef` carrying what it is, what consumes it,
-whether an automated migration can retrieve it, and the exact call that retrieves it:
+whether an automated migration can retrieve it, and the exact call that retrieves it. In this example, `<apim-api-version>` stands for the version recorded in the inventory:
 
 ```json
 {
@@ -369,8 +369,8 @@ whether an automated migration can retrieve it, and the exact call that retrieve
   "retrievable": true,
   "resolution": {
     "method": "armAction",
-    "request": { "httpMethod": "POST", "url": "https://management.azure.com/…/namedValues/openai-api-key-LLM/listValue?api-version=2025-09-01-preview" },
-    "command": "az rest --method post --url \"…/listValue?api-version=2025-09-01-preview\" --query \"value\" --output tsv",
+    "request": { "httpMethod": "POST", "url": "https://management.azure.com/…/namedValues/openai-api-key-LLM/listValue?api-version=<apim-api-version>" },
+    "command": "az rest --method post --url \"…/listValue?api-version=<apim-api-version>\" --query \"value\" --output tsv",
     "valuePath": "$.value",
     "permissions": ["Microsoft.ApiManagement/service/namedValues/listValue/action"]
   }
@@ -738,8 +738,9 @@ stateful server rejects everything after the handshake without them.
 
 `plan` matches the inventory against a **capability inventory** — `capabilities/aigateway-<version>.json`,
 a curated table of what `az aigateway` can actually do, pinned to a CLI revision, plus
-`capabilities/rules.json` mapping source shapes to target capabilities. A new AI Gateway release is
-a data change, not a code change. With `--probe-cli`, the declared table is reconciled against the
+`capabilities/rules.json` mapping source shapes to target capabilities. A new AI Gateway release
+changes these data files; new or changed mappings may also need builders and read-back changes.
+With `--probe-cli`, the declared table is reconciled against the
 installed extension, so a capability the docs promise but the local CLI does not expose is reported
 `unavailable` instead of being planned against.
 
@@ -1360,9 +1361,9 @@ out of the section it authenticates; a request rate limit's `count` and `period`
 created, that `mcp show` returned as `Succeeded`, and that was answering `initialize` and
 `tools/list` with its three tools came back as not matching the desired state, with nothing wrong
 with it. Both sides are rewritten rather than the plan alone, because which spelling a read uses
-depends on the installed extension — the catalogue pins b31, whose reads are flat, and b34 stores
-the nested shape, so teaching the plan one release's names would fix that release and break the
-other. Merging two spellings of one configuration is not the same as dropping a field from the
+depends on the installed extension: releases can serialize and return the same values with
+different field names and nesting. Teaching the plan one observed shape would fix one release and
+break another. Merging two spellings does not drop a field from the
 comparison: every rewrite is a renaming the extension's own write serializer performs, and the
 values survive it untouched, so a read saying `failOpen` where `failClosed` was planned — or a
 different URL, namespace, transport, account or rate — still fails. The rate-limit rename is gated
@@ -1426,21 +1427,11 @@ not complete against any source; a rehearsal printed a command that could not be
 recorded a prerequisite only on the paths that happened to write the journal afterwards.
 
 What is still genuinely open is `telemetry.create`. It has never completed a write, so its read-back
-shape is unobserved and nothing live has yet checked the comparison an exporter would go through —
-which is the one condition under which every defect in both tables above stayed hidden. See
-[Verified against](#verified-against).
+shape is unobserved and nothing live has yet checked the comparison an exporter would go through.
 
-The second open item is the `openApi` tool-server source. It is built now rather than placeheld —
-a projected server plans as its source API's contract and no longer as a `kind: mcp` endpoint
-pointing at that API's REST backend — but no part of the write has been driven live: none of the
-four instances above was migrated with a tool server projected from a REST API. What has been
-exercised is the ARM half, the export read and the link it returns; what has not is the fetch, the
-inline `contentBase64` payload, the service accepting it, and what `mcp show` returns for such a
-source.
-
-The document can only be had at apply time. APIM's `ApiExport_Get` takes five formats at
-`2025-09-01-preview` and every one of them is a `-link`: the definition is written to a storage blob
-and the answer is a SAS URI valid for five minutes. So a `specSource` of `{"type": "url"}` is wrong
+A tool server projected from an APIM REST API uses its source API's OpenAPI contract. The
+document is resolved at apply time: APIM's `ApiExport_Get` writes the definition to a storage blob
+and returns a SAS URI valid for five minutes. So a `specSource` of `{"type": "url"}` is wrong
 twice — it persists a credential in the plan file and points the gateway at an address that expires
 before it reads it — and the inline shape is the only one left. The plan therefore carries
 `$openApiFromExport`, holding the ARM read `collect` recorded, which `apply` resolves on its way to
@@ -1477,77 +1468,3 @@ move, and a plain REST API that must be excluded.
 The suite must stay offline. `tests/test_collect.py` builds options through a local `options()`
 helper that pins `cognitive_api_version`, because leaving it unset makes `FoundryResolver` ask
 `az provider show` for the newest version — which turns a unit test into a network call.
-
-### Verified against
-
-`collect` was developed and checked against four live instances:
-
-| Instance | What it exercised |
-| --- | --- |
-| `apim-gateway-demo` (StandardV2) | Passthrough MCP, REST-projected MCP, an orphaned Foundry backend, policy fragments with C# expressions, scoped subscriptions |
-| `apim-cowork-mcp-d308bf6a` (Developer) | An MCP API with no upstream configured at all |
-| `a365-bugbash-v2` (StandardV2) | Foundry model API with managed-identity auth and 50 inference operations, a third-party model API behind wildcard operations, `llm-token-limit`, a hosted MCP backend, a Foundry-hosted A2A agent, and a workspace serving a unified model API over an Anthropic `languageModel` backend |
-| `apim-contoso-556fa8` (BasicV2) | A Foundry model API on a managed identity carrying an `llm-token-limit` and a `set-header`, a passthrough MCP server, and an `azureMonitor` logger naming no resource at all. The one driven the whole way through `apply` to an inference call, and the source the second round of defects above was found on |
-
-The emitted OpenAPI export recipe was executed to confirm it returns a usable document link. The AI
-Gateway target shapes were read from live `Microsoft.ApiManagement/aigateways` resources at API
-version `2026-09-01-preview`.
-
-The `policies` and `keys` builders — `model.policy`, `policy.update`, `key.create`,
-`telemetry.create` — were planned and rehearsed end to end against `a365-bugbash-v2` and the
-gateway migrated from it, which produced three `model policy set` commands carrying each API's own
-ceiling. Every argv they build was checked against the installed extension's own parser — which is
-a weaker guarantee than it sounds, and the missing `--display-name` is what showed it: the parser
-accepts a command the resource provider then rejects, so only a write can settle that a command is
-complete.
-
-**`model.policy` is verified end to end.** Three token limits were written to the gateway migrated
-from `a365-bugbash-v2` and read back: 10000/minute on the two models of the API that set it, 1000
-on the model of the API that set that, each partitioned by `identity`. Re-running the phase
-rewrites nothing and reports them already present, so the reconcile path is exercised too.
-
-Two things only the live write could find. The first run wrote the policy correctly and reported
-*"the object exists but does not match the desired state"*, because a token limit reads back from
-`model show` in a different shape from the one the command takes — `count` a number where the plan
-holds the source attribute's string, `counterKey` always an array, and a `scope` the service adds.
-The same defect family as `_model_desired` and `_alias_desired` before it, and now pinned to that
-live response. It kept recurring — on a provider, on an MCP server, on a request rate limit — until
-the fix stopped being a per-capability shaper and became the rewriting of [both sides to one
-spelling](#applying-the-plan). The second is below: what the source set and the target has no field
-for.
-
-**`policy.update` and `key.create` are verified end to end**, by adding a `rate-limit-by-key`, an
-`ip-filter` and an `llm-emit-token-metric` to a live APIM API, re-collecting, re-planning and
-applying them to the gateway. Both source-side and gateway-side state were restored afterwards.
-That round trip found two more defects a rehearsal could not:
-
-- APIM writes `action="forbid"`; the CLI takes `Allow` or `Deny`. Capitalising the source word
-  produced `Forbid`, which is rejected — on the commoner of the two actions, since a block list is
-  likelier than an allow list.
-- APIM writes arbitrary `from`–`to` address ranges and the gateway takes **CIDR only**, which it
-  says by refusing the write: *"ipFilter.cidrRanges entries must be valid CIDR ranges"*. An
-  arbitrary range is not one CIDR block but a set of them, so each is expanded into the exact
-  cover — `192.0.2.1-192.0.2.254` is fourteen blocks, and no address more or fewer than the source
-  let through. Anything that will not convert is named on the object rather than dropped, because a
-  filter with a hole still reads as a filter.
-
-Their read-backs are pinned to live responses too: the baseline comes back as an array of
-`{"callsPerPeriod": 100000, "counterKey": ["identity"], "periodSeconds": 60, "scope": "workspace"}`
-and `{"action": "deny", "cidrRanges": [...], "scope": "resource"}` — numbers where the plan holds
-the source's strings, the action lowercased, and the ranges under a name the command never uses.
-Until the filter had been written, that check could only compare the type, which passed any filter
-at all however wrong its addresses.
-
-**`telemetry.create` has not completed a write.** Its payload is verified as far as the service's
-own validator, which rejected two invented shapes and named the real fields: an OpenTelemetry
-exporter needs at least one of `metricsEndpoint`, `logsEndpoint` or `tracesEndpoint`, and an
-Application Insights one a `connectionString`. Both are now checked before the command runs, and
-the `needsFact` guidance names them. Past validation, `telemetry-exporter create` returns
-`InternalServerError` on the gateway it was tried against — for both kinds, invoked directly from
-the CLI with payloads the validator accepted, so it is the service rather than this tool. The
-builder is therefore unconfirmed beyond its argv, and its read-back shape is still unobserved.
-
-Not otherwise exercised against live configuration, and therefore the next things to re-check:
-self-hosted gateways, backend pools in production shapes, workspace-scoped products and
-subscriptions, an A2A agent hosted outside Foundry, `apiFormat` values other than
-`anthropic-messages`, and non-Azure providers whose model catalogue needs `resolve-models`.

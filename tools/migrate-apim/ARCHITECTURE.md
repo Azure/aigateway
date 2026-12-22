@@ -8,9 +8,9 @@ The tool maps APIM assets to Azure AI Gateway capabilities. It does this through
 
 Declares what the `az aigateway` CLI extension can do. Paired to one CLI release, named in its own `cliEvidence.documentedVersion` and in its filename. Contains:
 
-- **`capabilities[]`** — CLI commands that exist (`model create`, `model-provider create`, `policy set`, etc.), with their options, required fields, and known limitations.
-- **`unsupported[]`** — Things the gateway cannot do at all (`arbitrary-policy-xml`, `workspace-creation`, etc.).
-- **`serviceOnly[]`** — Things the gateway can do but the CLI cannot author yet (`alias-session-affinity`, `alias-auto-model-selection`). Separate from `unsupported` because one means "cannot migrate", the other means "migrate by hand".
+- **`capabilities[]`** — Target-side operations available to the tool, with their options, required fields, and known limitations.
+- **`unsupported[]`** — Behaviors the target cannot provide.
+- **`serviceOnly[]`** — Behaviors the target can provide but the CLI cannot author. Separate from `unsupported` because one means "cannot migrate", the other means "migrate by hand".
 - **`cliEvidence`** — The CLI revision this catalog was written against. Used to verify the installed extension matches.
 - **`sourceProfiles`** — Which APIM SKUs are supported as migration sources.
 
@@ -117,6 +117,8 @@ A path under `apim.` carries a further claim: that these are APIM's objects. So 
 
 What one released wheel actually offers: every `az aigateway` command and the options it exposes, exported by `scripts/azcli_aigw_export.py` from an installed extension. It carries the wheel's SHA-256, which is the same digest `cliEvidence.wheelSha256` names — that pairing is what stops a snapshot being checked against a release it did not come from.
 
+The exporter requires the command-tree and argument sections it understands. If the CLI changes their structure, it fails with the affected command and unparsed line rather than silently writing an incomplete snapshot.
+
 The catalog says what the tool intends to call; the snapshot says what exists. `compile` compares them.
 
 ## Agent-proposed routing translations
@@ -189,15 +191,15 @@ contract.
 
 ## The Version Contract
 
-When the Azure CLI extension gains a new capability:
+When adopting a new Azure CLI extension release:
 
 1. **Update the CLI** — `az aigateway` gains the command and options.
 2. **Re-export the surface** — `scripts/azcli_aigw_export.py --wheel <wheel> --out capabilities/cli-surface-<version>.json`, against the extension installed into its own `AZURE_EXTENSION_DIR`.
-3. **Update `capabilities/aigateway-<version>.json`** — Add the capability, update `cliEvidence.documentedVersion` and `.wheelSha256`. Rename the file to match the version it documents. If a capability became unavailable, move it to `unsupported` or `serviceOnly`.
-4. **Update `capabilities/rules.json`** — Add or modify asset/policy rules to use the new capability id, and point `targetCapabilities` at the catalog.
-5. **Point `DEFAULT_CATALOG` at the new file** — every entry point that is not given `--capabilities` falls back to it.
+3. **Update `capabilities/aigateway-<version>.json`** — Update `cliEvidence` and record the release delta. Add a capability only for a supported source mapping with a builder and reader, or an explicit hand-applied mapping. Classify any lost capability as `unsupported` or `serviceOnly` based on service evidence, not on CLI silence.
+4. **Update `capabilities/rules.json`** — Change the rules for any new or changed source mappings, and point `targetCapabilities` at the catalog.
+5. **Rename the catalog to match the release** — `DEFAULT_CATALOG` globs `capabilities/aigateway-*.json` and requires exactly one match. Do not leave a second catalog; entry points without `--capabilities` cannot resolve a default in that case.
 6. **Compile** — `migrate-apim compile` must pass. It is the step that makes the rest of this list checkable rather than advisory.
-7. **No code change needed** — The planner reads the data files; it does not care what they contain. A new gateway release is a data change.
+7. **Verify changed writes and reads** — Update the builder and reader when the CLI changes a command or returned shape, and verify the read-back on a live gateway.
 
 ## Compilation
 
@@ -276,7 +278,7 @@ The test suite provides a fake probe (`tests/test_collect.py`, `tests/test_capab
 3. Adding a test case that verifies the planner produces the right item.
 4. Running the plan and apply builders against the test case.
 
-No code change required in the builder itself — if the capability and rule are correct, the planner works.
+The rule proves the planner selects the work; the builder and reader must separately prove that `apply` can perform it.
 
 The fake probe is also the reason `compile` exists. It answers whatever a test tells it to, so it can confirm that the planner handles an unavailable capability correctly, but it can say nothing about whether the capability is real. `tests/test_compile.py` covers the other half, by reconstructing each defect that shipped and asserting the compiler names it.
 
