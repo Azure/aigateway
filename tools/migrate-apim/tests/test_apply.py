@@ -894,7 +894,8 @@ class TestConditionalAlias:
 
     @pytest.fixture
     def plan(self):
-        return {"target": {"resourceId": TARGET}, "items": [{
+        return {"target": {"resourceId": TARGET,
+                           "capabilities": {"cliVersion": "1.0.0b36"}}, "items": [{
             "id": "aliases", "status": "ready", "capabilityId": "alias.create",
             "target": {"objects": [{
                 "routingName": "chat", "backendModels": [
@@ -952,7 +953,9 @@ class TestConditionalAlias:
         backend.pop("when")
         assert not _matches(desired, read)
 
-    @pytest.mark.parametrize(("version", "blocked"), [("1.0.0b35", True), ("1.0.0b36", False)])
+    @pytest.mark.parametrize(("version", "blocked"), [
+        ("1.0.0b35", True), ("1.0.0b36", False), ("1.0.0b37", True), ("", True),
+    ])
     def test_preflight_checks_installed_cli_before_writes(self, plan, version, blocked):
         def runner(argv, _payload):
             if argv[:3] == ["az", "extension", "show"]:

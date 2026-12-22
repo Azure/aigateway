@@ -25,7 +25,6 @@ import datetime as _dt
 import hashlib
 import json
 import os
-import re
 import subprocess
 import tempfile
 import urllib.parse
@@ -307,10 +306,12 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
             ["az", "extension", "show", "-n", "aigateway", "--query", "version", "-o", "tsv"], None,
         )
         version = installed.stdout.strip() if installed.ok else ""
-        if not _cli_can_write_alias_conditions(version):
+        pinned_version = ((plan.get("target") or {}).get("capabilities") or {}).get("cliVersion")
+        if not pinned_version or version != pinned_version:
             finding("aliasConditionCli", True,
-                    f"Installed CLI support for alias conditions is unavailable ({version or 'version unreadable'}).",
-                    "Install an aigateway extension that supports backend-model conditions.")
+                    f"Installed aigateway CLI version {version or 'could not be read'} does not match "
+                    f"the plan's pinned catalog version {pinned_version or '(not recorded)'}.",
+                    "Use the CLI version pinned by the plan's capability catalog, then re-plan.")
 
     if any(_is_master_key(obj)
            for step in steps_for(plan) if step.capability_id == "key.create"
@@ -1375,16 +1376,6 @@ def _model_create(executor: Executor, step: Step, obj: dict[str, Any]) -> tuple[
     # on one route when the plan asked for several.
     argv += ["--supported-endpoints", *spec["supportedEndpoints"]]
     return argv + ["-o", "json"], [path]
-
-
-def _cli_can_write_alias_conditions(version: str) -> bool:
-    # Conditional routing starts with the release documented by lab 27.
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?", version)
-    if not match:
-        return False
-    major, minor, patch, stage, number = match.groups()
-    return (int(major), int(minor), int(patch), ("a", "b", "rc", None).index(stage),
-            int(number or 0)) >= (1, 0, 0, 1, 36)
 
 
 def _alias_backend_arg(backend: dict[str, Any]) -> str:
