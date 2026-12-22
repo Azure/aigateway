@@ -1487,7 +1487,22 @@ class TestPoolSessionAffinity:
         assert item["evidence"]["targetProperty"] == "aliases.properties.sessionBackendPreference"
         # The consequence, not just the fact.
         assert "move between backends" in item["rationale"]
-        assert ".," not in item["rationale"] and "but No flag" not in item["rationale"]
+        assert "no verified translation" in item["rationale"]
+
+    def test_rationale_is_unchanged_without_the_service_only_entry(
+        self, inventory, capabilities, monkeypatch
+    ):
+        changed = self._with_affinity(inventory, {"enabled": True})
+        built = build_plan(changed, capabilities)
+        item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
+        monkeypatch.setattr(capabilities, "service_only", [
+            entry for entry in capabilities.service_only if entry["id"] != "alias-session-affinity"
+        ])
+
+        rebuilt = build_plan(changed, capabilities)
+        updated = next(i for i in rebuilt["items"] if i["source"]["aspect"] == "sessionAffinity")
+        assert updated["rationale"] == item["rationale"]
+        assert updated["evidence"] == {"apimSessionAffinity": {"enabled": True}}
 
     def test_the_apim_setting_is_carried_as_evidence(self, inventory, capabilities):
         built = build_plan(self._with_affinity(inventory, {"enabled": True}), capabilities)
