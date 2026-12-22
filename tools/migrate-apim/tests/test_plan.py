@@ -63,6 +63,9 @@ class TestDocument:
         # What matters is that the plan records the catalog it was built
         # against, not which release that happens to be today.
         assert caps["cliVersion"] == CapabilityMap.load().cli_version
+        # The whole block mirrors the loaded catalog; the decisions snapshot
+        # leaves it out so that adopting a release does not move it.
+        assert caps == CapabilityMap.load().to_dict()
         # Nothing is claimed about the installed CLI unless it was probed.
         assert caps["probed"] is False
 
@@ -1431,6 +1434,29 @@ class TestPolicyRoutedBackend:
         assert candidates == ["east", "west"]
 
 
+def _with_service_only(capabilities, *entries):
+    """The shipped catalog with `serviceOnly` replaced by test entries.
+
+    The planner's behaviour is what these tests hold, not which entries the
+    pinned release happens to list, so a release that changes the list does
+    not move them.
+    """
+    catalog = copy.deepcopy(capabilities.catalog)
+    catalog["serviceOnly"] = [copy.deepcopy(entry) for entry in entries]
+    return CapabilityMap(catalog, capabilities.rules, catalog_name=capabilities.catalog_name)
+
+
+TEST_AFFINITY = {
+    "id": "alias-session-affinity",
+    "property": "test.properties.affinity",
+    "summary": "Test-only session affinity entry.",
+    "cliGap": "No flag in the test CLI.",
+    "evidence": "Test evidence.",
+    "authoring": "armOnly",
+    "incomplete": "test",
+}
+
+
 class TestServiceOnlyCapabilities:
     """A missing CLI flag is not a missing feature.
 
@@ -1439,27 +1465,17 @@ class TestServiceOnlyCapabilities:
     which is how session affinity went unrecorded while the control plane
     accepted it. `serviceOnly` holds those, apart from `unsupported`: one means
     the workload cannot move, the other that it moves by hand afterwards.
+    Whether each entry is evidenced is `compile`'s to check.
     """
 
     def test_the_catalogue_separates_them(self, capabilities):
-        ids = {entry["id"] for entry in capabilities.service_only}
-        assert "alias-session-affinity" in ids
-        assert "alias-auto-model-selection" in ids
-        assert "alias-selection-order" in ids
-        # Not lumped in with things the target genuinely cannot do.
-        assert not ids & set(capabilities.unsupported)
-
-    def test_each_entry_says_how_it_was_established(self, capabilities):
-        for entry in capabilities.service_only:
-            assert entry.get("evidence"), entry["id"]
-            assert entry.get("cliGap"), entry["id"]
-            assert entry.get("authoring") == "armOnly", entry["id"]
-
-    def test_an_entry_we_cannot_author_says_so(self, capabilities):
-        # Recording a shape without a working example is the thing to avoid.
-        affinity = capabilities.service_only_entry("alias-session-affinity")
-        assert affinity["incomplete"] == "key syntax unresolved"
-        assert "NOT established" in affinity["evidence"]
+        other = {**TEST_AFFINITY, "id": "test-other"}
+        caps = _with_service_only(capabilities, TEST_AFFINITY, other)
+        assert [entry["id"] for entry in caps.service_only] == ["alias-session-affinity",
+                                                                "test-other"]
+        assert caps.service_only_entry("test-other") == other
+        assert caps.service_only_entry("absent") is None
+        assert caps.to_dict()["serviceOnly"] == ["alias-session-affinity", "test-other"]
 
 
 class TestPoolSessionAffinity:
@@ -1474,38 +1490,48 @@ class TestPoolSessionAffinity:
 
     def test_a_pool_using_affinity_is_reported_as_a_loss(self, inventory, capabilities):
         changed = self._with_affinity(inventory, {"enabled": True})
-        built = build_plan(changed, capabilities)
+        built = build_plan(changed, _with_service_only(capabilities, TEST_AFFINITY))
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
         assert item["kind"] == "choose"
         assert item["blocking"] is True
         assert {o["value"] for o in item["options"]} == {"accept-loss", "retain-in-apim", "block"}
 
     def test_it_says_the_target_can_do_it_and_the_tool_cannot(self, inventory, capabilities):
-        built = build_plan(self._with_affinity(inventory, {"enabled": True}), capabilities)
+        caps = _with_service_only(capabilities, TEST_AFFINITY)
+        built = build_plan(self._with_affinity(inventory, {"enabled": True}), caps)
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
-        assert item["evidence"]["targetSupports"] is True
-        assert item["evidence"]["targetProperty"] == "aliases.properties.sessionBackendPreference"
+        assert item["evidence"] == {
+            "apimSessionAffinity": {"enabled": True},
+            "targetSupports": True,
+            "targetProperty": TEST_AFFINITY["property"],
+            "authoring": TEST_AFFINITY["authoring"],
+            "note": TEST_AFFINITY["evidence"],
+        }
         # The consequence, not just the fact.
         assert "move between backends" in item["rationale"]
         assert "no verified translation" in item["rationale"]
 
-    def test_rationale_is_unchanged_without_the_service_only_entry(
-        self, inventory, capabilities, monkeypatch
-    ):
-        changed = self._with_affinity(inventory, {"enabled": True})
-        built = build_plan(changed, capabilities)
+    def test_only_the_fields_an_entry_records_are_carried(self, inventory, capabilities):
+        sparse = {k: v for k, v in TEST_AFFINITY.items() if k != "property"}
+        built = build_plan(self._with_affinity(inventory, {"enabled": True}),
+                           _with_service_only(capabilities, sparse))
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
-        monkeypatch.setattr(capabilities, "service_only", [
-            entry for entry in capabilities.service_only if entry["id"] != "alias-session-affinity"
-        ])
+        assert "targetProperty" not in item["evidence"]
+        assert item["evidence"]["targetSupports"] is True
 
-        rebuilt = build_plan(changed, capabilities)
+    def test_rationale_is_unchanged_without_the_service_only_entry(self, inventory, capabilities):
+        changed = self._with_affinity(inventory, {"enabled": True})
+        built = build_plan(changed, _with_service_only(capabilities, TEST_AFFINITY))
+        item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
+
+        rebuilt = build_plan(changed, _with_service_only(capabilities))
         updated = next(i for i in rebuilt["items"] if i["source"]["aspect"] == "sessionAffinity")
         assert updated["rationale"] == item["rationale"]
         assert updated["evidence"] == {"apimSessionAffinity": {"enabled": True}}
 
     def test_the_apim_setting_is_carried_as_evidence(self, inventory, capabilities):
-        built = build_plan(self._with_affinity(inventory, {"enabled": True}), capabilities)
+        built = build_plan(self._with_affinity(inventory, {"enabled": True}),
+                           _with_service_only(capabilities))
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
         assert item["evidence"]["apimSessionAffinity"] == {"enabled": True}
 
