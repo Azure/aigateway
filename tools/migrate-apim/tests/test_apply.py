@@ -894,8 +894,7 @@ class TestConditionalAlias:
 
     @pytest.fixture
     def plan(self):
-        return {"target": {"resourceId": TARGET,
-                           "capabilities": {"cliVersion": "1.0.0b36"}}, "items": [{
+        return {"target": {"resourceId": TARGET}, "items": [{
             "id": "aliases", "status": "ready", "capabilityId": "alias.create",
             "target": {"objects": [{
                 "routingName": "chat", "backendModels": [
@@ -953,17 +952,16 @@ class TestConditionalAlias:
         backend.pop("when")
         assert not _matches(desired, read)
 
-    @pytest.mark.parametrize(("version", "blocked"), [
-        ("1.0.0b35", True), ("1.0.0b36", False), ("1.0.0b37", True), ("", True),
-    ])
-    def test_preflight_checks_installed_cli_before_writes(self, plan, version, blocked):
+    def test_preflight_does_not_inspect_the_installed_cli_version(self, plan):
+        calls = []
+
         def runner(argv, _payload):
-            if argv[:3] == ["az", "extension", "show"]:
-                return CommandResult(0, version)
+            calls.append(argv)
             return CommandResult(1, "")
 
         findings = preflight(plan, {}, runner=runner)
-        assert any(f["blocking"] and f["code"] == "aliasConditionCli" for f in findings) == blocked
+        assert not any(f["code"] == "aliasConditionCli" for f in findings)
+        assert not any(argv[:3] == ["az", "extension", "show"] for argv in calls)
 
 
 class TestRehearsalShowsEveryCommand:

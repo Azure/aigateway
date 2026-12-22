@@ -273,13 +273,11 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
         )
 
     alias_steps = [step for step in steps_for(plan) if step.capability_id == "alias.create"]
-    conditional = False
     for step in alias_steps:
         for alias in step.objects:
             for backend in alias.get("backendModels") or []:
                 if backend.get("when") is None:
                     continue
-                conditional = True
                 try:
                     alias_condition(backend["when"])
                 except ValueError as exc:
@@ -301,17 +299,6 @@ def preflight(plan: dict[str, Any], inventory: dict[str, Any], *, runner: Runner
         except ValueError as exc:
             finding("invalidCelRouting", True, f"{item['id']}: {exc}",
                     "Correct the proposal and re-run plan.")
-    if conditional and runner and not any(f["blocking"] for f in findings):
-        installed = runner(
-            ["az", "extension", "show", "-n", "aigateway", "--query", "version", "-o", "tsv"], None,
-        )
-        version = installed.stdout.strip() if installed.ok else ""
-        pinned_version = ((plan.get("target") or {}).get("capabilities") or {}).get("cliVersion")
-        if not pinned_version or version != pinned_version:
-            finding("aliasConditionCli", True,
-                    f"Installed aigateway CLI version {version or 'could not be read'} does not match "
-                    f"the plan's pinned catalog version {pinned_version or '(not recorded)'}.",
-                    "Use the CLI version pinned by the plan's capability catalog, then re-plan.")
 
     if any(_is_master_key(obj)
            for step in steps_for(plan) if step.capability_id == "key.create"
