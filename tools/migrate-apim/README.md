@@ -454,7 +454,7 @@ model, or a tool server. APIM has well over a hundred. Most of the migration's r
 | Per-tool policy on `apis/{id}/tools` | `allowList` / `blocked`, or `agentHooks` | **Partial.** Static allow/deny translates; per-tool logic needs a callback |
 | `quota`, `quota-by-key` | — | **Gap.** `costLimit` is a dollar budget, not a call quota |
 | `azure-openai-semantic-cache-*`, `llm-semantic-cache-*` | — | **Gap** |
-| `azure-openai-content-safety`, `llm-content-safety` | — | **Gap.** Content-safety flags exist in the CLI but are not supported on typed `aigateways`. The policy also pulls in a separate Content Safety backend, surfaced as a `supportingBackends` dependency |
+| `azure-openai-content-safety`, `llm-content-safety` | — | **Gap.** Azure AI Gateway currently has no equivalent Content Safety policy. The policy also depends on a separate Content Safety backend, surfaced as a `supportingBackends` dependency |
 | Transformations: `set-body`, `set-header`, `rewrite-uri`, `json-to-xml` | — | **Gap.** No request/response rewriting |
 | `send-request`, `return-response`, custom `@{…}` expressions | — | **Gap.** `agentHooks` is the nearest mechanism, and only for tool traffic |
 | `authentication-basic`, `authentication-certificate`, `get-authorization-context` | Provider `authentication` | **Handled** by the model provider item, which raises the gap: `model-provider create/update` exposes no basic credential, no client certificate, and no credential-manager equivalent, so the provider is a gap rather than a registration and no authentication object is emitted for it. Where the asset has no model provider — an MCP server reaching its upstream over mTLS — nothing carries it and the decision is raised on the element instead |

@@ -498,7 +498,7 @@
       "where": {"name": ["azure-openai-content-safety", "llm-content-safety"]},
       "verdict": "gap",
       "answer": "choose",
-      "rationale": "Content-safety flags are visible in the CLI but are not supported on typed aigateways. The policy also pulls in a separate Content Safety backend.",
+      "rationale": "Azure AI Gateway currently has no equivalent Content Safety policy. The policy also depends on a separate Content Safety backend, which is surfaced as a migration dependency.",
       "proposal": "retain-in-apim"
     },
     {
