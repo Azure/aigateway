@@ -126,7 +126,8 @@ def export_surface(wheel: Path, out: Path, workdir: Path) -> None:
     Isolated so that adopting a release never disturbs, or depends on, whatever
     extensions the operator already has installed.
     """
-    if not shutil.which("az"):
+    az = shutil.which("az")
+    if not az:
         raise Abort(
             "no Azure CLI on PATH, and the surface can only be read from a real "
             "installed extension. Install it, or pass --surface a snapshot "
@@ -139,7 +140,7 @@ def export_surface(wheel: Path, out: Path, workdir: Path) -> None:
     }
     print("  installing the extension in isolation")
     subprocess.run(
-        ["az", "extension", "add", "--source", str(wheel), "--yes"],
+        [az, "extension", "add", "--source", str(wheel), "--yes"],
         env=env, check=True, capture_output=True, text=True,
     )
     print("  exporting the command surface")

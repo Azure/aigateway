@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "catalogVersion": "3.0.0",
-  "apiVersion": "2025-09-01-preview",
+  "apiVersion": "2026-11-01",
   "destinationResourceType": "Microsoft.ApiManagement/aigateways",
   "modelOperations": {
     "OpenAIChatCompletions": ["/openai/v1/chat/completions", "/openai/v1/responses", "/openai/v1/completions", "/openai/v1/embeddings", "/openai/v1/images/generations"],
@@ -9,13 +9,13 @@
     "AnthropicMessages": ["/v1/messages"]
   },
   "cliEvidence": {
-    "revision": "abdf23acbfd404103e1c2258bd52bf592c329c53",
-    "documentedVersion": "1.0.0b31",
-    "wheelSha256": "f8f13bfb1f5ca44b97675096e0e5361e09c7e62e74a73401e39ac1acafa3b4d4",
-    "releaseNotes": "https://github.com/Azure/aigateway/releases/tag/cli-v1.0.0b31",
-    "quickstart": "https://github.com/Azure/aigateway/blob/abdf23acbfd404103e1c2258bd52bf592c329c53/cli/README.md",
-    "commandReference": "https://github.com/Azure/aigateway/blob/abdf23acbfd404103e1c2258bd52bf592c329c53/cli/command-reference.md",
-    "surfaceDelta": "b31 changes no command or option surface against b30: the wheels differ only in azext_aigateway/custom.py, where `mcp create` single-source normalization became shared and idempotent. Verified by diffing the two released wheels and their registered-command lists.",
+    "revision": "331e2bb246bd1d67ce8ee763b76aadd7009589a3",
+    "documentedVersion": "1.0.0b36",
+    "wheelSha256": "82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1",
+    "releaseNotes": "https://github.com/Azure/aigateway/releases/tag/cli-v1.0.0b36",
+    "quickstart": "https://github.com/Azure/aigateway/blob/331e2bb246bd1d67ce8ee763b76aadd7009589a3/cli/README.md",
+    "commandReference": "https://github.com/Azure/aigateway/blob/331e2bb246bd1d67ce8ee763b76aadd7009589a3/cli/command-reference.md",
+    "surfaceDelta": "Compared the committed b31 surface with an isolated help export of the SHA-256-verified b36 wheel, and inspected the b33, b34 and b36 notes and wheel code. b34 switched the default control plane to 2026-11-01 and removed both Content Safety setters and the matching set/remove flags; the migration never emitted them, so those APIM policies still do not move. b36 adds the read-only network private-link-resource list (no migration rule) and exposes alias selection order, session keys, automatic selection and retry settings, but the tool does not map or emit them. The alias settings are no longer classified as ARM-only; APIM session-affinity equivalence remains unverified. New gateway, child-access, model endpoint, provider authentication and token-limit options are not emitted. Child creates and lists still use the existing named target arguments. No new or removed migration capability. A live lab 17 run against b36 and 2026-11-01 verified the existing provider, model, alias, MCP and token-limit writes by management read-back.",
     "routingContract": "Installed azext_aigateway/_rp.py SUPPORTED_NEW_COMMANDS, CHILD_READS, and CHILD_WRITES; fingerprinted and inspected without importing code."
   },
   "sourceEvidence": {
@@ -51,7 +51,7 @@
     {"id": "provider.update", "command": ["model-provider", "update"], "read": ["model-provider", "show"], "kind": "update", "options": ["foundry", "custom", "display-name", "description"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["backends"], "limitations": ["Inspect and preserve existing authentication and nested properties."]},
     {"id": "model.create", "command": ["model", "create"], "read": ["model", "show"], "kind": "create", "options": ["deployment-config", "api-format", "supported-endpoints", "display-name", "description"], "required": ["deployment-config", "api-format", "supported-endpoints"], "approvalClass": "consequential", "behaviorTypes": ["apis", "backends", "api-operations", "api-schemas", "policies"], "limitations": ["Explicit selected models/operations only. No Foundry onboarding side effects or implicit aliases; callable routes require separate alias nodes."]},
     {"id": "model.update", "command": ["model", "update"], "read": ["model", "show"], "kind": "update", "options": ["deployment", "api-format", "supported-endpoints", "display-name", "description"], "required": ["api-format", "supported-endpoints"], "approvalClass": "consequential", "behaviorTypes": ["apis", "backends", "api-operations", "api-schemas", "policies"], "limitations": ["The update --deployment value is JSON, not a deployment name. Explicit protocol/operations are required. The reviewed PATCH does not send If-Match; do not infer atomic concurrency protection."]},
-    {"id": "model.policy", "command": ["model", "policy", "set"], "read": ["model", "show"], "kind": "update", "options": ["token-limit", "token-period", "token-counter-key", "content-safety", "hate-severity", "self-harm-severity", "sexual-severity", "violence-severity", "cost-limit", "cost-period", "cost-counter-key", "cost-id"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["policies", "apis", "service"], "limitations": ["Requires model ETag and sends If-Match; service enforcement requires authorized verification. Counters are identity/ipAddress arrays. Preserve siblings and inherited scope explicitly; cost limits are optional governance, not APIM quota equivalence."]},
+    {"id": "model.policy", "command": ["model", "policy", "set"], "read": ["model", "show"], "kind": "update", "options": ["token-limit", "token-period", "token-counter-key", "cost-limit", "cost-period", "cost-counter-key", "cost-id"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["policies", "apis", "service"], "limitations": ["Requires model ETag and sends If-Match; service enforcement requires authorized verification. Counters are identity/ipAddress arrays. Preserve siblings and inherited scope explicitly; cost limits are optional governance, not APIM quota equivalence."]},
     {"id": "model-policy.verify", "command": ["model", "show"], "read": ["model", "show"], "kind": "verify", "options": [], "required": [], "approvalClass": "consequential", "behaviorTypes": ["policies", "apis", "service"], "limitations": ["Verification of selected model policies or explicit new governance, not source service replacement."]},
     {"id": "mcp.create", "command": ["mcp", "create"], "read": ["mcp", "show"], "kind": "create", "options": ["endpoints", "display-name", "description", "failure-mode", "versions"], "required": ["endpoints"], "approvalClass": "consequential", "behaviorTypes": ["apis", "api-tools", "api-operations", "api-schemas", "policies"], "limitations": ["Explicit source contracts, finite versions, selection and behavior verification required; endpoint kind alone is not equivalence."]},
     {"id": "mcp.update", "command": ["mcp", "update"], "read": ["mcp", "show"], "kind": "update", "options": ["endpoints", "display-name", "description", "versions"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["apis", "api-tools"], "limitations": ["Supplied endpoints define complete membership; matching nested fields/credentials are preserved, not omitted sources. Endpoint updates internally read secrets with ETag checks. failureMode updates are service-rejected and not exposed."]},
@@ -59,7 +59,7 @@
     {"id": "identity.assign", "command": ["identity", "assign"], "read": ["show"], "kind": "update", "options": ["system-assigned", "user-assigned"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["service"], "limitations": ["Assignment does not copy source principal IDs or grant backend RBAC. An absent identity on a successfully read gateway is normalized to an empty object."]},
     {"id": "network.update", "command": ["network", "update"], "read": ["network", "show"], "kind": "update", "options": ["subnet", "public-network-access", "disable-vnet-integration"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["service"], "limitations": ["b22 supports post-create new-RP networking. PATCH preserves unrelated fields; read-back projects backend.subnet into virtualNetworkConfiguration. No atomic ETag guarantee, external provisioning, or DNS cutover."]},
     {"id": "network.verify", "command": ["network", "show"], "read": ["network", "show"], "kind": "verify", "options": [], "required": [], "approvalClass": "consequential", "behaviorTypes": ["service"], "limitations": ["Read-only network projection; connectivity requires separate behavior verification."]},
-    {"id": "policy.update", "command": ["policy", "set"], "read": ["policy", "list"], "kind": "update", "options": ["token-limit", "token-period", "token-counter-key", "content-safety", "hate-severity", "self-harm-severity", "sexual-severity", "violence-severity", "cost-limit", "cost-period", "cost-counter-key", "cost-id", "calls-per-period", "period-seconds", "rate-counter-key", "ip-filter-mode", "ip-addresses"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["policies", "apis", "service"], "limitations": ["Default-workspace scope, not per-API/product access. Sibling types are preserved. Missing workspace ETag permits an unconditional write; freshness/read-back are not atomic concurrency protection."]},
+    {"id": "policy.update", "command": ["policy", "set"], "read": ["policy", "list"], "kind": "update", "options": ["token-limit", "token-period", "token-counter-key", "cost-limit", "cost-period", "cost-counter-key", "cost-id", "calls-per-period", "period-seconds", "rate-counter-key", "ip-filter-mode", "ip-addresses"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["policies", "apis", "service"], "limitations": ["Default-workspace scope, not per-API/product access. Sibling types are preserved. Missing workspace ETag permits an unconditional write; freshness/read-back are not atomic concurrency protection."]},
     {"id": "policy.verify", "command": ["policy", "list"], "read": ["policy", "list"], "kind": "verify", "options": [], "required": [], "approvalClass": "consequential", "behaviorTypes": ["policies", "apis", "service"], "limitations": ["Policy array read-back is not proof of enforcement or inherited APIM equivalence."]},
     {"id": "key.update", "command": ["api-key", "update"], "read": ["api-key", "show"], "kind": "update", "options": ["state", "expiration-date"], "required": [], "approvalClass": "consequential", "behaviorTypes": ["subscriptions", "service", "apis"], "limitations": ["Only explicit gateway-wide lifecycle changes; no secret copy/retrieval/rotation. Current service rejects displayName updates."]},
     {"id": "telemetry.create", "command": ["telemetry-exporter", "create"], "read": ["telemetry-exporter", "show"], "kind": "create", "options": ["kind", "application-insights", "payload-capture"], "required": ["kind", "payload-capture"], "approvalClass": "consequential", "behaviorTypes": ["loggers", "diagnostics", "api-diagnostics", "service"], "limitations": ["Reviewed ApplicationInsights connectionString input only; OpenTelemetry/free-form telemetry fields lack a reviewed child schema. Runtime-only credentials, explicit payload capture, and existing external telemetry resources."]},
@@ -71,36 +71,5 @@
   "unsupported": ["subscription-key-copy", "products", "arbitrary-policy-xml", "workspace-creation", "bulk-provider-sync-apply", "source-sku-conversion", "client-cutover", "external-resource-provisioning", "automatic-foundry-rbac", "api-key-rename", "opaque-cost-overrides"],
 
   "//serviceOnly": "Capabilities the gateway has and this CLI cannot author. Kept apart from `unsupported`, which means the target cannot do it at all: the difference decides whether a workload is migrated by hand or cannot move. Each is evidenced against a live control plane rather than taken from the CLI surface, because a missing flag is not a missing feature.",
-  "serviceOnly": [
-    {
-      "id": "alias-selection-order",
-      "property": "aliases.properties.selectionOrder",
-      "summary": "Order of the routing stages an alias applies.",
-      "values": ["priority", "autoModelSelection", "sessionBackendPreference"],
-      "cliGap": "az aigateway model-alias set exposes no --selection-order; it writes [\"priority\"].",
-      "evidence": "The control plane rejects an unknown stage with: 'selectionOrder requires priority and at most one of each autoModelSelection and sessionBackendPreference stage.' Probed against aigateways API 2026-09-01-preview.",
-      "authoring": "armOnly"
-    },
-    {
-      "id": "alias-session-affinity",
-      "property": "aliases.properties.sessionBackendPreference",
-      "summary": "Session affinity: keeps a session's requests on the backend that already holds its context.",
-      "shape": {"key": "<CEL expression>"},
-      "requires": "The sessionBackendPreference stage must appear in selectionOrder; the service rejects either one alone.",
-      "cliGap": "No flag on az aigateway model-alias set.",
-      "evidence": "The control plane requires the field and rejects a non-CEL key with 'key must be a CEL expression.' The exact CEL form for a request header is NOT established -- request.headers['session-id'] was rejected -- so nothing here is sufficient to author one.",
-      "authoring": "armOnly",
-      "incomplete": "key syntax unresolved"
-    },
-    {
-      "id": "alias-auto-model-selection",
-      "property": "aliases.properties.autoModelSelection",
-      "summary": "Picks the backend model per request by fit rather than by priority alone.",
-      "requires": "The autoModelSelection stage must appear in selectionOrder.",
-      "cliGap": "No flag on az aigateway model-alias set.",
-      "evidence": "Named by the same control-plane validation error as a permitted selectionOrder stage. Its configuration shape has not been probed.",
-      "authoring": "armOnly",
-      "incomplete": "configuration shape unknown"
-    }
-  ]
+  "serviceOnly": []
 }

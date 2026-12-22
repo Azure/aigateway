@@ -738,8 +738,9 @@ stateful server rejects everything after the handshake without them.
 
 `plan` matches the inventory against a **capability inventory** — `capabilities/aigateway-<version>.json`,
 a curated table of what `az aigateway` can actually do, pinned to a CLI revision, plus
-`capabilities/rules.json` mapping source shapes to target capabilities. A new AI Gateway release is
-a data change, not a code change. With `--probe-cli`, the declared table is reconciled against the
+`capabilities/rules.json` mapping source shapes to target capabilities. A new AI Gateway release
+changes these data files; new or changed mappings may also need builders and read-back changes.
+With `--probe-cli`, the declared table is reconciled against the
 installed extension, so a capability the docs promise but the local CLI does not expose is reported
 `unavailable` instead of being planned against.
 
@@ -1322,9 +1323,9 @@ out of the section it authenticates; a request rate limit's `count` and `period`
 created, that `mcp show` returned as `Succeeded`, and that was answering `initialize` and
 `tools/list` with its three tools came back as not matching the desired state, with nothing wrong
 with it. Both sides are rewritten rather than the plan alone, because which spelling a read uses
-depends on the installed extension — the catalogue pins b31, whose reads are flat, and b34 stores
-the nested shape, so teaching the plan one release's names would fix that release and break the
-other. Merging two spellings of one configuration is not the same as dropping a field from the
+depends on the installed extension and API version: b31 used flat reads, while the pinned b36
+defaults to the nested `2026-11-01` shape introduced in b34. Teaching the plan one release's names
+would fix that release and break the other. Merging two spellings does not drop a field from the
 comparison: every rewrite is a renaming the extension's own write serializer performs, and the
 values survive it untouched, so a read saying `failOpen` where `failClosed` was planned — or a
 different URL, namespace, transport, account or rate — still fails. The rate-limit rename is gated
@@ -1442,7 +1443,7 @@ helper that pins `cognitive_api_version`, because leaving it unset makes `Foundr
 
 ### Verified against
 
-`collect` was developed and checked against four live instances:
+`collect` has been checked against these live instances:
 
 | Instance | What it exercised |
 | --- | --- |
@@ -1450,10 +1451,21 @@ helper that pins `cognitive_api_version`, because leaving it unset makes `Foundr
 | `apim-cowork-mcp-d308bf6a` (Developer) | An MCP API with no upstream configured at all |
 | `a365-bugbash-v2` (StandardV2) | Foundry model API with managed-identity auth and 50 inference operations, a third-party model API behind wildcard operations, `llm-token-limit`, a hosted MCP backend, a Foundry-hosted A2A agent, and a workspace serving a unified model API over an Anthropic `languageModel` backend |
 | `apim-contoso-556fa8` (BasicV2) | A Foundry model API on a managed identity carrying an `llm-token-limit` and a `set-header`, a passthrough MCP server, and an `azureMonitor` logger naming no resource at all. The one driven the whole way through `apply` to an inference call, and the source the second round of defects above was found on |
+| `apim-contoso-966f11` (BasicV2, East US 2) | Lab 17 with CLI `1.0.0b36` on December 21, 2026. Rehearsed and applied all seven nonempty configuration phases to `aigw-contoso-966f11`; no client-key or telemetry-exporter writes |
 
-The emitted OpenAPI export recipe was executed to confirm it returns a usable document link. The AI
-Gateway target shapes were read from live `Microsoft.ApiManagement/aigateways` resources at API
-version `2026-09-01-preview`.
+On `aigw-contoso-966f11`, management reads with the default API `2026-11-01` confirmed the
+Foundry provider's nested endpoint and managed-identity authentication, the `gpt-5-mini` model
+and alias, the 5,000-token-per-minute identity counter, and both MCP registrations.
+`orders-mcp` was created from the APIM OpenAPI export and read back as `kind: openApi`,
+`mode: failClosed`, with an inline spec source; the document itself was not checked on read.
+`learn-mcp` read back with `mcp.endpoint.url` and `mode: failClosed`. Its three tools were
+discovered directly from the public upstream, not through the APIM or migrated gateway.
+This run did not exercise inference, caller RBAC or cutover, tool execution, policy
+enforcement, telemetry exporters, A2A, or the new alias routing settings.
+
+In the earlier runs below, the emitted OpenAPI export recipe returned a usable document link,
+and AI Gateway target shapes were read from live `Microsoft.ApiManagement/aigateways` resources
+at API version `2026-09-01-preview`.
 
 The `policies` and `keys` builders — `model.policy`, `policy.update`, `key.create`,
 `telemetry.create` — were planned and rehearsed end to end against `a365-bugbash-v2` and the

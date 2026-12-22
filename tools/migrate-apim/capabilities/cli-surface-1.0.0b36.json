@@ -1,11 +1,11 @@
 {
   "schemaVersion": "1.0",
   "kind": "aigatewayCliSurface",
-  "extensionVersion": "1.0.0b31",
-  "wheelSha256": "f8f13bfb1f5ca44b97675096e0e5361e09c7e62e74a73401e39ac1acafa3b4d4",
+  "extensionVersion": "1.0.0b36",
+  "wheelSha256": "82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1",
   "generatedBy": {
     "method": "help-sections",
-    "azureCliCore": "2.90.0"
+    "azureCliCore": "2.94.1"
   },
   "commands": {
     "api-key create": {
@@ -17,12 +17,7 @@
         "resource-group",
         "state"
       ],
-      "required": [
-        "api-key-name",
-        "gateway-name",
-        "name",
-        "resource-group"
-      ]
+      "required": []
     },
     "api-key delete": {
       "options": [
@@ -36,15 +31,13 @@
     },
     "api-key list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "next-token",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "api-key list-secrets": {
       "options": [
@@ -98,6 +91,7 @@
         "mi-user-assigned",
         "name",
         "no-wait",
+        "public-network-access",
         "publisher-email",
         "publisher-name",
         "resource-group",
@@ -230,12 +224,7 @@
         "url",
         "versions"
       ],
-      "required": [
-        "gateway-name",
-        "name",
-        "resource-group",
-        "tool-server-name"
-      ]
+      "required": []
     },
     "mcp delete": {
       "options": [
@@ -249,15 +238,13 @@
     },
     "mcp list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "next-token",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "mcp show": {
       "options": [
@@ -317,6 +304,7 @@
     },
     "mcp update": {
       "options": [
+        "access-state",
         "allow-list",
         "block-list",
         "blocked",
@@ -326,6 +314,7 @@
         "gateway-name",
         "name",
         "policies",
+        "replace-policies",
         "resource-group",
         "tool-server-name",
         "type",
@@ -340,6 +329,8 @@
         "deployment-config",
         "description",
         "display-name",
+        "endpoint",
+        "endpoints",
         "foundry-resource-id",
         "gateway-name",
         "model-name",
@@ -350,10 +341,7 @@
         "resource-group",
         "supported-endpoints"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "model delete": {
       "options": [
@@ -380,6 +368,7 @@
     },
     "model list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "model-provider",
@@ -392,6 +381,7 @@
     },
     "model policy list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "model-name",
         "model-provider",
@@ -400,12 +390,10 @@
         "resource-group"
       ],
       "required": [
-        "gateway-name",
         "model-name",
         "model-provider",
         "name",
-        "provider-name",
-        "resource-group"
+        "provider-name"
       ]
     },
     "model policy remove": {
@@ -415,7 +403,6 @@
         "model-provider",
         "name",
         "provider-name",
-        "remove-content-safety",
         "remove-cost-limit",
         "remove-token-limit",
         "resource-group"
@@ -424,45 +411,22 @@
     },
     "model policy set": {
       "options": [
-        "content-safety",
         "cost-counter-key",
         "cost-id",
         "cost-limit",
         "cost-overrides",
         "cost-period",
         "gateway-name",
-        "hate-severity",
         "model-name",
         "model-provider",
         "name",
         "provider-name",
         "resource-group",
-        "self-harm-severity",
-        "sexual-severity",
         "token-counter-key",
         "token-limit",
-        "token-period",
-        "violence-severity"
+        "token-period"
       ],
       "required": []
-    },
-    "model policy set-content-safety": {
-      "options": [
-        "content-safety",
-        "gateway-name",
-        "hate-severity",
-        "model-name",
-        "model-provider",
-        "name",
-        "provider-name",
-        "resource-group",
-        "self-harm-severity",
-        "sexual-severity",
-        "violence-severity"
-      ],
-      "required": [
-        "content-safety"
-      ]
     },
     "model policy set-cost-limit": {
       "options": [
@@ -482,6 +446,7 @@
     },
     "model policy set-token-limit": {
       "options": [
+        "counter-key",
         "gateway-name",
         "model-name",
         "model-provider",
@@ -511,6 +476,8 @@
         "deployment",
         "description",
         "display-name",
+        "endpoint",
+        "endpoints",
         "gateway-name",
         "model-name",
         "model-provider",
@@ -524,14 +491,23 @@
     },
     "model-alias create": {
       "options": [
+        "allowed-request-overrides",
+        "auto-model-selection-objective",
         "backend-model",
         "backend-models",
         "description",
+        "failure",
+        "failures",
         "gateway-name",
+        "max-retry-attempts",
         "name",
         "policies",
+        "request-overrides",
         "resource-group",
-        "routing-name"
+        "routing-name",
+        "selection-objective",
+        "selection-order",
+        "session-key"
       ],
       "required": []
     },
@@ -546,6 +522,7 @@
     },
     "model-alias list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "next-token",
@@ -555,14 +532,23 @@
     },
     "model-alias set": {
       "options": [
+        "allowed-request-overrides",
+        "auto-model-selection-objective",
         "backend-model",
         "backend-models",
         "description",
+        "failure",
+        "failures",
         "gateway-name",
+        "max-retry-attempts",
         "name",
         "policies",
+        "request-overrides",
         "resource-group",
-        "routing-name"
+        "routing-name",
+        "selection-objective",
+        "selection-order",
+        "session-key"
       ],
       "required": []
     },
@@ -576,19 +562,29 @@
     },
     "model-alias update": {
       "options": [
+        "allowed-request-overrides",
+        "auto-model-selection-objective",
         "backend-model",
         "backend-models",
         "description",
+        "failure",
+        "failures",
         "gateway-name",
+        "max-retry-attempts",
         "name",
         "policies",
+        "request-overrides",
         "resource-group",
-        "routing-name"
+        "routing-name",
+        "selection-objective",
+        "selection-order",
+        "session-key"
       ],
       "required": []
     },
     "model-provider create": {
       "options": [
+        "authentication",
         "custom",
         "description",
         "display-name",
@@ -601,10 +597,7 @@
         "provider-name",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "model-provider delete": {
       "options": [
@@ -628,15 +621,13 @@
     },
     "model-provider list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "next-token",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "model-provider show": {
       "options": [
@@ -661,6 +652,7 @@
     },
     "model-provider update": {
       "options": [
+        "authentication",
         "custom",
         "description",
         "display-name",
@@ -676,6 +668,7 @@
       "options": [
         "connection-name",
         "description",
+        "gateway-id",
         "gateway-name",
         "name",
         "no-wait",
@@ -686,6 +679,7 @@
     "network private-endpoint-connection delete": {
       "options": [
         "connection-name",
+        "gateway-id",
         "gateway-name",
         "name",
         "no-wait",
@@ -696,20 +690,19 @@
     },
     "network private-endpoint-connection list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "next-token",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "network private-endpoint-connection reject": {
       "options": [
         "connection-name",
         "description",
+        "gateway-id",
         "gateway-name",
         "name",
         "no-wait",
@@ -720,6 +713,7 @@
     "network private-endpoint-connection show": {
       "options": [
         "connection-name",
+        "gateway-id",
         "gateway-name",
         "name",
         "resource-group"
@@ -733,12 +727,23 @@
         "custom",
         "deleted",
         "exists",
+        "gateway-id",
         "gateway-name",
         "interval",
         "name",
         "resource-group",
         "timeout",
         "updated"
+      ],
+      "required": []
+    },
+    "network private-link-resource list": {
+      "options": [
+        "gateway-id",
+        "gateway-name",
+        "max-items",
+        "next-token",
+        "resource-group"
       ],
       "required": []
     },
@@ -780,18 +785,15 @@
     },
     "policy list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "policy remove": {
       "options": [
         "gateway-name",
-        "remove-content-safety",
         "remove-cost-limit",
         "remove-ip-filter",
         "remove-rate-limit",
@@ -806,7 +808,6 @@
         "allowed-ips",
         "calls-per-period",
         "cidr-ranges",
-        "content-safety",
         "cost-counter-key",
         "cost-id",
         "cost-limit",
@@ -814,7 +815,6 @@
         "cost-period",
         "count",
         "gateway-name",
-        "hate-severity",
         "ip-addresses",
         "ip-filter-action",
         "ip-filter-mode",
@@ -823,28 +823,11 @@
         "rate-limit",
         "rate-period",
         "resource-group",
-        "self-harm-severity",
-        "sexual-severity",
         "token-counter-key",
         "token-limit",
-        "token-period",
-        "violence-severity"
+        "token-period"
       ],
       "required": []
-    },
-    "policy set-content-safety": {
-      "options": [
-        "content-safety",
-        "gateway-name",
-        "hate-severity",
-        "resource-group",
-        "self-harm-severity",
-        "sexual-severity",
-        "violence-severity"
-      ],
-      "required": [
-        "content-safety"
-      ]
     },
     "policy set-cost-limit": {
       "options": [
@@ -893,6 +876,7 @@
     },
     "policy set-token-limit": {
       "options": [
+        "counter-key",
         "gateway-name",
         "resource-group",
         "token-counter-key",
@@ -922,9 +906,7 @@
         "telemetry-exporter-name"
       ],
       "required": [
-        "gateway-name",
-        "kind",
-        "resource-group"
+        "kind"
       ]
     },
     "telemetry-exporter delete": {
@@ -944,15 +926,13 @@
     },
     "telemetry-exporter list": {
       "options": [
+        "gateway-id",
         "gateway-name",
         "max-items",
         "next-token",
         "resource-group"
       ],
-      "required": [
-        "gateway-name",
-        "resource-group"
-      ]
+      "required": []
     },
     "telemetry-exporter show": {
       "options": [

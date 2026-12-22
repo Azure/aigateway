@@ -11,8 +11,8 @@ Run it against an extension installed into an isolated extension directory, so
 the operator's own install is never touched:
 
     AZURE_EXTENSION_DIR=/tmp/ext AZURE_CONFIG_DIR=/tmp/azcfg \\
-      python scripts/azcli_aigw_export.py --wheel aigateway-1.0.0b31-py3-none-any.whl \\
-      --out capabilities/cli-surface-1.0.0b31.json
+      python scripts/azcli_aigw_export.py --wheel aigateway-1.0.0b36-py3-none-any.whl \\
+      --out capabilities/cli-surface-1.0.0b36.json
 
 The command tree is walked through `--help`, which is the only interface the
 Azure CLI offers without importing its internals. Help *text* is a poor source
@@ -36,6 +36,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -65,8 +66,9 @@ class ExportError(RuntimeError):
 
 
 def _run(argv: list[str]) -> str:
+    executable = shutil.which(argv[0]) or argv[0]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        proc = subprocess.run([executable, *argv[1:]], capture_output=True, text=True, timeout=120)
     except FileNotFoundError as exc:
         raise ExportError("the az CLI is not on PATH") from exc
     except subprocess.TimeoutExpired as exc:
@@ -213,7 +215,7 @@ def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
 
 # --------------------------------------------------------------- self-test
 
-# Facts about the b31 surface that any correct parser must reproduce. They exist
+# Facts about the b36 surface that any correct parser must reproduce. They exist
 # to catch a parser that silently loosens -- the prose-scraping failure mode
 # reads `foundry.` as an option of `model-provider create`, and a parser that
 # over-tightens drops the resource-id arguments entirely.
@@ -223,7 +225,7 @@ SELF_TEST = {
         "absent": ["foundry", "custom", "import-models"],
     },
     "model-provider create": {
-        "present": ["kind", "foundry", "foundry-resource-id", "custom", "import-models"],
+        "present": ["kind", "foundry", "foundry-resource-id", "custom", "import-models", "authentication"],
         "absent": ["foundry.", "sources"],
     },
     "mcp create": {
@@ -232,7 +234,12 @@ SELF_TEST = {
     },
     "policy set": {
         "present": ["token-limit", "ip-filter-mode"],
-        "absent": ["content-"],
+        "absent": ["content-", "content-safety", "hate-severity", "self-harm-severity",
+                   "sexual-severity", "violence-severity"],
+    },
+    "network private-link-resource list": {
+        "present": ["gateway-id"],
+        "absent": [],
     },
 }
 
@@ -247,8 +254,10 @@ def self_test() -> list[str]:
         for name in expectations["absent"]:
             if name in options:
                 failures.append(f"{command}: parser invented option --{name}")
-    if "mcp import" in walk():
-        failures.append("mcp import: the walker found a command that does not exist")
+    commands = walk()
+    for command in ("mcp import", "model policy set-content-safety", "policy set-content-safety"):
+        if command in commands:
+            failures.append(f"{command}: the walker found a command that does not exist")
     return failures
 
 

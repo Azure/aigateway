@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
-  "targetCapabilities": "aigateway-1.0.0b31",
-  "description": "How APIM shapes land on Azure AI Gateway. Source shape -> target capability -> verdict -> the plan item kind to raise when the mapping is not direct. Prose form lives in tools/migrate-apim/README.md; this is the executable form, so a new AI Gateway release is a data change.",
+  "targetCapabilities": "aigateway-1.0.0b36",
+  "description": "How APIM shapes land on Azure AI Gateway. Source shape -> target capability -> verdict -> the plan item kind to raise when the mapping is not direct. This is the executable form of the mappings documented in tools/migrate-apim/README.md.",
   "verdicts": {
     "native": "Direct equivalent. The item is ready and carries pre-shaped target objects.",
     "partial": "Maps, but the semantics differ. Raises an item so the difference is chosen, not assumed.",
@@ -251,15 +251,15 @@
       "options": [
         {
           "value": "accept-loss",
-          "consequence": "Migrate without affinity, and configure it afterwards by hand."
+          "consequence": "Migrate without affinity. Configure and verify it separately if you have an equivalent session key."
         },
         {
           "value": "retain-in-apim",
-          "consequence": "Keep this API on APIM until affinity can be authored."
+          "consequence": "Keep this API on APIM until affinity can be migrated."
         },
         {"value": "block", "consequence": "Stop the migration until it can be carried over."}
       ],
-      "note": "`block` is here because stopping the migration is the option an operator loses if nobody writes it down: this is a gap the target does not have, only the tooling. The item's sentence names which CLI gap it is, so it is composed in the planner rather than stated here."
+      "note": "The alias flags let an operator supply a key, but do not establish that APIM's affinity behavior can be preserved."
     },
     {
       "id": "assets/apis-cataloguefetched",
