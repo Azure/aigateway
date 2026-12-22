@@ -392,7 +392,7 @@ class TestRoutingLogicLeavesATrace:
         assert item["status"] == "needs-decision"
         assert item["proposal"] == "compensate"
         assert {o["value"] for o in item["options"]} == {
-            "accept", "compensate", "retain-in-apim"
+            "accept", "compensate", "retain-in-apim", "translate-to-cel"
         }
 
     def test_a_backend_chosen_inside_a_choose_becomes_a_decision(
@@ -418,16 +418,17 @@ class TestRoutingLogicLeavesATrace:
         assert all(option["consequence"] for option in item["options"])
         assert validate_document(plan) == []
 
-    def test_it_asks_once_however_many_occurrences(self, inventory, capabilities):
+    def test_only_model_alias_routing_offers_translation(self, inventory, capabilities):
         routed = _routed(inventory, path="inbound/choose[1]/when[1]/set-backend-service[1]",
                          attributes={"backend-id": "aoai-east"})
         routed = _routed(routed, api="support-mcp",
                          path="inbound/choose[1]/when[1]/set-backend-service[1]",
                          attributes={"backend-id": "support-backend"})
-        [item] = _routing_items(build_plan(routed, capabilities))
-        assert {m["policyId"] for m in item["evidence"]["members"]} == {
-            "policy:api/aoai-api", "policy:api/support-mcp"
-        }
+        items = _routing_items(build_plan(routed, capabilities))
+        options = {i["evidence"]["members"][0]["policyId"]: {o["value"] for o in i["options"]}
+                   for i in items}
+        assert "translate-to-cel" in options["policy:api/aoai-api"]
+        assert "translate-to-cel" not in options["policy:api/support-mcp"]
 
     def test_a_sound_handled_element_is_left_alone(self, inventory, capabilities):
         # authentication-managed-identity really is carried by the provider
@@ -443,6 +444,130 @@ class TestRoutingLogicLeavesATrace:
         assert not [i for i in plan["items"]
                     if i["source"]["assetKind"] == "policy"
                     and i["evidence"]["element"] == "authentication-managed-identity"]
+
+
+class TestCelRouting:
+    @pytest.fixture
+    def catalog(self):
+        from migrate_apim.capability import CAPABILITIES_DIR
+
+        rules = json.loads((CAPABILITIES_DIR / "rules.json").read_text(encoding="utf-8"))
+        return CapabilityMap({
+            "capabilities": [{"id": "alias.create", "command": ["model-alias", "create"]}],
+            "cliEvidence": {"documentedVersion": "9.9.9"},
+        }, rules, catalog_name="test-cel-routing")
+
+    def _inventory(self, inventory, condition="@(true)"):
+        from migrate_apim.policy import parse
+
+        inventory = copy.deepcopy(inventory)
+        docs = inventory["apim"]["policies"]
+        index = next(i for i, doc in enumerate(docs) if doc["id"] == "policy:api/aoai-api")
+        original = docs[index]
+        docs[index] = parse(
+            "<policies><inbound><base/><choose>"
+            '<when condition="@(false)"><set-variable name="first" value="true"/></when>'
+            f'<when condition="{condition}"><set-backend-service backend-id="aoai-east"/></when>'
+            '<otherwise><set-backend-service backend-id="aoai-west"/></otherwise>'
+            "</choose></inbound></policies>",
+            policy_id=original["id"], scope=original["scope"], scope_url="https://example.test",
+        )
+        return inventory
+
+    def _item(self, plan):
+        [item] = [i for i in _routing_items(plan) if "celRouting" in i["evidence"]]
+        return item
+
+    def _settle(self, plan):
+        item = self._item(plan)
+        evidence = item["evidence"]["celRouting"]
+        item.update(status="adapted", decision={
+            "value": "translate-to-cel",
+            "sourceExpressionIds": [e["id"] for e in evidence["source"]["expressions"]],
+            "assumptions": "The first branch is never taken.",
+            "overlapAndFallthrough": "Disjoint conditions; otherwise is the complement.",
+            "conditions": [
+                {"routingName": alias["routingName"], "providerName": backend["providerName"],
+                 "modelName": backend["modelName"],
+                 "when": "@cel(false)" if backend["providerName"] == "aoai-west" else "@cel(true)"}
+                for alias in evidence["aliases"] for backend in alias["backendModels"]
+            ],
+        })
+        return item["decision"]
+
+    def _conditions(self, plan):
+        return {(alias["routingName"], b["providerName"], b["modelName"]): b.get("when")
+                for alias in plan_mod.routing_aliases(plan["items"])["model:aoai-api"]
+                for b in alias["backendModels"]}
+
+    def test_builds_approved_conditions_from_ordered_source(self, inventory, catalog):
+        inventory = self._inventory(inventory)
+        first = build_plan(inventory, catalog)
+        source = self._item(first)["evidence"]["celRouting"]["source"]
+        expressions = {e["id"]: e["source"] for e in source["expressions"]}
+        east, west = source["selections"]
+        assert [s["attributes"]["backend-id"] for s in (east, west)] == ["aoai-east", "aoai-west"]
+        [table] = east["choices"]
+        assert table["selectedBranch"].endswith("/when[2]")
+        assert [[expressions[ref] for ref in b["expressionIds"]] for b in table["branches"]] == [
+            ["@(false)"], ["@(true)"], [],
+        ]
+        assert west["choices"][0]["selectedBranch"].endswith("/otherwise[1]")
+        decision = self._settle(first)
+        decision["conditions"][-1]["when"] = None
+        assert any(f["blocking"] and f["code"] == "invalidCelRouting"
+                   for f in apply_mod.preflight(first, inventory))
+        result = build_plan(inventory, catalog, previous=first)
+        assert self._item(result)["status"] == "adapted"
+        assert self._conditions(result) == {
+            (e["routingName"], e["providerName"], e["modelName"]): e["when"]
+            for e in decision["conditions"]
+        }
+        assert result["plannerGaps"] == []
+        assert validate_document(result) == []
+
+    @pytest.mark.parametrize(("field", "value", "error"), [
+        ("providerName", "not-an-alias-backend", "unknown or duplicate alias backend"),
+        ("when", "@cel(  )", "non-empty @cel"),
+        ("when", "request.headers != null", "non-empty @cel"),
+        ("overlapAndFallthrough", " ", "supply overlapAndFallthrough"),
+        ("sourceExpressionIds", ["expr:different"], "each current routing expression"),
+    ])
+    def test_invalid_proposal_blocks_before_any_alias_is_conditioned(
+            self, inventory, catalog, field, value, error):
+        inventory = self._inventory(inventory)
+        first = build_plan(inventory, catalog)
+        decision = self._settle(first)
+        destination = decision["conditions"][0] if field in {"providerName", "when"} else decision
+        destination[field] = value
+        result = build_plan(inventory, catalog, previous=first)
+        assert error in self._item(result)["plannerGap"]
+        assert not any(self._conditions(result).values())
+        assert any(f["blocking"] and f["code"] == "plannerGap"
+                   for f in apply_mod.preflight(result, inventory))
+
+    def test_changed_source_reopens_the_decision_until_the_operator_readapts(self, inventory, catalog):
+        first = build_plan(self._inventory(inventory), catalog)
+        self._settle(first)
+        changed = self._inventory(inventory, "@(1 == 2)")
+        result = build_plan(changed, catalog, previous=first)
+        assert self._item(result)["status"] == "stale"
+        assert "routing source" in self._item(result)["staleReason"]
+        assert not any(self._conditions(result).values())
+        rerun = build_plan(changed, catalog, previous=result)
+        assert self._item(rerun)["status"] == "stale"
+        self._settle(rerun)
+        assert any(self._conditions(build_plan(changed, catalog, previous=rerun)).values())
+
+    def test_source_change_inside_a_literal_stales_even_with_the_same_ids(self, inventory, catalog):
+        first = build_plan(self._inventory(inventory, "@('A  B' != '')"), catalog)
+        decision = self._settle(first)
+        result = build_plan(self._inventory(inventory, "@('A B' != '')"), catalog, previous=first)
+        item = self._item(result)
+        assert [e["id"] for e in item["evidence"]["celRouting"]["source"]["expressions"]] == (
+            decision["sourceExpressionIds"]
+        )
+        assert item["status"] == "stale"
 
 
 class TestStructural:

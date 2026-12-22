@@ -279,6 +279,7 @@ _APPINSIGHTS_COMPONENT = "/providers/microsoft.insights/components/"
 _FLAG_FOR_COLLECTION = {"operationPolicies": "operation-policies"}
 EXCLUDED = "excluded"
 STALE = "stale"
+TRANSLATE_TO_CEL = "translate-to-cel"
 
 
 def digest(value: Any) -> str:
@@ -394,6 +395,7 @@ class PlanBuilder:
         self._manual_prerequisites()
 
         merged, orphaned = self._merge_with_previous(self.items)
+        self._apply_cel_routing(merged)
         self._check_buildable(merged)
         self._check_produces(merged)
         self._check_supplied(merged)
@@ -1390,9 +1392,13 @@ class PlanBuilder:
         # inside a `choose` by another is two different claims about the same
         # element, and the conditional one is not `handled`.
         governed: dict[tuple[int, bool], list[tuple[dict[str, Any], policy_mod.Occurrence]]] = {}
+        routing: dict[str, list[policy_mod.Occurrence]] = {}
+        aliases = routing_aliases(self.items)
         for asset, api, workspace in self._policy_assets():
             reached = self._governing(graph, asset=asset, api=api, workspace=workspace)
             self._record_arrivals(asset["id"], reached)
+            if asset["id"] in aliases:
+                routing[asset["id"]] = [o for o in reached if o.name == "set-backend-service"]
             for occurrence in reached:
                 # Keyed on the element itself, not on where it is written: the
                 # graph hands back the record the inventory holds, so identity
@@ -1442,10 +1448,21 @@ class PlanBuilder:
             # has grown, which is not the same as having been mapped.
             _note(dispositions, element_id,
                   "unrecognised" if matched == [terminal] else "classified")
-            signature = _policy_signature(element, rule, has_expression)
-            batch = batches.setdefault(signature, {"rule": rule, "element": element,
-                                                    "hasExpression": has_expression, "members": []})
             for asset, occurrence in hits:
+                can_translate = (
+                    occurrence.name == "set-backend-service"
+                    and asset["id"] in routing
+                    and any(option["value"] == TRANSLATE_TO_CEL for option in _options_of(rule))
+                )
+                signature = (
+                    f"cel-routing/{asset['id']}" if can_translate
+                    else _policy_signature(element, rule, has_expression)
+                )
+                batch = batches.setdefault(signature, {
+                    "rule": rule, "element": element, "hasExpression": False, "members": [],
+                    "routingAsset": asset["id"] if can_translate else None,
+                })
+                batch["hasExpression"] |= has_expression
                 batch["members"].append({
                     # Where the element is written, which is where an operator
                     # reads it, and what it governs, which is what carries it.
@@ -1471,7 +1488,10 @@ class PlanBuilder:
                     "via": list(occurrence.via),
                     "underConditional": occurrence.under_conditional,
                     "element": element["name"],
-                    "attributes": element.get("attributes") or {},
+                    "attributes": {
+                        key: value for key, value in (element.get("attributes") or {}).items()
+                        if not can_translate or not _is_expression(value)
+                    },
                 })
 
         self._count_policy_coverage(dispositions, {key for key, _ in governed})
@@ -1480,6 +1500,27 @@ class PlanBuilder:
             rule = batch["rule"]
             element = batch["element"]
             members = batch["members"]
+            asset_id = batch["routingAsset"]
+            evidence = {
+                "element": element["name"],
+                "target": rule.get("target"),
+                "hasExpression": batch["hasExpression"],
+                "occurrences": len(members),
+                "members": members,
+            }
+            options = _options_of(rule) or _loss_options(rule["verdict"])
+            if asset_id:
+                evidence["celRouting"] = {
+                    "assetId": asset_id,
+                    "source": self._routing_source(routing[asset_id]),
+                    "aliases": [
+                        {"routingName": alias["routingName"],
+                         "backendModels": [dict(backend) for backend in alias["backendModels"]]}
+                        for alias in aliases[asset_id]
+                    ],
+                }
+            else:
+                options = [o for o in options if o["value"] != TRANSLATE_TO_CEL]
             self._add(
                 item_id=ids.item("policy", signature),
                 source={"assetId": None, "assetKind": "policy", "aspect": element["name"]},
@@ -1495,18 +1536,92 @@ class PlanBuilder:
                     if rule.get("target")
                     else f"`{element['name']}` is carried by another object."
                 ),
-                options=_options_of(rule) or _loss_options(rule["verdict"]),
-                evidence={
-                    "element": element["name"],
-                    "target": rule.get("target"),
-                    "hasExpression": batch["hasExpression"],
-                    "occurrences": len(members),
-                    "members": members,
-                },
+                options=options,
+                evidence=evidence,
                 target=self._policy_target(
                     rule, members, item_id=ids.item("policy", signature)),
                 blocking=rule["verdict"] == "gap",
             )
+
+    def _routing_source(self, occurrences: list[policy_mod.Occurrence]) -> dict[str, Any]:
+        """Capture each selection and its enclosing branch tables, including earlier siblings."""
+        expressions: dict[str, dict[str, Any]] = {}
+        documents: dict[str, dict[str, dict[str, Any]]] = {}
+
+        def capture(policy_id: str, element: dict[str, Any], *attributes: str) -> dict[str, Any]:
+            document = self._policy_document(policy_id)
+            refs = element.get("expressionIds") or []
+            for record in document.get("expressions") or []:
+                if record["id"] in refs:
+                    expressions[record["id"]] = record
+            show_expressions = bool(refs) and all(
+                _full_routing_expression(expressions.get(ref, {})) for ref in refs
+            )
+            values = {key: value for key, value in (element.get("attributes") or {}).items()
+                      if key in attributes}
+            return {
+                "policyId": policy_id, "path": element.get("path"), "expressionIds": refs,
+                "attributes": {key: value for key, value in values.items()
+                               if show_expressions or not _is_expression(value)},
+                # Inventory expression ids normalize whitespace, including inside literals.
+                "attributesDigest": digest(values),
+            }
+
+        def enclosing(policy_id: str, path: str) -> list[dict[str, Any]]:
+            if policy_id not in documents:
+                documents[policy_id] = {e["path"]: e for e in
+                                        self._policy_document(policy_id).get("elements") or []}
+            elements = documents[policy_id]
+            tables = []
+            parts = path.split("/")
+            for index, part in enumerate(parts[:-1]):
+                if not part.startswith("choose["):
+                    continue
+                choice = "/".join(parts[:index + 1])
+                branches = [
+                    capture(policy_id, branch, "condition")
+                    for branch_path, branch in elements.items()
+                    if branch_path.rpartition("/")[0] == choice
+                    and branch["name"] in {"when", "otherwise"}
+                ]
+                tables.append({
+                    "policyId": policy_id, "path": choice,
+                    "selectedBranch": "/".join(parts[:index + 2]),
+                    "branches": branches,
+                })
+            return tables
+
+        selections = []
+        for occurrence in occurrences:
+            sites = [site.split("#", 1) for site in occurrence.arrival]
+            sites.append([occurrence.policy_id, occurrence.path])
+            selections.append({
+                **capture(occurrence.policy_id, occurrence.element, "backend-id", "base-url"),
+                "section": occurrence.section,
+                "arrival": list(occurrence.arrival),
+                "choices": [table for policy_id, path in sites for table in enclosing(policy_id, path)],
+            })
+        return {"selections": selections, "expressions": list(expressions.values())}
+
+    def _apply_cel_routing(self, items: list[dict[str, Any]]) -> None:
+        aliases = routing_aliases(items)
+        for item in items:
+            decision = item.get("decision")
+            value = decision.get("value") if isinstance(decision, dict) else decision
+            if item["status"] != ADAPTED or value != TRANSLATE_TO_CEL:
+                continue
+            evidence = item["evidence"].get("celRouting") or {}
+            targets = aliases.get(evidence.get("assetId"), [])
+            try:
+                conditions = routing_conditions(decision, evidence, targets)
+            except ValueError as exc:
+                item["plannerGap"] = f"Invalid CEL routing proposal: {exc}"
+                continue
+            for alias in targets:
+                for backend in alias["backendModels"]:
+                    when = conditions[routing_backend_key(alias, backend)]
+                    if when is not None:
+                        backend["when"] = when
 
     def _policy_fragments(self, structural: list[dict[str, Any]]) -> None:
         """What became of each policy fragment, said once per fragment.
@@ -2808,11 +2923,15 @@ class PlanBuilder:
                 "shape": before.get("shapeDigest"),
                 "members": before.get("memberDigests") or {},
             }
-            if changed or shape_changed or replaced:
+            decision = before.get("decision")
+            cel = (decision.get("value") if isinstance(decision, dict) else decision) == TRANSLATE_TO_CEL
+            still_stale = cel and before.get("status") == STALE
+            if changed or shape_changed or replaced or still_stale:
                 item["status"] = STALE
                 item["staleReason"] = (
                     "The options for this item changed." if shape_changed
                     else f"Source facts changed for: {', '.join(sorted(changed))}." if changed
+                    else before["staleReason"] if still_stale and before.get("staleReason")
                     else "Nothing this decision was settled against is still here: every source "
                          "it covered has been replaced, or is now identified differently."
                 )
@@ -2890,6 +3009,85 @@ def _retains(item: dict[str, Any]) -> bool:
     decision = item.get("decision")
     value = decision.get("value") if isinstance(decision, dict) else decision
     return value in _CREATES_NOTHING
+
+
+def routing_aliases(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    return {
+        item["source"]["assetId"]: item["target"]["objects"]
+        for item in items
+        if (item.get("source") or {}).get("aspect") == "aliasNames"
+        and (item.get("target") or {}).get("objects")
+    }
+
+
+def alias_condition(value: Any) -> str:
+    """Check the wrapper, not the CEL grammar or its result type."""
+    if isinstance(value, str):
+        value = value.strip()
+        if ("\0" not in value and value.startswith("@cel(") and value.endswith(")")
+                and value[5:-1].strip()):
+            return value
+    raise ValueError("when must be a non-empty @cel(...) expression")
+
+
+def _full_routing_expression(record: dict[str, Any]) -> bool:
+    return bool(record.get("source") and not record.get("truncated")
+                and not record.get("containsLiteralSecret"))
+
+
+def routing_backend_key(alias: dict[str, Any], backend: dict[str, Any]) -> tuple[str, str, str]:
+    return (alias["routingName"], backend["providerName"], backend["modelName"])
+
+
+def routing_conditions(
+    decision: Any, evidence: dict[str, Any], aliases: list[dict[str, Any]],
+) -> dict[tuple[str, str, str], str | None]:
+    if not isinstance(decision, dict) or not aliases:
+        raise ValueError("supply a proposal for the planned alias backends")
+    for field in ("assumptions", "overlapAndFallthrough"):
+        text = decision.get(field)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"supply {field} as non-empty text")
+
+    source = evidence.get("source") or {}
+    selections = source.get("selections") or []
+    expression_ids = {ref for selection in selections for ref in selection["expressionIds"]}
+    expression_ids.update(
+        ref for selection in selections for choice in selection["choices"]
+        for branch in choice["branches"] for ref in branch["expressionIds"]
+    )
+    if not expression_ids or expression_ids != {
+        record["id"] for record in source.get("expressions") or []
+        if _full_routing_expression(record)
+    }:
+        raise ValueError("the inventory does not contain all routing expressions in full")
+    refs = decision.get("sourceExpressionIds")
+    if (not isinstance(refs, list) or not all(isinstance(ref, str) for ref in refs)
+            or sorted(refs) != sorted(expression_ids)):
+        raise ValueError("sourceExpressionIds must list each current routing expression exactly once")
+
+    keys = [routing_backend_key(alias, backend) for alias in aliases
+            for backend in alias["backendModels"]]
+    expected = set(keys)
+    if len(expected) != len(keys):
+        raise ValueError("the planned alias backend identities are not unique")
+    entries = decision.get("conditions")
+    if not isinstance(entries, list):
+        raise ValueError("supply a conditions list")
+    conditions: dict[tuple[str, str, str], str | None] = {}
+    for entry in entries:
+        if (not isinstance(entry, dict)
+                or not all(isinstance(entry.get(field), str)
+                           for field in ("routingName", "providerName", "modelName"))
+                or "when" not in entry):
+            raise ValueError("each condition needs routingName, providerName, modelName and when")
+        key = routing_backend_key(entry, entry)
+        if key not in expected or key in conditions:
+            raise ValueError(f"unknown or duplicate alias backend: {key}")
+        conditions[key] = alias_condition(entry["when"]) if entry["when"] is not None else None
+    if conditions.keys() != expected or not any(conditions.values()):
+        raise ValueError("cover every alias backend explicitly and condition at least one")
+    return conditions
 
 
 def _backend_id(model: dict[str, Any]) -> str:
@@ -3619,7 +3817,11 @@ def _member_digests(item: dict[str, Any]) -> dict[str, str]:
     """Per-member source facts, so one changed member does not unsettle the rest."""
     members = (item.get("evidence") or {}).get("members")
     if isinstance(members, list) and members:
-        return {_member_key(member): digest(member) for member in members}
+        result = {_member_key(member): digest(member) for member in members}
+        routing = item["evidence"].get("celRouting")
+        if routing:
+            result["routing source and alias backends"] = digest(routing)
+        return result
     return {item["source"].get("assetId") or item["id"]: digest(item.get("evidence") or {})}
 
 

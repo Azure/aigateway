@@ -914,6 +914,44 @@ counting the route alone reported the operation as migrating when nothing would 
 nothing survives both readings there is no inference to split off, and the proposal is
 `retain-in-apim` rather than a `split` naming a half that does not exist.
 
+### Translating conditional backend selection
+
+When a model API has planned aliases and a `set-backend-service` policy chooses a backend
+by expression or under a `choose`, its routing item offers `translate-to-cel` alongside
+`accept`, `compensate`, and `retain-in-apim`. `summary --item <id>` shows
+`evidence.celRouting`: the selected backend at each policy site, enclosing branches in APIM
+order (including branches without a backend selection), collected expression text and IDs,
+and the planned alias backends.
+
+The agent drafts the conditions and the operator approves them. Record only `status: "adapted"`
+and `decision` on the item, then re-run `plan`. For example, for a single alias with two backends:
+
+```json
+{
+  "value": "translate-to-cel",
+  "sourceExpressionIds": ["expr:<copy the id from the routing evidence>"],
+  "assumptions": "The first x-workload header value is the APIM routing input.",
+  "overlapAndFallthrough": "The west condition is the negation of east, including a missing header.",
+  "conditions": [
+    {"routingName": "chat", "providerName": "east", "modelName": "chat", "when": "@cel('x-workload' in request.headers && request.headers['x-workload'][0] == 'research')"},
+    {"routingName": "chat", "providerName": "west", "modelName": "chat", "when": "@cel(!('x-workload' in request.headers && request.headers['x-workload'][0] == 'research'))"}
+  ]
+}
+```
+
+Use the exact alias and backend names shown in the evidence. Cite every current routing expression
+and include an entry for every backend; `when: null` explicitly means always eligible. APIM
+`choose` takes the first matching branch, whereas the gateway can keep multiple backends eligible,
+or none. If you use an unconditional fallback, explain how the planned priorities keep it from
+competing with a matching branch. Do not include credentials in a proposal. If the inventory has
+only redacted or truncated source, the tool does not accept a translation.
+
+The planner checks proposal structure and source coverage offline, not CEL syntax, result type,
+or behavioral equivalence. Changes to the routing evidence reopen the decision as stale; review
+and adapt it again. Preflight requires an installed CLI that can write conditions. Apply compares
+the saved conditions on read-back; that does not verify traffic routing. Rehearse the aliases
+phase and validate representative overlapping, missing-input, and fallback requests before cutover.
+
 ## Applying the plan
 
 Use [Microsoft Entra ID for runtime callers](https://ai.gateway.azure.com/docs/security/authenticate-entra),
