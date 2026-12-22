@@ -22,6 +22,8 @@ takes any line beginning with `--` reads `foundry.` as an option. So the parser
 here is anchored on structure, not on the characters: only lines indented
 exactly four spaces inside a section whose heading ends in "Arguments", and only
 the declaration half of the line, before the help separator.
+If the CLI changes the command-tree or option-declaration structure, export
+fails with the command and unparsed line rather than silently omitting it.
 
 `--compare` answers the other question -- whether a committed snapshot still
 matches a freshly exported one -- on what the two *claim* rather than on their
@@ -57,6 +59,9 @@ ROOT = "aigateway"
 _ENTRY = re.compile(r"^ {4}(\S+)\s*:")
 # An option declaration: four spaces, then the flags, up to the help separator.
 _OPTION_LINE = re.compile(r"^ {4}(--\S.*?)(?:\s{2,}:|\s:\s|$)")
+_OPTION_CANDIDATE = re.compile(
+    r"^ {0,8}--[A-Za-z0-9][A-Za-z0-9-]*(?:\s|$)"
+)
 _SECTION = re.compile(r"^(\S.*?):?\s*$")
 
 
@@ -99,11 +104,21 @@ def _sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
-def _entries(lines: list[str]) -> list[str]:
-    return [m.group(1) for line in lines if (m := _ENTRY.match(line))]
+def _entries(lines: list[str], context: str) -> list[str]:
+    entries = []
+    for line in lines:
+        if not line.strip() or len(line) - len(line.lstrip()) > 8:
+            # Wrapped descriptions align under the text after the entry's
+            # separator and are not command-tree entries.
+            continue
+        match = _ENTRY.match(line)
+        if not match:
+            raise ExportError(f"{context}: could not parse command-tree entry: {line.strip()}")
+        entries.append(match.group(1))
+    return entries
 
 
-def parse_options(help_text: str) -> tuple[list[str], list[str]]:
+def parse_options(help_text: str, context: str = "command help") -> tuple[list[str], list[str]]:
     """The options a command declares, and which of them the CLI marks required.
 
     Only "* Arguments" sections are read, so the summary prose above them -- the
@@ -111,10 +126,19 @@ def parse_options(help_text: str) -> tuple[list[str], list[str]]:
     """
     options: set[str] = set()
     required: set[str] = set()
-    for heading, lines in _sections(help_text).items():
-        if not heading.endswith("Arguments"):
-            continue
+    sections = _sections(help_text)
+    argument_sections = [
+        (heading, lines) for heading, lines in sections.items()
+        if heading.endswith("Arguments")
+    ]
+    if not argument_sections:
+        raise ExportError(f"{context}: no Arguments section found in CLI help")
+    for heading, lines in argument_sections:
         for line in lines:
+            if _OPTION_CANDIDATE.match(line) and not _OPTION_LINE.match(line):
+                raise ExportError(
+                    f"{context}: could not parse option declaration in {heading}: {line.strip()}"
+                )
             match = _OPTION_LINE.match(line)
             if not match:
                 continue
@@ -134,14 +158,20 @@ def parse_options(help_text: str) -> tuple[list[str], list[str]]:
 def walk(path: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """Every leaf command under `az aigateway`, with the options it exposes."""
     path = path or []
+    context = f"az {ROOT}" + (f" {' '.join(path)}" if path else "")
     sections = _sections(_help(path))
+    if "Subgroups" not in sections and "Commands" not in sections:
+        raise ExportError(f"{context}: no Subgroups or Commands section found in CLI help")
     surface: dict[str, dict[str, Any]] = {}
-    for name in _entries(sections.get("Subgroups", [])):
+    for name in _entries(sections.get("Subgroups", []), f"{context} Subgroups"):
         surface.update(walk([*path, name]))
-    for name in _entries(sections.get("Commands", [])):
+    for name in _entries(sections.get("Commands", []), f"{context} Commands"):
         command = [*path, name]
-        options, required = parse_options(_help(command))
+        command_context = f"az {ROOT} {' '.join(command)}"
+        options, required = parse_options(_help(command), command_context)
         surface[" ".join(command)] = {"options": options, "required": required}
+    if not surface:
+        raise ExportError(f"{context}: no commands found in CLI help")
     return surface
 
 

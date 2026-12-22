@@ -117,6 +117,8 @@ A path under `apim.` carries a further claim: that these are APIM's objects. So 
 
 What one released wheel actually offers: every `az aigateway` command and the options it exposes, exported by `scripts/azcli_aigw_export.py` from an installed extension. It carries the wheel's SHA-256, which is the same digest `cliEvidence.wheelSha256` names — that pairing is what stops a snapshot being checked against a release it did not come from.
 
+The exporter requires the command-tree and argument sections it understands. If the CLI changes their structure, it fails with the affected command and unparsed line rather than silently writing an incomplete snapshot.
+
 The catalog says what the tool intends to call; the snapshot says what exists. `compile` compares them.
 
 ## Subscription keys and caller identity
