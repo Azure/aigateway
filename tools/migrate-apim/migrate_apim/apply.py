@@ -974,7 +974,7 @@ class Executor:
             argv, files = self._build(step, obj)
         except (ApplyError, ResolveError) as exc:
             return "failed", str(exc), [], {}
-        redacted = _redact(argv)
+        redacted = _redact(argv, files)
         payloads = self._payload_map(argv)
         try:
             if not self.execute:
@@ -1944,9 +1944,25 @@ def _objects_digest(objects: list[dict[str, Any]]) -> str:
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
 
 
-def _redact(argv: list[str]) -> list[str]:
-    """Record what was run without recording what it carried."""
-    return [part if not part.startswith("@/") else "@<tempfile>" for part in argv]
+def _redact(argv: list[str], files: list[str]) -> list[str]:
+    """Record what was run without recording what it carried.
+
+    A file argument is one the build just wrote, which the builder returns
+    beside the argv. It used to be one *shaped like* a path -- `@/...` -- and
+    that is a different question with the same answer only on POSIX:
+    `tempfile.mkstemp` returns `C:\\Users\\...\\tmpX.json` on Windows, so the
+    argument reads `@C:\\...`, the test never matched, and the path went
+    through unredacted into the journal and into every rehearsed command the
+    operator reviews. A check that silently matches nothing looks exactly like
+    one that found nothing to do, which is the failure this codebase names
+    everywhere else.
+
+    Asking what the build wrote also cannot over-reach. Matching on the shape
+    would redact any argument that happened to start with `@`; these are the
+    paths this run created, and nothing else can collide with them.
+    """
+    written = {f"@{path}" for path in files}
+    return ["@<tempfile>" if part in written else part for part in argv]
 
 
 # Payload fields whose value is a credential whatever it looks like. The plan's
