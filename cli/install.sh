@@ -25,14 +25,14 @@
 set -eu
 EXTENSION_NAME="aigateway"
 EXPECTED_API_VERSION="2026-11-01"
-PUBLIC_WHEEL_URL="https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/aigateway-1.0.0b36-py3-none-any.whl"
-EXPECTED_SHA256="82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1"
+PUBLIC_WHEEL_URL="https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b37/aigateway-1.0.0b37-py3-none-any.whl"
+EXPECTED_SHA256="0f368d6fd955d3de36d208af28d6fa3272177c0cfb5b30404f85d58b0e50607a"
 UNINSTALL=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h)
       echo "Usage: install.sh [--uninstall|-u] [--help|-h]"
-      echo "Installs the pinned public aigateway 1.0.0b36 wheel; no source overrides."
+      echo "Installs the pinned public aigateway 1.0.0b37 wheel; no source overrides."
       exit 0
       ;;
     --uninstall|-u) UNINSTALL=1; shift ;;
