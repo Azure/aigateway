@@ -20,8 +20,8 @@ import urllib.request
 from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1]
-VERSION = "1.0.0b36"
-SHA256 = "82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1"
+VERSION = "1.0.0b37"
+SHA256 = "0f368d6fd955d3de36d208af28d6fa3272177c0cfb5b30404f85d58b0e50607a"
 URL = (
     "https://github.com/Azure/aigateway/releases/download/"
     f"cli-v{VERSION}/aigateway-{VERSION}-py3-none-any.whl"
@@ -79,8 +79,8 @@ elif args[:2] == ["extension", "add"]:
         sys.stderr.write("test installation failure\n")
         sys.exit(9)
     # Match Azure CLI: --upgrade does not replace equal versions.
-    if state.get("version") != "1.0.0b36":
-        state = {"version": "1.0.0b36", "official": True}
+    if state.get("version") != "1.0.0b37":
+        state = {"version": "1.0.0b37", "official": True}
 elif args[:2] == ["aigateway", "version"]:
     values = {"extensionName": os.environ.get("TEST_NAME", "aigateway"),
               "extensionVersion": os.environ.get("TEST_VERSION", state["version"]),
@@ -352,7 +352,7 @@ class Installers(unittest.TestCase):
         for bad_url, message in (
             (URL.replace("https://", "http://"), "HTTPS URL"),
             (URL.replace("https://github.com/", "https://user:password@github.com/"), "invalid authority"),
-            ("https:///aigateway-1.0.0b36-py3-none-any.whl", "invalid authority"),
+            ("https:///aigateway-1.0.0b37-py3-none-any.whl", "invalid authority"),
             (URL + "?token=secret", "query string or fragment"),
             (URL + "#fragment", "query string or fragment"),
         ):
