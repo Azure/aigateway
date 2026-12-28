@@ -1,14 +1,16 @@
 # Azure AI Gateway CLI command reference
 
-This is the human-readable reference for the published **1.0.0b36** extension.
+This is the human-readable reference for the published **1.0.0b37** extension.
 Start with [installation and quickstart](README.md). Use this page to find a
 command, understand its purpose, and copy a configuration example. Use the
 installed command's `--help` for all arguments and allowed values; help
 supplements this reference rather than replacing it.
 
 [Command groups](#command-groups) | [Resource selectors](#resource-selectors) |
+[Gateway updates](#gateway-updates) |
 [Models and aliases](#models-and-aliases) | [Policies](#policies) |
 [MCP servers](#mcp-servers) | [Authentication](#authentication-and-keys) |
+[Networking](#networking) | [Telemetry](#telemetry) |
 [Output and verification](#output-and-verification)
 
 ## Command groups
@@ -18,7 +20,7 @@ table lists the public commands in the reviewed wheel.
 
 | Group | Commands | Purpose |
 | --- | --- | --- |
-| Top level | `create`, `show`, `list`, `update`, `delete`, `wait`, `version` | Gateway lifecycle (`--sku Consumption`, `--public-network-access`), tags, and installed version |
+| Top level | `create`, `show`, `list`, `update`, `delete`, `wait`, `version` | Gateway lifecycle (`--sku Standard`, `--public-network-access`), tags, and installed version |
 | `model-provider` | `create`, `import`, `show`, `list`, `update`, `delete`, `sync` | Backend connection, Foundry bulk onboarding, and model registration reconciliation |
 | `model` | `create`, `show` (`get`), `list`, `update`, `delete` | Register existing backend models, protocol metadata, and GA endpoint mappings |
 | `model-alias` | `create`, `set`, `show`, `list`, `update`, `delete` | Publish callable names, priority/weight pools, selection/session rules, and failover |
@@ -98,6 +100,25 @@ contain the advertised object/array, not a string holding JSON. Files do
 not interpolate environment variables. Protect secret-bearing files and
 keep them out of source control.
 
+## Gateway updates
+
+**SKU bug fix in 1.0.0b37:** The CLI advertised `--sku Consumption` for
+`create` and `update`, but the service did not accept it. Replace explicit
+`--sku Consumption` in scripts with `--sku Standard`. Omit `--sku` on create
+to use Standard by default, or on update to keep the current SKU.
+SKU and public network access input is case-insensitive, and the CLI sends
+the service's required spelling. Legacy API Management `service` gateways
+keep their `AIGateway` SKU and do not accept `--sku` on create or update.
+
+```bash
+az aigateway update --subscription "$SUBSCRIPTION" \
+  -g "$RG" -n "$GATEWAY" --sku Standard
+```
+
+`update --tags` replaces the current tag set; include every tag you want to
+retain. Updating the gateway SKU or tags does not configure outbound
+networking; use `network update` for that.
+
 ## Models and aliases
 
 **An alias is required to publish a model route.** The client request's
@@ -151,11 +172,16 @@ path=<backend-path>` (or `--endpoints`) on `model create` and `model update`
 when configuring GA API-to-backend path mappings. Low-level create uses
 `--deployment-config`; general `model update` uses `--deployment` with a JSON
 object (`modelName` must match the `/deployments/<name>` suffix in
-`resourceId` when both are supplied). On `model-provider update`, changing the
+`resourceId` when both are supplied).
+On `model-provider update`, changing the
 provider endpoint's scheme, host, or port requires complete replacement
 authentication in the same command (`If-Match` protects reads that return an
 ETag), while path-only changes preserve saved credentials; pasted `***`
 placeholders are rejected.
+Provider endpoint input accepts either a URL string or `{"url":"..."}`.
+For managed-identity authentication updates, `clientId: null` or a complete
+resource-only identity removes a saved user-assigned client ID. Supplying
+only a client ID preserves the saved or default token audience.
 
 The convenience `model-provider import --foundry-resource-id "<account-id>"`
 imports every deployment, enables gateway identity, and grants **Foundry User**
@@ -164,7 +190,10 @@ registers the Foundry provider without importing deployments unless `--import-mo
 `model create --foundry-resource-id "<account-id>"
 --deployment "<deployment-name>"` onboards one deployment with external
 access setup. These require additional permission and explicit intent.
-Neither creates the underlying deployments.
+Neither creates the underlying deployments. Foundry onboarding waits for
+gateway identity updates to finish before assigning roles or creating
+providers and models. Synchronous responses that report no ongoing
+operation need no wait, and completed operations may omit provisioning state.
 
 ### Publish a one-target alias
 
@@ -201,6 +230,14 @@ expose GA routing controls: `--selection-order`, `--session-key`,
 `--allowed-request-overrides`, `--failure` / `--failures`, and
 `--max-retry-attempts`. Replacing an alias's backend list replaces the
 **whole pool**. Preserve unrelated policies and settings.
+`--session-key` requires `sessionBackendPreference` in `--selection-order`.
+Pass `null` or an empty string to clear a session key or automatic model
+selection objective; `--selection-order priority` removes both stages.
+`--failures '[]'` or `null` clears failure rules and their retry budget.
+`--max-retry-attempts null` clears just the retry budget; budget-only updates
+preserve the existing failure rules, and a non-null budget requires a failure
+rule action. Automatic model selection supports the parameter-compatibility
+request override and rejects dated selector model names.
 See [routing examples and failover verification](../skills/manage-ai-gateway/references/models-and-routing.md#alias-pool).
 
 ### Reconcile provider registrations
@@ -238,9 +275,24 @@ Use the [policy reference](../skills/manage-ai-gateway/references/policies.md)
 for model-local setters, rate/IP controls, accounting dimensions, tool
 threat protection, and agent hooks. `policy set-ip-filter --ip-addresses`
 requires IPv4 or IPv6 CIDR ranges with an explicit prefix length (for example
-`192.0.2.0/24`). `--policies @file` on a compatible asset replaces its complete
-policy array; retain existing IDs and unrelated entries.
-Content-safety policy commands and flags remain disabled in `1.0.0b36` pending
+`192.0.2.0/24`). Bracketed IPv6 CIDR lists are accepted, and host bits are
+normalized to the network range.
+
+Omit `--policies` on updates to keep saved policies. If you supply it, the
+behavior depends on the command:
+
+| Command | Effect of `--policies @file` |
+| --- | --- |
+| `model update`, `model-alias update` | Replaces the full array. Include any policies and IDs you want to keep. `--replace-policies true` makes the intent explicit but does not change the default. |
+| `mcp update` | With a nonempty array, replaces entries that match by type and ID and warns when unrelated entries are kept. Use `--replace-policies true` to replace the full array instead. |
+
+On `mcp update`, omitted settings on a matching entry are not restored. Only
+explicitly masked secrets can be recovered, and only when the endpoint origin
+has not changed. Pass `--policies '[]'` to clear all policies, or
+`--replace-policies true --policies @file` to replace the full array. Full
+replacement rejects masked secret placeholders.
+
+Content-safety policy commands and flags remain disabled in `1.0.0b37` pending
 `2026-11-01` alignment; unrecognized server-side policy entries are preserved
 unchanged during read-modify-write updates.
 
@@ -257,6 +309,9 @@ Use `mcp source add/list/remove` to edit individual sources. Changing an MCP
 source's recipient requires replacing or removing its authentication in the
 same update, and pasted `***` placeholders are rejected. A full endpoint
 array update changes complete membership and may involve credentials.
+MCP access-state input is case-insensitive.
+
+See [Policies](#policies) for MCP policy update and clearing behavior.
 
 `mcp authorize` initiates OAuth for a selected persisted backend endpoint.
 It is not the caller's gateway login and does not prove authorization
@@ -284,15 +339,31 @@ roles. Rotate one primary or secondary value at a time using
 cutover before rotating the other.
 See [authentication, key storage, rotation, and identity commands](../skills/manage-ai-gateway/references/keys-and-identities.md).
 
+## Networking
+
+For `Microsoft.ApiManagement/aigateways`, `network show` returns
+`publicNetworkAccess`, `backend`, and `provisioningState`. Use
+`--query backend.subnet.id` for the outbound subnet rather than the legacy
+`virtualNetworkConfiguration.subnetResourceId` field.
+
+Private endpoint approval preserves the supplied description and waits for
+provisioning when needed unless `--no-wait` is supplied. Approval and rejection
+also confirm the connection state when the response omits provisioning state.
+Private endpoint connection commands manage the gateway-side connection,
+not the backing private endpoint or DNS.
+
+## Telemetry
+
+`telemetry-exporter update` keeps the endpoint if you omit it, clears it if
+you pass `null`, and does not let you change the exporter kind. Hidden URL
+components are shown as `***`.
+
 ## Output and verification
 
-Use `-o table` for an overview (for `model-alias list` and `model-alias show`,
-`-o table` renders one row per backend target with its `Priority` and
-`Weight`), `-o json` for complete metadata, and
-`--query ... -o tsv` for a selected nonsecret field. Credential values,
-OpenAPI `specContent`, `bearerToken`, `token`, secret-named OAuth parameters,
-and source URL user info/queries/fragments are redacted from CLI output and
-`--debug` logs:
+Use `-o json` to inspect complete metadata, `-o table` for an overview, and
+`--query ... -o tsv` to select a nonsecret field. Before sharing output or
+debug logs, check for and redact credentials, connection strings, and
+sensitive parts of URLs. Do not assume that every command masks them.
 
 ```bash
 az aigateway show --subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY" \
@@ -315,5 +386,3 @@ Do not bypass the gateway or switch caller identities to hide a failure.
 
 Gateway deletion affects consumers and can retain a soft-delete record.
 Deleting a model registration does not delete its external deployment.
-Private endpoint connection commands manage the gateway-side connection,
-not the backing private endpoint or DNS.

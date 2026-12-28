@@ -4,7 +4,7 @@ Use `az aigateway` (or the `az aig` shorthand) to create gateways and manage
 model aliases, providers, MCP servers, policies, identities, networking, and
 client keys.
 The CLI is in **public preview**. This guide and the
-[searchable command reference](command-reference.md) cover release **1.0.0b36**.
+[searchable command reference](command-reference.md) cover release **1.0.0b37**.
 The CLI implementation is distributed as a released Azure CLI extension,
 not built from this plugin checkout.
 
@@ -12,9 +12,9 @@ not built from this plugin checkout.
 
 Install [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
 **2.75.0 or later** first. Then open the
-[CLI releases list](https://github.com/Azure/aigateway/releases) and choose
-the newest published `cli-v...` release, including previews. GitHub's
-`releases/latest` endpoint can omit previews.
+[CLI releases list](https://github.com/Azure/aigateway/releases) for versioned
+release notes and downloads. Choose the newest published `cli-v...` release,
+including previews. GitHub's `releases/latest` endpoint can omit previews.
 
 Download that release's `aigateway-<version>-py3-none-any.whl` asset and
 compare its SHA-256 with the asset's published digest **before installing**, or
@@ -31,7 +31,7 @@ visible but do not mean installation failed when Azure CLI exits with code
 zero.
 If the asset digest and release notes disagree, do not install until the
 release owner resolves the mismatch.
-The following examples install the reviewed `1.0.0b36` release. If a newer
+The following examples install the reviewed `1.0.0b37` release. If a newer
 release is available, use its wheel URL and its own published digest instead;
 do not reuse this checksum for another version.
 An agent must obtain approval before installing or upgrading a tool.
@@ -39,11 +39,11 @@ An agent must obtain approval before installing or upgrading a tool.
 **Bash**
 
 ```bash
-WHEEL="aigateway-1.0.0b36-py3-none-any.whl"
+WHEEL="aigateway-1.0.0b37-py3-none-any.whl"
 curl -fL --output "$WHEEL" \
-  "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/$WHEEL" || exit 1
+  "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b37/$WHEEL" || exit 1
 printf '%s  %s\n' \
-  '82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1' "$WHEEL" \
+  '0f368d6fd955d3de36d208af28d6fa3272177c0cfb5b30404f85d58b0e50607a' "$WHEEL" \
   | sha256sum --check || exit 1
 az extension add --source "$WHEEL" --upgrade
 ```
@@ -53,10 +53,10 @@ On macOS without `sha256sum`, use `shasum -a 256 --check` instead.
 **PowerShell**
 
 ```powershell
-$wheel = "aigateway-1.0.0b36-py3-none-any.whl"
-Invoke-WebRequest -Uri "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/$wheel" `
+$wheel = "aigateway-1.0.0b37-py3-none-any.whl"
+Invoke-WebRequest -Uri "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b37/$wheel" `
   -OutFile $wheel -ErrorAction Stop
-$expected = "82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1"
+$expected = "0f368d6fd955d3de36d208af28d6fa3272177c0cfb5b30404f85d58b0e50607a"
 if ((Get-FileHash $wheel -Algorithm SHA256).Hash -ne $expected) {
   throw "CLI wheel checksum mismatch; do not install."
 }
@@ -73,7 +73,7 @@ az aigateway --help
 ```
 
 For this release, `version` reports extension `aigateway`, version
-`1.0.0b36`, and default API `2026-11-01` (with 1-line fallback to
+`1.0.0b37`, and default API `2026-11-01` (with 1-line fallback to
 `2025-09-01-preview` via `AZURE_AIGATEWAY_API_VERSION=2025-09-01-preview`,
 `az config set aigateway.api_version=2025-09-01-preview`, or
 `--api-version 2025-09-01-preview`). Do not substitute legacy
@@ -104,7 +104,7 @@ az aigateway show --subscription "$SUBSCRIPTION" \
   -g "$RG" -n "$GATEWAY" -o json
 ```
 
-Pass `--sku Consumption` to set the gateway SKU explicitly, or
+Pass `--sku Standard` to set the gateway SKU explicitly, or
 `--public-network-access Disabled` to block public inbound access from
 creation and serve traffic only over approved private endpoints. Check the
 returned type is `Microsoft.ApiManagement/aigateways` and provisioning has
@@ -141,6 +141,7 @@ Those low-level paths keep external role grants separate. The convenience
 `model-provider import --foundry-resource-id` path instead imports every
 deployment and enables gateway identity/grants **Foundry User** on the
 account; use it only when that broader change is intended and authorized.
+The import waits for identity updates to complete before proceeding.
 
 ### 4. Connect an application
 

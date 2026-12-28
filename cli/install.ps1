@@ -31,12 +31,12 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $ExtensionName = 'aigateway'
 $ExpectedApiVersion = '2026-11-01'
-$PublicWheelUrl = 'https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b36/aigateway-1.0.0b36-py3-none-any.whl'
-$ExpectedSha256 = '82c17b65fc1a630e53688ac9e4e20eba038a70bb119dd7f97a455e08e29373d1'
+$PublicWheelUrl = 'https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b37/aigateway-1.0.0b37-py3-none-any.whl'
+$ExpectedSha256 = '0f368d6fd955d3de36d208af28d6fa3272177c0cfb5b30404f85d58b0e50607a'
 
 if ($Help) {
     Write-Host 'Usage: install.ps1 [-Uninstall] [-Help]'
-    Write-Host 'Installs the pinned public aigateway 1.0.0b36 wheel; no source overrides.'
+    Write-Host 'Installs the pinned public aigateway 1.0.0b37 wheel; no source overrides.'
     return
 }
 
