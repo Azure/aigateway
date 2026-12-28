@@ -38,8 +38,7 @@ az role assignment create --subscription "$TARGET_SUB" \
 `primaryKey` and `secondaryKey` on an API key share state, expiration, and caller identity for rate/cost/token counters.
 
 ```bash
-# Set expiration (ISO 8601) or reactivate
-az aigateway api-key update --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$KEY_NAME" --expiration-date "2027-01-01T00:00:00Z"
+# Reactivate or suspend with --state (--expiration-date applies only to legacy Microsoft.ApiManagement/service gateways)
 az aigateway api-key update --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$KEY_NAME" --state active
 
 # Retrieve secret value (only when explicitly authorized; never echo in logs/output)

@@ -14,7 +14,13 @@ Subnet requirements and private endpoint connection subcommands for `az aigatewa
 
 Private endpoints is in preview and it requires to request access to this feature. To request access, see [Request access to private endpoints](https://aka.ms/aigateway/privateEndpoints).
 
-Targets `$GATEWAY_ID/privateEndpointConnections/<connection-name>` (not the backing `Microsoft.Network/privateEndpoints` resource):
+For a private-only gateway, create it with `--public-network-access Disabled` (or set it later with `network update`) so public inbound traffic is closed before any private endpoint is approved. Before creating the backing `Microsoft.Network/privateEndpoints` resource (outside this skill), read the group ID and required private DNS zones:
+
+```bash
+az aigateway network private-link-resource list --subscription "$SUB" -g "$RG" --gateway-name "$GW" -o table
+```
+
+The commands below target `$GATEWAY_ID/privateEndpointConnections/<connection-name>` (not the backing private endpoint). `-n` accepts the service-side connection name, the backing private endpoint name, or the full private endpoint ARM ID (a connection name wins over an endpoint name; use the full ID to avoid ambiguity). Callers with only workspace-scoped roles can replace `-g`/`--gateway-name` with `--gateway-id "$GATEWAY_ID"`.
 
 ```bash
 az aigateway network private-endpoint-connection show --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$PEC_NAME" -o json

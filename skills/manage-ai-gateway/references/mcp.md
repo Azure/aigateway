@@ -25,10 +25,14 @@ There is no `mcp source update`. To modify an existing source's URL, transport, 
 
 1. Read `az aigateway mcp show --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$MCP_NAME" -o json`.
 2. Build the **complete `endpoints` array** in `endpoints-edit.json` with each kept source's `kind`, `namespace`, `required`, and `mcp`/`openApi` settings.
-3. Keep `namespace` values unchanged and **omit unchanged `credentials` and `contentBase64`**—the CLI internally invokes `listSecrets` and merges stored secrets for matching namespaces. Never include redacted markers, server-generated `id`, or OAuth `status`.
+3. Keep `namespace` values unchanged and **omit unchanged `credentials` and `contentBase64`**—the CLI internally invokes `listSecrets` and merges stored secrets for matching namespaces. Never include redacted markers, server-generated `id`, or OAuth `status`. If a source's recipient changes, replace or remove its `credentials` in the same update; the CLI requires this so saved credentials aren't sent to a new recipient.
 4. Run `az aigateway mcp update --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$MCP_NAME" --endpoints @endpoints-edit.json`.
 
-For display-name, version, or `--policies` updates, omit `--endpoints` so `listSecrets` is not called.
+For display-name, version, access-state, tool-filter, or `--policies` updates, omit `--endpoints` so `listSecrets` is not called; `mcp update` changes only the supplied properties.
+
+## Access state
+
+`mcp update --access-state Blocked` stops access to the MCP server without deleting it; `Active` restores it (ARM API `2026-11-01` only). Confirm before blocking.
 
 ## Backend OAuth (`oauth2`)
 
@@ -37,7 +41,7 @@ For display-name, version, or `--policies` updates, omit `--endpoints` so `listS
   az aigateway mcp show --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$MCP_NAME" \
     --query 'properties.endpoints[].{id:id,namespace:namespace,auth:credentials.type,status:credentials.oauth2.status,expires:credentials.oauth2.tokenExpiresUtc}' -o json
   ```
-- **Initiate authorization flow** (only when requested; pass the server-generated endpoint `id` from `mcp show`, not `namespace`):
+- **Initiate authorization flow** (only when requested; `--endpoint-id` is optional when the server has a single endpoint or a single OAuth2 endpoint, otherwise pass the endpoint `id` or `namespace` from `mcp show`):
   ```bash
   az aigateway mcp authorize --subscription "$SUB" -g "$RG" --gateway-name "$GW" \
     --tool-server-name "$MCP_NAME" --endpoint-id "$ENDPOINT_ID" -o json
@@ -45,6 +49,4 @@ For display-name, version, or `--policies` updates, omit `--endpoints` so `listS
 
 ## Filter and block tools
 
-Use property `allowList` to control which tools are available through the federation. If endpoints have a namespace, tools should be `<namespace>_<tool_name>`. Only tools in `allowList` are returned in `tools/list`.
-
-Use property `blocked` to temporarily block tool execution. Tools are returned in `tools/list`.
+`--allow-list` (property `allowList`) controls which tools are available through the federation; only listed tools are returned in `tools/list`. `--blocked` (`--block-list`, property `blocked`) temporarily blocks tool execution while tools stay listed. Both take namespace-prefixed names or glob patterns (`<namespace>_<tool_name>`, for example `learn_*`). On `mcp update`, `--allow-list null` clears the allow-list and exposes all tools (`"[]"` allows zero tools); `--blocked "[]"` clears blocked tools.

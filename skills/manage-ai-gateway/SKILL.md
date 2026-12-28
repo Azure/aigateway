@@ -26,10 +26,15 @@ GATEWAY_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.ApiManage
 | Target resource | Selector flags (always include `--subscription "$SUB"`) |
 | --- | --- |
 | Gateway (`create`, `show`, `update`, `delete`, `wait`), `identity`, `network` | `-g "$RG" -n "$GW"` (or `--ids "$GATEWAY_ID"`, except on `create` and `identity`) |
-| Workspace children (`model-provider`, `model-alias`, `mcp`, `api-key`, `telemetry-exporter`, `network private-endpoint-connection`) | `-g "$RG" --gateway-name "$GW" -n "<child-name>"` (`telemetry-exporter` has no `--ids`) |
+| Workspace children (`model-provider`, `model-alias`, `mcp`, `api-key`, `telemetry-exporter`, `network private-endpoint-connection`) | `-g "$RG" --gateway-name "$GW" -n "<child-name>"`, or one exact child ARM ID with `--ids` where `--help` exposes it (including direct `create`) |
 | Workspace policies (`policy`) | `-g "$RG" --gateway-name "$GW"` |
 | Provider children (`model`, `model policy`) | `-g "$RG" --gateway-name "$GW" --provider-name "$PROVIDER" -n "$MODEL"` |
 | MCP sources (`mcp source`) | `-g "$RG" --gateway-name "$GW" --tool-server-name "$MCP_NAME" [--namespace "$NS"]` |
+| Child `list` commands, `policy list`, `model policy list`, `network private-link-resource list`, `network private-endpoint-connection` | `--gateway-id "$GATEWAY_ID"` instead of `-g`/`--gateway-name` |
+
+- **Workspace-scoped callers**: When the administrator holds roles on the gateway or workspace but cannot enumerate the resource group, use `--gateway-id` (and `--ids` for direct child creates) rather than asking for broader access. `--gateway-id` cannot be combined with `-g` or `--gateway-name`.
+- **API version**: The CLI targets ARM API `2026-11-01` by default. Use `--api-version 2025-09-01-preview` (or `AZURE_AIGATEWAY_API_VERSION` / `az config set aigateway.api_version=...`) only when the user needs the older contract; `2026-11-01`-only options then fail fast without sending a request—report that, don't drop the option.
+- Run `az aigateway <group> <command> --help` (or see the [command reference](https://github.com/Azure/aigateway/blob/main/cli/command-reference.md)) for flags this skill doesn't list; don't conclude a capability is missing because it isn't shown here.
 
 ## Create a gateway
 
@@ -37,15 +42,17 @@ Check `az aigateway list --subscription "$SUB" -g "$RG" -o json` first to avoid 
 
 ```bash
 az aigateway create --subscription "$SUB" -g "$RG" -n "$GW" --location "$LOCATION" \
+  [--sku Consumption] [--public-network-access Disabled] \
   [--system-assigned true] [--subnet "$SUBNET_ID"] [--tags env=prod]
 
-az aigateway update --ids "$GATEWAY_ID" --subscription "$SUB" [--tags @tags.json] [--sku Standard]
+az aigateway update --ids "$GATEWAY_ID" --subscription "$SUB" [--tags @tags.json] [--sku Consumption]
 az aigateway delete --ids "$GATEWAY_ID" --subscription "$SUB" --yes
 ```
 
-- `--sku` defaults to `Standard`. `--user-assigned` is rejected on `create`; attach UAMIs afterwards with `az aigateway identity assign`.
-- Runtime URL: `properties.gatewayUrl` (or `properties.frontend.defaultHostname`).
-- `--tags` replaces all tags—merge existing tags from `show` first. `delete` leaves a soft-delete record (`az apim deletedservice purge --service-name "$GW" --location "$LOCATION"` only if permanent purge is requested).
+- Omit `--sku` to let the service choose its default SKU; `Consumption` is the value the CLI accepts explicitly. `--user-assigned` is rejected on `create`; attach UAMIs afterwards with `az aigateway identity assign`.
+- `--public-network-access` defaults to `Enabled`. Pass `Disabled` when the user wants a private gateway from day one: clients then need an approved private endpoint (see [references/networking.md](references/networking.md)). `--subnet` (outbound VNet integration) is independent of inbound access.
+- Runtime URL: `properties.gatewayUrl` (or `https://` + `properties.frontend.defaultHostname`).
+- `--tags` replaces all tags—merge existing tags from `show` first. Deleting a `Microsoft.ApiManagement/aigateways` resource is permanent (no soft-delete record to recover or purge).
 - See [references/gateway-lifecycle.md](references/gateway-lifecycle.md) for `--no-wait` polling.
 
 ## Configure gateway assets
@@ -80,20 +87,24 @@ az aigateway model create --subscription "$SUB" -g "$RG" --gateway-name "$GW" --
 az aigateway model list --subscription "$SUB" -g "$RG" --gateway-name "$GW" --provider-name "$PROVIDER" -o json \
   | az aigateway model-alias create
 
-# Create or update an alias (`set` upserts; `create` fails if the alias exists)
+# Create or update an alias (`set` upserts; `create` fails if the alias exists). Targets accept full model ARM IDs or `<provider>/models/<model>` shorthand
 az aigateway model-alias set --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$ALIAS" --routing-name "$ROUTING_NAME" \
   --backend-model resource-id="$MODEL_A_ID" priority=0 weight=80 \
   --backend-model resource-id="$MODEL_B_ID" priority=0 weight=20 \
-  --backend-model resource-id="$FALLBACK_MODEL_ID" priority=1 weight=100
+  --backend-model resource-id="$FALLBACK_MODEL_ID" priority=1 weight=100 \
+  [--max-retry-attempts 1]
 ```
 
-See [references/models-and-routing.md](references/models-and-routing.md) for low-level Foundry/Custom JSON schemas, `--api-format` and update flags, [alias pool routing rules](references/models-and-routing.md#alias-pool), and safe deletion order.
+Aliases also expose GA routing controls on `create`, `set`, and `update`: `--selection-order`, `--session-key`, `--auto-model-selection-objective`, `--allowed-request-overrides`, `--failure`/`--failures`, and `--max-retry-attempts`. `model create`/`update` accept repeatable `--endpoint api=<api> path=<backend-path>` mappings. See [references/models-and-routing.md](references/models-and-routing.md) for provider authentication, low-level JSON schemas, `--api-format` and update flags, [alias pool routing rules](references/models-and-routing.md#alias-pool) and [routing controls](references/models-and-routing.md#routing-controls), and safe deletion order.
 
 ### 2. MCP ToolServers (`mcp`, `mcp source`)
 
 Clients call `<gatewayUrl>/default/toolservers/<mcp-name>/mcp`. Each source's `namespace` prefixes its tools as `<namespace>_<tool>`.
 
 ```bash
+az aigateway mcp create --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$MCP_NAME" \
+  --url https://learn.microsoft.com/api/mcp --namespace learn [--allow-list "learn_*"]
+
 az aigateway mcp create --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$MCP_NAME" \
   --endpoints '[{"kind":"mcp","namespace":"learn","required":true,"mcp":{"transport":"streamableHttp","url":"https://learn.microsoft.com/api/mcp"},"credentials":{"type":"none"}}]'
 
@@ -104,7 +115,7 @@ az aigateway mcp source add --subscription "$SUB" -g "$RG" --gateway-name "$GW" 
 az aigateway mcp source remove --subscription "$SUB" -g "$RG" --gateway-name "$GW" --tool-server-name "$MCP_NAME" --namespace "$NS"
 ```
 
-See [references/mcp.md](references/mcp.md) for OpenAPI/credential JSON schemas, editing existing sources (`mcp update --endpoints`), OAuth (`mcp authorize`), and tool filtering (`allowList`, `blocked`).
+See [references/mcp.md](references/mcp.md) for OpenAPI/credential JSON schemas, editing existing sources (`mcp update --endpoints`), OAuth (`mcp authorize`), access state (`--access-state Active|Blocked`), and tool filtering (`--allow-list`, `--blocked`).
 
 ### 3. Governance policies (`policy`, `model policy`, `--policies`)
 
@@ -124,7 +135,8 @@ az aigateway policy remove --subscription "$SUB" -g "$RG" --gateway-name "$GW" -
 ```
 
 - **Content safety (`set-content-safety`) is unsupported on `Microsoft.ApiManagement/aigateways`** (legacy `service` only).
-- Workspace/model setters merge supplied fields into the first entry of that type (there is no `policy show`; use `policy list`). `--policies @file` on `model`, `model-alias`, or `mcp update` **replaces the entire `properties.policies` array**—read existing policies first and preserve other entries and `id` values.
+- Workspace/model setters update only supplied fields on the first entry of that type and preserve other policies (there is no `policy show`; use `policy list`). `set-ip-filter --ip-addresses` requires CIDR ranges with an explicit prefix length (for example `192.0.2.0/24`).
+- `--policies @file` on `model` or `model-alias` **replaces the entire `properties.policies` array**—read existing policies first and preserve other entries and `id` values. On `mcp update`, a nonempty `--policies` replaces only entries with the same `type`/`id` and keeps the rest; `[]` clears all policies, and `--replace-policies` makes it an intentional full-array replacement (confirm before dropping entries).
 - See [references/policies.md](references/policies.md) for `counterKey` / `scope` values and JSON schemas (`costLimit` overrides, `toolThreatProtection`, `agentHooks`).
 
 ### 4. Identities, RBAC, and caller API keys (`identity`, `api-key`)
@@ -146,12 +158,14 @@ az aigateway api-key update --subscription "$SUB" -g "$RG" --gateway-name "$GW" 
 
 ```bash
 az aigateway network show --subscription "$SUB" -g "$RG" -n "$GW" -o json
+az aigateway network update --subscription "$SUB" -g "$RG" -n "$GW" --public-network-access Disabled
 az aigateway network update --subscription "$SUB" -g "$RG" -n "$GW" --subnet "$SUBNET_ID"
 az aigateway network update --subscription "$SUB" -g "$RG" -n "$GW" --disable-vnet-integration true
+az aigateway network private-link-resource list --subscription "$SUB" -g "$RG" --gateway-name "$GW" -o json
 az aigateway network private-endpoint-connection list --subscription "$SUB" -g "$RG" --gateway-name "$GW" -o json
 ```
 
-`--subnet` and `--disable-vnet-integration` are mutually exclusive. See [references/networking.md](references/networking.md) for delegated subnet requirements and private endpoint connection commands (`show`, `approve`, `reject`, `delete`, `wait`).
+`network update` changes only the supplied settings. `--subnet` and `--disable-vnet-integration` are mutually exclusive. `private-link-resource list` returns the private link group ID and required private DNS zones for creating a private endpoint. See [references/networking.md](references/networking.md) for delegated subnet requirements, private-only gateways, and private endpoint connection commands (`show`, `approve`, `reject`, `delete`, `wait`).
 
 ### 6. Telemetry export (`telemetry-exporter`)
 
@@ -170,6 +184,6 @@ See [references/telemetry-and-troubleshooting.md](references/telemetry-and-troub
    - Deleting resources (`delete`) or applying `model-provider sync` when `--dry-run` plans deletions.
    - Dropping existing items in full-array updates (`--backend-model`, `--endpoints`, `--policies`, `--tags`, telemetry `attributes`) or weakening security policies.
    - Running standalone `az role assignment create` commands.
-   - Rotating/suspending/deleting API keys, reading secrets (`api-key list-secrets`, `mcp authorize`), changing network/private-endpoint access, or enabling `--payload-capture true`.
-2. **Protect secrets**: Never print raw keys, backend secrets, or OAuth links. Pass secrets via environment variables or temporary `0600` JSON files outside source control (`@file.json` does not expand `$ENV_VAR`). Never send redacted markers in updates.
+   - Rotating/suspending/deleting API keys, reading secrets (`api-key list-secrets`, `mcp authorize`), changing network/private-endpoint access (including `--public-network-access`), blocking an MCP server (`--access-state Blocked`), or enabling `--payload-capture true`.
+2. **Protect secrets**: Never print raw keys, backend secrets, or OAuth links. CLI output and `--debug` logs redact credentials, but don't rely on that: pass secrets via environment variables or temporary `0600` JSON files outside source control (`@file.json` does not expand `$ENV_VAR`), and never pass them inline with `--debug`. Never send redacted markers (`***`) in updates; the CLI rejects them. Changing a provider endpoint's scheme, host, or port, or an MCP source's recipient, requires replacement authentication in the same update.
 3. **Verify**: Check command output and run `show`/`list` to confirm target fields and preserved sibling settings. The CLI has no subcommands for model inference, MCP `tools/list` / `tools/call`, or KQL log queries; verify runtime traffic separately with an authorized HTTP/MCP client or `az monitor` query.

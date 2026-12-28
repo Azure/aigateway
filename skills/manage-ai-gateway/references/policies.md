@@ -53,7 +53,7 @@ Counter dimensions and JSON payload schemas for `properties.policies` on workspa
 ```json
 {"type": "ipFilter", "action": "Allow", "cidrRanges": ["203.0.113.0/24"]}
 ```
-- `action`: `"Allow"` or `"Deny"`.
+- `action`: `"Allow"` or `"Deny"`. Each range needs an explicit IPv4 or IPv6 prefix length (`203.0.113.7/32`, not `203.0.113.7`).
 
 ### `toolThreatProtection` (MCP ToolServer only)
 
