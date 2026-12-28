@@ -10,6 +10,7 @@ supplements this reference rather than replacing it.
 [Gateway updates](#gateway-updates) |
 [Models and aliases](#models-and-aliases) | [Policies](#policies) |
 [MCP servers](#mcp-servers) | [Authentication](#authentication-and-keys) |
+[Networking](#networking) | [Telemetry](#telemetry) |
 [Output and verification](#output-and-verification)
 
 ## Command groups
@@ -101,9 +102,10 @@ keep them out of source control.
 
 ## Gateway updates
 
-**Breaking change in 1.0.0b37:** `create` and `update` accept only
-`--sku Standard`, replacing `--sku Consumption`. Omit `--sku` on create to
-use Standard by default; omit it on update to keep the current SKU.
+**SKU bug fix in 1.0.0b37:** The CLI advertised `--sku Consumption` for
+`create` and `update`, but the service did not accept it. Replace explicit
+`--sku Consumption` in scripts with `--sku Standard`. Omit `--sku` on create
+to use Standard by default, or on update to keep the current SKU.
 SKU and public network access input is case-insensitive, and the CLI sends
 the service's required spelling. Legacy API Management `service` gateways
 keep their `AIGateway` SKU and do not accept `--sku` on create or update.
@@ -170,8 +172,7 @@ path=<backend-path>` (or `--endpoints`) on `model create` and `model update`
 when configuring GA API-to-backend path mappings. Low-level create uses
 `--deployment-config`; general `model update` uses `--deployment` with a JSON
 object (`modelName` must match the `/deployments/<name>` suffix in
-`resourceId` when both are supplied). The reserved
-`typesafe/v1/systemone` endpoint path is accepted without a leading slash.
+`resourceId` when both are supplied).
 On `model-provider update`, changing the
 provider endpoint's scheme, host, or port requires complete replacement
 authentication in the same command (`If-Match` protects reads that return an
@@ -276,10 +277,21 @@ threat protection, and agent hooks. `policy set-ip-filter --ip-addresses`
 requires IPv4 or IPv6 CIDR ranges with an explicit prefix length (for example
 `192.0.2.0/24`). Bracketed IPv6 CIDR lists are accepted, and host bits are
 normalized to the network range.
-On `model` and `model-alias` commands, `--policies @file` replaces the complete
-policy array; retain existing IDs and unrelated entries. These commands also accept
-`--replace-policies true` to make that intent explicit, but replacement is
-already the default. Omitting `--policies` preserves saved policies.
+
+Omit `--policies` on updates to keep saved policies. If you supply it, the
+behavior depends on the command:
+
+| Command | Effect of `--policies @file` |
+| --- | --- |
+| `model update`, `model-alias update` | Replaces the full array. Include any policies and IDs you want to keep. `--replace-policies true` makes the intent explicit but does not change the default. |
+| `mcp update` | With a nonempty array, replaces entries that match by type and ID and warns when unrelated entries are kept. Use `--replace-policies true` to replace the full array instead. |
+
+On `mcp update`, omitted settings on a matching entry are not restored. Only
+explicitly masked secrets can be recovered, and only when the endpoint origin
+has not changed. Pass `--policies '[]'` to clear all policies, or
+`--replace-policies true --policies @file` to replace the full array. Full
+replacement rejects masked secret placeholders.
+
 Content-safety policy commands and flags remain disabled in `1.0.0b37` pending
 `2026-11-01` alignment; unrecognized server-side policy entries are preserved
 unchanged during read-modify-write updates.
@@ -299,13 +311,7 @@ same update, and pasted `***` placeholders are rejected. A full endpoint
 array update changes complete membership and may involve credentials.
 MCP access-state input is case-insensitive.
 
-Unlike model and alias policies, nonempty `mcp update --policies` input
-replaces matching type/ID entries and retains unrelated policies, with a
-warning when omitted policies are kept. Omitted settings on a matching entry
-are not restored. Only explicitly masked secrets can be recovered, and only
-when the endpoint origin has not changed. Pass `--policies '[]'` to clear all
-policies, or `--replace-policies true --policies @file` to replace the full
-array. Full replacement rejects masked secret placeholders.
+See [Policies](#policies) for MCP policy update and clearing behavior.
 
 `mcp authorize` initiates OAuth for a selected persisted backend endpoint.
 It is not the caller's gateway login and does not prove authorization
@@ -333,15 +339,31 @@ roles. Rotate one primary or secondary value at a time using
 cutover before rotating the other.
 See [authentication, key storage, rotation, and identity commands](../skills/manage-ai-gateway/references/keys-and-identities.md).
 
+## Networking
+
+For `Microsoft.ApiManagement/aigateways`, `network show` returns
+`publicNetworkAccess`, `backend`, and `provisioningState`. Use
+`--query backend.subnet.id` for the outbound subnet rather than the legacy
+`virtualNetworkConfiguration.subnetResourceId` field.
+
+Private endpoint approval preserves the supplied description and waits for
+provisioning when needed unless `--no-wait` is supplied. Approval and rejection
+also confirm the connection state when the response omits provisioning state.
+Private endpoint connection commands manage the gateway-side connection,
+not the backing private endpoint or DNS.
+
+## Telemetry
+
+`telemetry-exporter update` keeps the endpoint if you omit it, clears it if
+you pass `null`, and does not let you change the exporter kind. Hidden URL
+components are shown as `***`.
+
 ## Output and verification
 
-Use `-o table` for an overview (for `model-alias list` and `model-alias show`,
-`-o table` renders one row per backend target with its `Priority` and
-`Weight`), `-o json` for complete metadata, and
-`--query ... -o tsv` for a selected nonsecret field. Credential values,
-OpenAPI `specContent`, `bearerToken`, `token`, secret-named OAuth parameters,
-and source URL user info/queries/fragments are redacted from CLI output and
-`--debug` logs:
+Use `-o json` to inspect complete metadata, `-o table` for an overview, and
+`--query ... -o tsv` to select a nonsecret field. Before sharing output or
+debug logs, check for and redact credentials, connection strings, and
+sensitive parts of URLs. Do not assume that every command masks them.
 
 ```bash
 az aigateway show --subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY" \
@@ -357,19 +379,6 @@ follow continuation tokens before claiming an inventory is complete.
 For asynchronous operations, use the matching `wait` and a bounded timeout
 where exposed; otherwise use bounded read-back. Acceptance is not completion.
 
-For native gateways, `network show` returns `publicNetworkAccess`, `backend`,
-and `provisioningState`. Query `backend.subnet.id` for the outbound subnet,
-not the legacy `virtualNetworkConfiguration.subnetResourceId`.
-Private endpoint approval preserves the supplied description and waits for
-provisioning when needed unless `--no-wait` is supplied. Approval and rejection
-also confirm the connection state when the response omits provisioning state.
-
-`telemetry-exporter update` keeps omitted endpoints, accepts explicit null
-endpoint clearing, and rejects exporter kind changes. Hidden URL components
-are shown as `***`. Policy, model, and alias table columns are corrected in
-this release; use JSON when inspecting complete configuration.
-Deleting a missing client key now reports a warning.
-
 Management reads establish saved configuration, not successful inference,
 MCP tool exposure, policy enforcement, or telemetry ingestion.
 Runtime clients use the gateway URL and published alias/MCP endpoint.
@@ -377,5 +386,3 @@ Do not bypass the gateway or switch caller identities to hide a failure.
 
 Gateway deletion affects consumers and can retain a soft-delete record.
 Deleting a model registration does not delete its external deployment.
-Private endpoint connection commands manage the gateway-side connection,
-not the backing private endpoint or DNS.

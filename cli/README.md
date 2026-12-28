@@ -8,33 +8,13 @@ The CLI is in **public preview**. This guide and the
 The CLI implementation is distributed as a released Azure CLI extension,
 not built from this plugin checkout.
 
-## What's changed in 1.0.0b37
-
-**Breaking change:** `az aigateway create` and `az aigateway update` now
-accept `--sku Standard`, not `--sku Consumption`. Replace the old explicit
-value in scripts. Omitting `--sku` uses Standard on create and preserves the
-current SKU on update. SKU, public network access, and MCP access-state
-values are accepted case-insensitively and sent in the service's required form.
-
-Foundry imports wait for gateway identity updates to finish before assigning
-roles or creating providers and models. Synchronous responses do not wait
-unnecessarily, and completed operations no longer require the optional
-provisioning state. Provider authentication updates can clear a saved
-managed-identity client ID with `clientId: null` or a complete resource-only
-identity; client-ID-only updates keep the saved or default token audience.
-
-This release also corrects policy replacement and alias routing resets,
-private endpoint approval waits and descriptions, network output, and
-telemetry exporter updates. See the [command reference](command-reference.md)
-for the affected options and output fields.
-
 ## Install
 
 Install [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
 **2.75.0 or later** first. Then open the
-[CLI releases list](https://github.com/Azure/aigateway/releases) and choose
-the newest published `cli-v...` release, including previews. GitHub's
-`releases/latest` endpoint can omit previews.
+[CLI releases list](https://github.com/Azure/aigateway/releases) for versioned
+release notes and downloads. Choose the newest published `cli-v...` release,
+including previews. GitHub's `releases/latest` endpoint can omit previews.
 
 Download that release's `aigateway-<version>-py3-none-any.whl` asset and
 compare its SHA-256 with the asset's published digest **before installing**, or
