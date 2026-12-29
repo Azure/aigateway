@@ -12,7 +12,7 @@ Manage `Microsoft.ApiManagement/aigateways` resources (`default` workspace) with
 
 Discover missing context with Azure CLI before asking the user. Ask only when multiple candidates match or external values (new gateway region, custom URL, or secret) cannot be discovered.
 
-1. **Extension**: Run `az aigateway version`. If missing, ask approval to install via `curl -fsSL https://aka.ms/aigateway-cli-install | bash` (`cli/install.ps1` on Windows).
+1. **Extension**: Run `az aigateway version`. Follow the [CLI setup guidance](references/gateway-lifecycle.md#cli-setup) if installation or an upgrade is needed.
 2. **Subscription**: Resolve `SUB` from user input or `az account show --query id -o tsv`. Pass `--subscription "$SUB"` on every command so name-based commands do not fall back to the default subscription.
 3. **Discovery**: Resolve omitted gateways (`az aigateway list --subscription "$SUB" [-g "$RG"] -o json`, filtering `type == "Microsoft.ApiManagement/aigateways"`), Foundry accounts/deployments (`az cognitiveservices account list` / `deployment list`), identities (`az identity list`), subnets (`az network vnet subnet list`), or Application Insights (`az resource show`).
 
@@ -46,7 +46,7 @@ az aigateway delete --ids "$GATEWAY_ID" --subscription "$SUB" --yes
 - `--sku` defaults to `Standard`. `--user-assigned` is rejected on `create`; attach UAMIs afterwards with `az aigateway identity assign`.
 - Runtime URL: `properties.gatewayUrl` (or `properties.frontend.defaultHostname`).
 - `--tags` replaces all tags—merge existing tags from `show` first. `delete` leaves a soft-delete record (`az apim deletedservice purge --service-name "$GW" --location "$LOCATION"` only if permanent purge is requested).
-- See [references/gateway-lifecycle.md](references/gateway-lifecycle.md) for `--no-wait` polling.
+- See the [lifecycle reference](references/gateway-lifecycle.md) for deletion safeguards, verification, and `--no-wait` polling.
 
 ## Configure gateway assets
 
@@ -78,7 +78,7 @@ az aigateway model create --subscription "$SUB" -g "$RG" --gateway-name "$GW" --
 
 # Create 1:1 default aliases for all models in a provider
 az aigateway model list --subscription "$SUB" -g "$RG" --gateway-name "$GW" --provider-name "$PROVIDER" -o json \
-  | az aigateway model-alias create
+  | az aigateway model-alias create --subscription "$SUB"
 
 # Create or update an alias (`set` upserts; `create` fails if the alias exists)
 az aigateway model-alias set --subscription "$SUB" -g "$RG" --gateway-name "$GW" -n "$ALIAS" --routing-name "$ROUTING_NAME" \
