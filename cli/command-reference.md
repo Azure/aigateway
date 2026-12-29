@@ -1,388 +1,503 @@
 # Azure AI Gateway CLI command reference
 
-This is the human-readable reference for the published **1.0.0b37** extension.
-Start with [installation and quickstart](README.md). Use this page to find a
-command, understand its purpose, and copy a configuration example. Use the
-installed command's `--help` for all arguments and allowed values; help
-supplements this reference rather than replacing it.
+This reference covers the Azure AI Gateway CLI extension **1.0.0b37**: 14
+command groups and 73 public commands. Start with the [CLI quickstart](README.md)
+or browse the [product docs](https://aka.ms/aigateway/docs). The `az aig`
+shorthand also works. Square brackets mark optional syntax.
 
-[Command groups](#command-groups) | [Resource selectors](#resource-selectors) |
-[Gateway updates](#gateway-updates) |
-[Models and aliases](#models-and-aliases) | [Policies](#policies) |
-[MCP servers](#mcp-servers) | [Authentication](#authentication-and-keys) |
-[Networking](#networking) | [Telemetry](#telemetry) |
-[Output and verification](#output-and-verification)
+## Global options
 
-## Command groups
-
-Prefix every entry below with `az aigateway` (or its `az aig` shorthand). This
-table lists the public commands in the reviewed wheel.
-
-| Group | Commands | Purpose |
-| --- | --- | --- |
-| Top level | `create`, `show`, `list`, `update`, `delete`, `wait`, `version` | Gateway lifecycle (`--sku Standard`, `--public-network-access`), tags, and installed version |
-| `model-provider` | `create`, `import`, `show`, `list`, `update`, `delete`, `sync` | Backend connection, Foundry bulk onboarding, and model registration reconciliation |
-| `model` | `create`, `show` (`get`), `list`, `update`, `delete` | Register existing backend models, protocol metadata, and GA endpoint mappings |
-| `model-alias` | `create`, `set`, `show`, `list`, `update`, `delete` | Publish callable names, priority/weight pools, selection/session rules, and failover |
-| `model policy` | `list`, `set`, `set-token-limit`, `set-cost-limit`, `remove` | Model-local token-limit and cost-limit policy configuration |
-| `policy` | `list`, `set`, `set-token-limit`, `set-cost-limit`, `set-rate-limit`, `set-ip-filter`, `remove` | Default-workspace token, cost, request-rate, and CIDR IP filter controls |
-| `mcp` | `create`, `import`, `show`, `list`, `update`, `delete`, `authorize` | ToolServer registration, bulk import, and configured backend OAuth initiation |
-| `mcp source` | `add`, `list`, `remove` | Individual backend source membership |
-| `api-key` | `create`, `show`, `list`, `update`, `delete`, `list-secrets`, `regenerate` | Dedicated named client keys for workloads requiring key authentication |
-| `identity` | `assign`, `show`, `remove`, `wait` | Outbound gateway managed identities |
-| `network` | `show`, `update`, `wait` | Public ingress and outbound subnet integration |
-| `network private-link-resource` | `list` | Private link group IDs and required DNS zones |
-| `network private-endpoint-connection` | `list`, `show`, `approve`, `reject`, `delete`, `wait` | Gateway-side private endpoint connection lookup and approval |
-| `telemetry-exporter` | `create`, `show`, `list`, `update`, `delete` | Telemetry destinations and export configuration |
-
-```bash
-az aigateway version
-az aig version
-az aigateway model-alias create --help
-az aigateway mcp source add --help
-```
-
-There is no `policy show`, `telemetry-exporter wait`, or
-`model-alias create --overwrite` in this release. Use `policy list`,
-bounded exporter read-back, and explicit alias `update` respectively.
-`model-alias set` is an intentional create-or-update operation, not a
-create-only safeguard.
-
-The CLI does not currently expose `az aigateway migration collect-source`,
-`validate`, `apply`, or `report`. Do not treat proposed migration commands as
-available.
-
-## Resource selectors
-
-Examples use Bash and explicit subscriptions. Replace placeholders before
-running them; these are independent examples, not one deployment script.
-
-```bash
-SUBSCRIPTION="<subscription-id>"
-RG="<existing-resource-group>"
-GATEWAY="<gateway-name>"
-PROVIDER="<provider-registration-name>"
-MODEL="<model-registration-name>"
-ALIAS="<alias-resource-name>"
-ROUTING_NAME="<callable-model-name>"
-```
-
-| Target | Selectors |
+| Option | Use |
 | --- | --- |
-| Gateway | `--subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY"` |
-| Provider, alias, MCP server, or API key | `--subscription "$SUBSCRIPTION" -g "$RG" --gateway-name "$GATEWAY" -n "<child-name>"` |
-| Model or model policy | The child selectors above, plus `--provider-name "$PROVIDER"` |
-| Workspace-scoped list or private-link inspection | `--gateway-id "<gateway-arm-id>"` (instead of `-g` and `--gateway-name`) |
-| Direct child create, show, update, or delete | `--ids "<exact-child-arm-id>"` (where exposed in `--help`) |
+| `--api-version` | Override the ARM API version. |
+| `--debug` | Show debug logs. |
+| `--help`, `-h` | Show command help. |
+| `--only-show-errors` | Suppress warnings. |
+| `--output`, `-o` | Choose json, jsonc, none, table, tsv, yaml, or yamlc. |
+| `--query` | Select fields using JMESPath. |
+| `--subscription` | Use a subscription name or ID instead of the active one. |
+| `--verbose` | Show more detail. |
 
-`-g` means `--resource-group`; `-n` means `--name`. A child name does not
-identify the parent gateway. Workspace-role callers without resource-group
-enumeration can pass `--gateway-id` (full `Microsoft.ApiManagement/aigateways`
-ARM ID) on child `list` commands (`model-provider list`, `model list`,
-`model-alias list`, `model policy list`, `mcp list`, `api-key list`,
-`telemetry-exporter list`, `policy list`, `network private-link-resource list`)
-and `network private-endpoint-connection` commands. Direct child `create`
-commands (`model-provider`, `model`, `model-alias`, `mcp`, `api-key`,
-`telemetry-exporter`) accept one exact child ARM ID via `--ids`. On
-`network private-endpoint-connection` (`show`, `approve`, `reject`, `delete`,
-`wait`), `-n` resolves a service-side connection name first, or matches a
-backing private endpoint name or full private endpoint ARM ID.
-Verify returned resource IDs/types, especially where a
-name can also match a legacy API Management `service`.
-This guide targets `Microsoft.ApiManagement/aigateways` and its implicit
-`default` workspace using default ARM API version `2026-11-01` (with 1-line
-fallback to `2025-09-01-preview` via `--api-version 2025-09-01-preview`,
-`AZURE_AIGATEWAY_API_VERSION=2025-09-01-preview`, or
-`az config set aigateway.api_version=2025-09-01-preview`).
+The default ARM API version is `2026-11-01`. Use
+`--api-version 2025-09-01-preview` if you need the preview fallback, or set
+`AZURE_AIGATEWAY_API_VERSION` or `az config set aigateway.api_version=<version>`.
+The CLI targets the `default` workspace. The independent examples below use
+an existing resource group named `rg-ai` and a gateway named `gw-01`.
+For structured arguments that accept `@file`, give the path to a JSON file
+that contains the object or array, not a quoted JSON string.
 
-Use JSON files for structured arguments that support `@file`. The file must
-contain the advertised object/array, not a string holding JSON. Files do
-not interpolate environment variables. Protect secret-bearing files and
-keep them out of source control.
+## Runtime access with Microsoft Entra ID
 
-## Gateway updates
+Assign **AI Gateway Models User** on the model alias and **AI Gateway Tools
+User** on the MCP server, not on the whole gateway. Use the caller's Entra
+object ID and the asset's ARM ID. The examples assume an existing `chat-prod`
+alias and `learn` MCP server and grant access to the signed-in user. For apps,
+assign the same roles to the service principal or managed identity.
+Gateway-to-backend credentials are separate.
 
-**SKU bug fix in 1.0.0b37:** The CLI advertised `--sku Consumption` for
-`create` and `update`, but the service did not accept it. Replace explicit
-`--sku Consumption` in scripts with `--sku Standard`. Omit `--sku` on create
-to use Standard by default, or on update to keep the current SKU.
-SKU and public network access input is case-insensitive, and the CLI sends
-the service's required spelling. Legacy API Management `service` gateways
-keep their `AIGateway` SKU and do not accept `--sku` on create or update.
+### Bash
 
 ```bash
-az aigateway update --subscription "$SUBSCRIPTION" \
-  -g "$RG" -n "$GATEWAY" --sku Standard
+ACTOR=$(az ad signed-in-user show --query id -o tsv)
+ALIAS_ID=$(az aigateway model-alias show -g rg-ai --gateway-name gw-01 -n chat-prod --query id -o tsv)
+MCP_ID=$(az aigateway mcp show -g rg-ai --gateway-name gw-01 -n learn --query id -o tsv)
+az role assignment create --assignee-object-id "$ACTOR" --assignee-principal-type User \
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope "$ALIAS_ID" -o none
+az role assignment create --assignee-object-id "$ACTOR" --assignee-principal-type User \
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --scope "$MCP_ID" -o none
+TOKEN=$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)
 ```
 
-`update --tags` replaces the current tag set; include every tag you want to
-retain. Updating the gateway SKU or tags does not configure outbound
-networking; use `network update` for that.
+### PowerShell
 
-## Models and aliases
-
-**An alias is required to publish a model route.** The client request's
-`model` is the alias's `properties.aliasName`, not the registered model's
-deployment name or ARM ID. Providers and models supply the backend
-configuration; an alias connects the callable name to one or more models.
-
-### Register a provider and model
-
-For a Foundry provider, prepare existing backend access for the gateway
-identity first. `foundry.json`:
-
-```json
-{
-  "endpoint": {"url": "https://<account>.openai.azure.com/"},
-  "resourceIds": ["/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<account>"]
-}
+```powershell
+$Actor = az ad signed-in-user show --query id -o tsv
+$AliasId = az aigateway model-alias show -g rg-ai --gateway-name gw-01 -n chat-prod --query id -o tsv
+$McpId = az aigateway mcp show -g rg-ai --gateway-name gw-01 -n learn --query id -o tsv
+az role assignment create --assignee-object-id $Actor --assignee-principal-type User `
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea --scope $AliasId -o none
+az role assignment create --assignee-object-id $Actor --assignee-principal-type User `
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 --scope $McpId -o none
+$Token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
 ```
 
-`auth.json` configures GA top-level provider authentication:
+Send the token using the `Authorization: Bearer` header. See the
+[chat completion test](README.md#4-call-the-gateway) or the
+[MCP client reference](../skills/use-ai-gateway/references/mcp.md) for a runtime
+request. A management read only confirms configuration.
 
-```json
-{
-  "managedIdentity": {"resource": "https://cognitiveservices.azure.com/"}
-}
-```
+## Gateway lifecycle
 
-`deployment.json` describes an existing backend deployment:
+Create, inspect, update, or delete a gateway and check the installed CLI version.
 
-```json
-{
-  "modelName": "<backend-model-name>",
-  "resourceId": "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<account>/deployments/<deployment>"
-}
-```
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway create [--no-wait] --name <value> --resource-group <value> [--system-assigned {false,true}] [--user-assigned <json-or-@file>] --location <value> [--tags <json-or-@file>] [--publisher-email <value>] [--publisher-name <value>] [--sku {Standard}] [--public-network-access {Enabled,Disabled}] [--subnet <value>]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g`; `--system-assigned`: `--mi-system-assigned`; `--user-assigned`: `--mi-user-assigned`; `--location`: `-l` |
+| `az aigateway delete [--no-wait] --name <value> --resource-group <value> [--yes]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g`; `--yes`: `-y` |
+| `az aigateway list [--next-token <value>] [--max-items <value>] [--resource-group <value>] [--skip-token <value>] [--top <integer>]` | `--resource-group`: `-g` |
+| `az aigateway show --name <value> --resource-group <value>` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+| `az aigateway update [--no-wait] --name <value> --resource-group <value> [--tags <json-or-@file>] [--sku {Standard}]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+| `az aigateway version` | |
+| `az aigateway wait --name <value> --resource-group <value> [--timeout <integer>] [--interval <integer>] [--deleted] [--created] [--updated] [--exists] [--custom <value>]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+
+`Standard` is the only SKU for Azure AI Gateway. Setting tags replaces the
+complete tag set. Public ingress and outbound subnet integration are separate.
+
+**Bash**
 
 ```bash
-az aigateway model-provider create --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" \
-  --kind Foundry --foundry @foundry.json --authentication @auth.json
-az aigateway model create --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" --provider-name "$PROVIDER" -n "$MODEL" \
-  --deployment-config @deployment.json --api-format OpenAIChatCompletions \
-  --supported-endpoints /openai/v1/chat/completions
+az aigateway create -g rg-ai -n gw-01 \
+  --location eastus2 --sku Standard
 ```
 
-Use the selected backend's actual protocol/operation path (for Foundry / Azure
-OpenAI providers, `--supported-endpoints` defaults to `/openai/v1/...` or
-`/anthropic/v1/messages` when omitted). Pass repeatable `--endpoint api=<api>
-path=<backend-path>` (or `--endpoints`) on `model create` and `model update`
-when configuring GA API-to-backend path mappings. Low-level create uses
-`--deployment-config`; general `model update` uses `--deployment` with a JSON
-object (`modelName` must match the `/deployments/<name>` suffix in
-`resourceId` when both are supplied).
-On `model-provider update`, changing the
-provider endpoint's scheme, host, or port requires complete replacement
-authentication in the same command (`If-Match` protects reads that return an
-ETag), while path-only changes preserve saved credentials; pasted `***`
-placeholders are rejected.
-Provider endpoint input accepts either a URL string or `{"url":"..."}`.
-For managed-identity authentication updates, `clientId: null` or a complete
-resource-only identity removes a saved user-assigned client ID. Supplying
-only a client ID preserves the saved or default token audience.
+**PowerShell**
 
-The convenience `model-provider import --foundry-resource-id "<account-id>"`
-imports every deployment, enables gateway identity, and grants **Foundry User**
-on that account (`model-provider create --foundry-resource-id "<account-id>"`
-registers the Foundry provider without importing deployments unless `--import-models` is passed).
-`model create --foundry-resource-id "<account-id>"
---deployment "<deployment-name>"` onboards one deployment with external
-access setup. These require additional permission and explicit intent.
-Neither creates the underlying deployments. Foundry onboarding waits for
-gateway identity updates to finish before assigning roles or creating
-providers and models. Synchronous responses that report no ongoing
-operation need no wait, and completed operations may omit provisioning state.
+```powershell
+az aigateway create -g rg-ai -n gw-01 `
+  --location eastus2 --sku Standard
+```
 
-### Publish a one-target alias
+## `api-key`
+
+Manage named gateway-wide runtime keys.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway api-key create [--name <value>] [--gateway-name <value>] [--resource-group <value>] [--display-name <value>] [--state {active,suspended}] [--ids <json-or-@file>]` | `--name`: `-n`, `--api-key-name`; `--resource-group`: `-g` |
+| `az aigateway api-key delete --name <value> --gateway-name <value> --resource-group <value> [--yes]` | `--name`: `-n`, `--api-key-name`; `--resource-group`: `-g`; `--yes`: `-y` |
+| `az aigateway api-key list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway api-key list-secrets --name <value> --gateway-name <value> --resource-group <value>` | `--name`: `-n`, `--api-key-name`; `--resource-group`: `-g` |
+| `az aigateway api-key regenerate --name <value> --gateway-name <value> --resource-group <value> --key-type {primary,secondary}` | `--name`: `-n`, `--api-key-name`; `--resource-group`: `-g` |
+| `az aigateway api-key show --name <value> --gateway-name <value> --resource-group <value>` | `--name`: `-n`, `--api-key-name`; `--resource-group`: `-g` |
+| `az aigateway api-key update --name <value> --gateway-name <value> --resource-group <value> [--state {active,suspended}] [--display-name <value>] [--expiration-date <value>] [--primary-key <value>] [--secondary-key <value>]` | `--name`: `-n`, `--api-key-name`; `--resource-group`: `-g` |
+
+### Clients that need API keys
+
+Use a dedicated named key per workload when it cannot use Entra. Create and
+show return metadata only. `list-secrets` returns key values: run it only in
+a protected session and store the result securely. Rotate one key at a time.
+See [key rotation and identity guidance](../skills/manage-ai-gateway/references/keys-and-identities.md).
+
+**Bash**
 
 ```bash
-MODEL_ID="$(az aigateway model show --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" --provider-name "$PROVIDER" -n "$MODEL" \
-  --query id -o tsv)" || exit 1
-if [ -z "$MODEL_ID" ] || [ "$MODEL_ID" = "null" ]; then
-  printf '%s\n' 'No model registration ID returned; stop before alias creation.' >&2
-  exit 1
-fi
-az aigateway model-alias create --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" --routing-name "$ROUTING_NAME" \
-  --backend-model resource-id="$MODEL_ID" priority=0 weight=100
-az aigateway model-alias show --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -n "$ALIAS" -o json
+az aigateway api-key create -g rg-ai --gateway-name gw-01 -n batch-client
+az aigateway api-key list-secrets -g rg-ai --gateway-name gw-01 -n batch-client
 ```
 
-### Share traffic or prefer a fallback
+**PowerShell**
 
-An alias holds one to 30 unique model registration IDs under the same gateway.
-For multiple targets, explicitly supply integer priority `0-100` and
-weight `1-100` on each target.
+```powershell
+az aigateway api-key create -g rg-ai --gateway-name gw-01 -n batch-client
+az aigateway api-key list-secrets -g rg-ai --gateway-name gw-01 -n batch-client
+```
 
-| Intent | Example configuration | Meaning |
-| --- | --- | --- |
-| Active-active or canary | A: priority 0, weight 75; B: priority 0, weight 25 | Same tier, relative 3:1 request share among eligible models |
-| Preferred/fallback | A: priority 0, weight 100; B: priority 1, weight 100 | Prefer A's tier; B is not an ordinary weighted share while A can serve |
+## `identity`
 
-Weights need not sum to 100. Priority chooses the preferred tier; weights
-split traffic within that tier. `model-alias create`, `set`, and `update` also
-expose GA routing controls: `--selection-order`, `--session-key`,
-`--auto-model-selection-objective` (`Balanced`, `Cost`, `Quality`),
-`--allowed-request-overrides`, `--failure` / `--failures`, and
-`--max-retry-attempts`. Replacing an alias's backend list replaces the
-**whole pool**. Preserve unrelated policies and settings.
-`--session-key` requires `sessionBackendPreference` in `--selection-order`.
-Pass `null` or an empty string to clear a session key or automatic model
-selection objective; `--selection-order priority` removes both stages.
-`--failures '[]'` or `null` clears failure rules and their retry budget.
-`--max-retry-attempts null` clears just the retry budget; budget-only updates
-preserve the existing failure rules, and a non-null budget requires a failure
-rule action. Automatic model selection supports the parameter-compatibility
-request override and rejects dated selector model names.
-See [routing examples and failover verification](../skills/manage-ai-gateway/references/models-and-routing.md#alias-pool).
+Manage the gateway's outbound managed identities.
 
-### Reconcile provider registrations
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway identity assign [--no-wait] --name <value> --resource-group <value> [--system-assigned {false,true}] [--user-assigned <json-or-@file>]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g`; `--system-assigned`: `--mi-system-assigned`; `--user-assigned`: `--mi-user-assigned` |
+| `az aigateway identity remove [--no-wait] --name <value> --resource-group <value> [--system-assigned {false,true}] [--user-assigned <json-or-@file>]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g`; `--system-assigned`: `--mi-system-assigned`; `--user-assigned`: `--mi-user-assigned` |
+| `az aigateway identity show --name <value> --resource-group <value>` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+| `az aigateway identity wait --name <value> --resource-group <value> [--timeout <integer>] [--interval <integer>] [--deleted] [--created] [--updated] [--exists] [--custom <value>]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+
+**Bash**
 
 ```bash
-az aigateway model-provider sync --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -n "$PROVIDER" --dry-run
+az aigateway identity assign -g rg-ai -n gw-01 --system-assigned true
+az aigateway identity show -g rg-ai -n gw-01
 ```
 
-Review additions, stale removals, and alias dependencies before applying
-without `--dry-run`. Request `--create-default-aliases true` only when
-1:1 aliases are intended, and include it in both preview and apply.
-Sync is sequential, not transactional. It does not provision backend
-deployments; a failed discovery is not evidence that deployments are absent.
+**PowerShell**
 
-## Policies
+```powershell
+az aigateway identity assign -g rg-ai -n gw-01 --system-assigned true
+az aigateway identity show -g rg-ai -n gw-01
+```
 
-Workspace policies are shared defaults; model/alias policies attach to those
-assets. For a workspace token allowance of 30,000 tokens per minute per caller:
+## `mcp`
+
+Register MCP servers, configure their tools, and initiate backend OAuth.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway mcp authorize [--endpoint-id <value>] --gateway-name <value> --resource-group <value> --tool-server-name <value>` | `--resource-group`: `-g` |
+| `az aigateway mcp create [--gateway-name <value>] [--resource-group <value>] [--name <value>] [--description <value>] [--display-name <value>] [--endpoints <json-or-@file>] [--failure-mode {failClosed,failOpen}] [--policies <json-or-@file>] [--type {mcp}] [--allow-list <json-or-@file>] [--blocked <json-or-@file>] [--versions <json-or-@file>] [--kind {http,mcp,openApi}] [--namespace <value>] [--url <value>] [--transport {sse,streamableHttp}] [--required {false,true}] [--tools <json-or-@file>] [--mcp <json-or-@file>] [--open-api <json-or-@file>] [--credentials <json-or-@file>] [--ids <json-or-@file>]` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name`; `--blocked`: `--block-list` |
+| `az aigateway mcp delete --gateway-name <value> --resource-group <value> --name <value> [--yes]` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name`; `--yes`: `-y` |
+| `az aigateway mcp list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway mcp show --gateway-name <value> --resource-group <value> --name <value>` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name` |
+| `az aigateway mcp update --gateway-name <value> --resource-group <value> --name <value> [--description <value>] [--display-name <value>] [--endpoints <json-or-@file>] [--policies <json-or-@file>] [--type {mcp}] [--access-state {active,blocked}] [--replace-policies {false,true}] [--allow-list <json-or-@file>] [--blocked <json-or-@file>] [--versions <json-or-@file>]` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name`; `--blocked`: `--block-list` |
+
+Use `--url` for one MCP source or `--endpoints` for a source array. Tool
+filters match namespace-prefixed names such as `learn_*`. Backend OAuth
+is separate from caller authentication.
+See [MCP configuration](../skills/manage-ai-gateway/references/mcp.md).
+
+**Bash**
 
 ```bash
-az aigateway policy set --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" \
-  --token-limit 30000 --token-period minute --token-counter-key Identity
-az aigateway policy list --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -o json
+az aigateway mcp create -g rg-ai --gateway-name gw-01 -n learn \
+  --url https://learn.microsoft.com/api/mcp
 ```
 
-`Identity` separates counters by authenticated identity or shared API key;
-it does not pool a department's users together. Token, request, and cost
-limits measure different quantities. Cost limits are estimated controls,
-not a hard Azure billing cap.
+**PowerShell**
 
-Use the [policy reference](../skills/manage-ai-gateway/references/policies.md)
-for model-local setters, rate/IP controls, accounting dimensions, tool
-threat protection, and agent hooks. `policy set-ip-filter --ip-addresses`
-requires IPv4 or IPv6 CIDR ranges with an explicit prefix length (for example
-`192.0.2.0/24`). Bracketed IPv6 CIDR lists are accepted, and host bits are
-normalized to the network range.
+```powershell
+az aigateway mcp create -g rg-ai --gateway-name gw-01 -n learn `
+  --url https://learn.microsoft.com/api/mcp
+```
 
-Omit `--policies` on updates to keep saved policies. If you supply it, the
-behavior depends on the command:
+## `model`
+
+Register and inspect existing backend models.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway model create [--gateway-name <value>] [--name <value>] [--provider-name <value>] [--resource-group <value>] [--api-format {AnthropicMessages,OpenAIChatCompletions,ResponsesApi}] [--description <value>] [--display-name <value>] [--policies <json-or-@file>] [--supported-endpoints <json-or-@file>] [--deployment-config <json-or-@file>] [--foundry-resource-id <value>] [--deployment <value>] [--endpoints <json-or-@file>] [--ids <json-or-@file>]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g`; `--endpoints`: `--endpoint` |
+| `az aigateway model delete --gateway-name <value> --name <value> --provider-name <value> --resource-group <value> [--yes]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g`; `--yes`: `-y` |
+| `az aigateway model get --gateway-name <value> --name <value> --provider-name <value> --resource-group <value>` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g` |
+| `az aigateway model list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>] [--model-provider <value>] [--type {Foundry,Custom}]` | `--resource-group`: `-g`; `--model-provider`: `--provider-name` |
+| `az aigateway model show --gateway-name <value> --name <value> --provider-name <value> --resource-group <value>` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g` |
+| `az aigateway model update --gateway-name <value> --name <value> --provider-name <value> --resource-group <value> [--api-format {AnthropicMessages,OpenAIChatCompletions,ResponsesApi}] [--deployment <json-or-@file>] [--description <value>] [--display-name <value>] [--policies <json-or-@file>] [--supported-endpoints <json-or-@file>] [--replace-policies {false,true}] [--endpoints <json-or-@file>]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g`; `--endpoints`: `--endpoint` |
+
+Register a single existing Foundry deployment with `--foundry-resource-id`
+and `--deployment`. For manual registration, `--deployment-config` on
+`create` accepts structured deployment metadata; `update` uses `--deployment`.
+Use `--endpoint` or `--endpoints` for backend path mappings.
+
+**Bash**
+
+```bash
+az aigateway model create -g rg-ai --gateway-name gw-01 \
+  --foundry-resource-id "$FOUNDRY_ID" --deployment chat
+```
+
+**PowerShell**
+
+```powershell
+az aigateway model create -g rg-ai --gateway-name gw-01 `
+  --foundry-resource-id $FoundryId --deployment chat
+```
+
+## `model-alias`
+
+Publish callable names and control routing to registered models.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway model-alias create [--gateway-name <value>] [--resource-group <value>] [--name <value>] [--routing-name <value>] [--backend-models <json-or-@file>] [--description <value>] [--policies <json-or-@file>] [--replace-policies {false,true}] [--selection-order <json-or-@file>] [--session-key <value>] [--auto-model-selection-objective {Balanced,Cost,Quality,,null}] [--allowed-request-overrides <json-or-@file>] [--failures <json-or-@file>] [--max-retry-attempts <integer>] [--ids <json-or-@file>]` | `--resource-group`: `-g`; `--name`: `-n`; `--backend-models`: `--backend-model`; `--auto-model-selection-objective`: `--selection-objective`; `--allowed-request-overrides`: `--request-overrides`; `--failures`: `--failure` |
+| `az aigateway model-alias delete --gateway-name <value> --resource-group <value> --name <value> [--yes]` | `--resource-group`: `-g`; `--name`: `-n`; `--yes`: `-y` |
+| `az aigateway model-alias list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway model-alias set --gateway-name <value> --resource-group <value> --name <value> [--routing-name <value>] [--backend-models <json-or-@file>] [--description <value>] [--policies <json-or-@file>] [--replace-policies {false,true}] [--selection-order <json-or-@file>] [--session-key <value>] [--auto-model-selection-objective {Balanced,Cost,Quality,,null}] [--allowed-request-overrides <json-or-@file>] [--failures <json-or-@file>] [--max-retry-attempts <integer>]` | `--resource-group`: `-g`; `--name`: `-n`; `--backend-models`: `--backend-model`; `--auto-model-selection-objective`: `--selection-objective`; `--allowed-request-overrides`: `--request-overrides`; `--failures`: `--failure` |
+| `az aigateway model-alias show --gateway-name <value> --resource-group <value> --name <value>` | `--resource-group`: `-g`; `--name`: `-n` |
+| `az aigateway model-alias update --gateway-name <value> --resource-group <value> --name <value> [--routing-name <value>] [--backend-models <json-or-@file>] [--description <value>] [--policies <json-or-@file>] [--replace-policies {false,true}] [--selection-order <json-or-@file>] [--session-key <value>] [--auto-model-selection-objective {Balanced,Cost,Quality,,null}] [--allowed-request-overrides <json-or-@file>] [--failures <json-or-@file>] [--max-retry-attempts <integer>]` | `--resource-group`: `-g`; `--name`: `-n`; `--backend-models`: `--backend-model`; `--auto-model-selection-objective`: `--selection-objective`; `--allowed-request-overrides`: `--request-overrides`; `--failures`: `--failure` |
+
+Clients send the alias's routing name, not the backend deployment name.
+`set` creates or updates an alias. Replacing the backend list replaces the
+whole routing pool. Lower priority is preferred; weights split traffic
+within a priority tier. See [routing and failover](../skills/manage-ai-gateway/references/models-and-routing.md#alias-pool).
+
+**Bash**
+
+```bash
+az aigateway model-alias create -g rg-ai --gateway-name gw-01 -n chat-prod \
+  --routing-name chat-prod --backend-model resource-id="$MODEL_ID" priority=0 weight=100
+```
+
+**PowerShell**
+
+```powershell
+az aigateway model-alias create -g rg-ai --gateway-name gw-01 -n chat-prod `
+  --routing-name chat-prod --backend-model "resource-id=$ModelId" priority=0 weight=100
+```
+
+## `model-provider`
+
+Connect model backends and import or reconcile Foundry deployments.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway model-provider create [--gateway-name <value>] [--name <value>] [--resource-group <value>] [--description <value>] [--display-name <value>] [--kind {Custom,Foundry,GitHub,GitHubCopilot}] [--custom <json-or-@file>] [--foundry <json-or-@file>] [--authentication <json-or-@file>] [--foundry-resource-id <value>] [--import-models {false,true}] [--ids <json-or-@file>]` | `--name`: `-n`, `--provider-name`; `--resource-group`: `-g` |
+| `az aigateway model-provider delete --gateway-name <value> --name <value> --resource-group <value> [--yes]` | `--name`: `-n`, `--provider-name`; `--resource-group`: `-g`; `--yes`: `-y` |
+| `az aigateway model-provider import --gateway-name <value> [--name <value>] --resource-group <value> [--foundry-resource-id <value>]` | `--name`: `-n`, `--provider-name`; `--resource-group`: `-g` |
+| `az aigateway model-provider list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway model-provider show --gateway-name <value> --name <value> --resource-group <value>` | `--name`: `-n`, `--provider-name`; `--resource-group`: `-g` |
+| `az aigateway model-provider sync --gateway-name <value> --name <value> --resource-group <value> [--create-default-aliases {false,true}] [--dry-run {false,true}] [--yes {false,true}]` | `--name`: `-n`, `--provider-name`; `--resource-group`: `-g`; `--yes`: `-y` |
+| `az aigateway model-provider update --gateway-name <value> --name <value> --resource-group <value> [--description <value>] [--display-name <value>] [--custom <json-or-@file>] [--foundry <json-or-@file>] [--authentication <json-or-@file>]` | `--name`: `-n`, `--provider-name`; `--resource-group`: `-g` |
+
+Foundry import registers existing deployments and grants the gateway's managed
+identity **Foundry User**. It doesn't create deployments. Preview
+reconciliation with `sync --dry-run true` before applying changes.
+
+**Bash**
+
+```bash
+az aigateway model-provider import -g rg-ai --gateway-name gw-01 \
+  -n foundry-prod --foundry-resource-id "$FOUNDRY_ID"
+```
+
+**PowerShell**
+
+```powershell
+az aigateway model-provider import -g rg-ai --gateway-name gw-01 `
+  -n foundry-prod --foundry-resource-id $FoundryId
+```
+
+## `network`
+
+Manage public ingress and outbound subnet integration.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway network show --name <value> --resource-group <value>` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+| `az aigateway network update [--no-wait] --name <value> --resource-group <value> [--public-network-access {Enabled,Disabled}] [--subnet <value>] [--disable-vnet {false,true}]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g`; `--disable-vnet`: `--disable-vnet-integration` |
+| `az aigateway network wait --name <value> --resource-group <value> [--timeout <integer>] [--interval <integer>] [--deleted] [--created] [--updated] [--exists] [--custom <value>]` | `--name`: `-n`, `--gateway-name`; `--resource-group`: `-g` |
+
+The outbound subnet ID is in `backend.subnet.id`. Disabling public ingress
+doesn't create a private endpoint. See the
+[networking reference](../skills/manage-ai-gateway/references/networking.md).
+
+**Bash**
+
+```bash
+az aigateway network update -g rg-ai -n gw-01 \
+  --subnet "$SUBNET_ID"
+```
+
+**PowerShell**
+
+```powershell
+az aigateway network update -g rg-ai -n gw-01 `
+  --subnet $SubnetId
+```
+
+## `policy`
+
+Configure token, cost, request-rate, and IP filter policies on the default workspace.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway policy list [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway policy remove --gateway-name <value> --resource-group <value> [--remove-token-limit {false,true}] [--remove-cost-limit {false,true}] [--remove-rate-limit {false,true}] [--remove-ip-filter {false,true}]` | `--resource-group`: `-g` |
+| `az aigateway policy set --gateway-name <value> --resource-group <value> [--token-limit <integer>] [--token-period {minute,hour,day}] [--token-counter-key <json-or-@file>] [--cost-limit <number>] [--cost-period {hour,day,week,month,year}] [--cost-counter-key <json-or-@file>] [--cost-id <value>] [--cost-overrides <json-or-@file>] [--calls-per-period <integer>] [--rate-period {second,minute,hour,day}] [--period-seconds <integer>] [--rate-counter-key <json-or-@file>] [--ip-filter-mode {allow,deny,Allow,Deny}] [--ip-addresses <json-or-@file>]` | `--resource-group`: `-g`; `--calls-per-period`: `--rate-limit`, `--count`; `--ip-filter-mode`: `--ip-filter-action`, `--action`; `--ip-addresses`: `--cidr-ranges`, `--allowed-ips` |
+| `az aigateway policy set-cost-limit --gateway-name <value> --resource-group <value> [--amount <number>] [--period {hour,day,week,month,year}] [--counter-key <json-or-@file>] [--id <value>] [--overrides <json-or-@file>]` | `--resource-group`: `-g` |
+| `az aigateway policy set-ip-filter --gateway-name <value> --resource-group <value> --ip-filter-mode {allow,deny,Allow,Deny} --ip-addresses <json-or-@file>` | `--resource-group`: `-g`; `--ip-filter-mode`: `--ip-filter-action`, `--action`; `--ip-addresses`: `--cidr-ranges`, `--allowed-ips` |
+| `az aigateway policy set-rate-limit --gateway-name <value> --resource-group <value> [--calls-per-period <integer>] [--rate-period {second,minute,hour,day}] [--period-seconds <integer>] [--rate-counter-key <json-or-@file>]` | `--resource-group`: `-g`; `--calls-per-period`: `--rate-limit`, `--count` |
+| `az aigateway policy set-token-limit --gateway-name <value> --resource-group <value> [--token-limit <integer>] [--token-period {minute,hour,day}] [--token-counter-key <json-or-@file>]` | `--resource-group`: `-g`; `--token-counter-key`: `--counter-key` |
+
+`Identity` counts usage per caller. Cost controls use estimates and are not
+billing caps. IP filters take CIDR ranges such as `192.0.2.0/24`.
+Content-safety commands and options are unavailable in this release.
+
+**Bash**
+
+```bash
+az aigateway policy set -g rg-ai --gateway-name gw-01 \
+  --token-limit 10000 --token-period minute --token-counter-key Identity
+```
+
+**PowerShell**
+
+```powershell
+az aigateway policy set -g rg-ai --gateway-name gw-01 `
+  --token-limit 10000 --token-period minute --token-counter-key Identity
+```
+
+### Policy replacement
+
+Omit `--policies` to keep the saved policies.
 
 | Command | Effect of `--policies @file` |
 | --- | --- |
-| `model update`, `model-alias update` | Replaces the full array. Include any policies and IDs you want to keep. `--replace-policies true` makes the intent explicit but does not change the default. |
-| `mcp update` | With a nonempty array, replaces entries that match by type and ID and warns when unrelated entries are kept. Use `--replace-policies true` to replace the full array instead. |
+| `model update`, `model-alias update` | Replaces the full array. Include any policies and IDs you want to keep. `--replace-policies true` makes replacement explicit. |
+| `mcp update` | A nonempty array replaces matching entries by type and ID and keeps unrelated entries. Use `--replace-policies true` to replace the full array. |
 
-On `mcp update`, omitted settings on a matching entry are not restored. Only
-explicitly masked secrets can be recovered, and only when the endpoint origin
-has not changed. Pass `--policies '[]'` to clear all policies, or
-`--replace-policies true --policies @file` to replace the full array. Full
-replacement rejects masked secret placeholders.
+On `mcp update`, omitted settings within a matching entry are not restored.
+Use `--policies '[]'` to clear all policies. Only explicitly masked secrets
+can be recovered, and only for unchanged endpoint origins. Full replacement
+rejects masked placeholders. See [policy settings](../skills/manage-ai-gateway/references/policies.md).
 
-Content-safety policy commands and flags remain disabled in `1.0.0b37` pending
-`2026-11-01` alignment; unrecognized server-side policy entries are preserved
-unchanged during read-modify-write updates.
+## `telemetry-exporter`
 
-## MCP servers
+Manage telemetry destinations and export settings.
 
-`mcp create --url <endpoint-url>` registers a single MCP source directly, and
-`mcp create --endpoints @endpoints.json` registers a multi-source endpoint
-array; see the [quickstart](README.md#2-register-a-public-mcp-server) for a
-complete example. Use `--allow-list` and `--blocked` with namespace-prefixed
-tool names or glob patterns (`<namespace>_<toolName>`, such as `learn_*`);
-pass `--allow-list null` on `mcp update` to clear an allow-list and expose all
-tools (`"[]"` allows zero tools).
-Use `mcp source add/list/remove` to edit individual sources. Changing an MCP
-source's recipient requires replacing or removing its authentication in the
-same update, and pasted `***` placeholders are rejected. A full endpoint
-array update changes complete membership and may involve credentials.
-MCP access-state input is case-insensitive.
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway telemetry-exporter create [--gateway-name <value>] [--resource-group <value>] [--name <value>] --kind {OpenTelemetry,ApplicationInsights} [--application-insights <json-or-@file>] [--open-telemetry <json-or-@file>] [--telemetry <json-or-@file>] [--payload-capture {false,true}] [--ids <json-or-@file>]` | `--resource-group`: `-g`; `--name`: `-n`, `--telemetry-exporter-name` |
+| `az aigateway telemetry-exporter delete --gateway-name <value> --resource-group <value> --name <value> [--yes]` | `--resource-group`: `-g`; `--name`: `-n`, `--telemetry-exporter-name`; `--yes`: `-y` |
+| `az aigateway telemetry-exporter list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway telemetry-exporter show --gateway-name <value> --resource-group <value> --name <value>` | `--resource-group`: `-g`; `--name`: `-n`, `--telemetry-exporter-name` |
+| `az aigateway telemetry-exporter update --gateway-name <value> --resource-group <value> --name <value> [--kind {OpenTelemetry,ApplicationInsights}] [--application-insights <json-or-@file>] [--open-telemetry <json-or-@file>] [--telemetry <json-or-@file>] [--payload-capture {false,true}]` | `--resource-group`: `-g`; `--name`: `-n`, `--telemetry-exporter-name` |
 
-See [Policies](#policies) for MCP policy update and clearing behavior.
+Updates keep an omitted endpoint; `null` clears it. An exporter keeps its
+original kind. Review output for sensitive data before sharing it.
 
-`mcp authorize` initiates OAuth for a selected persisted backend endpoint.
-It is not the caller's gateway login and does not prove authorization
-completed. See [MCP configuration and OAuth lifecycle](../skills/manage-ai-gateway/references/mcp.md).
-Tool discovery and execution need a separately authorized runtime client,
-not just `mcp show`.
-
-## Authentication and keys
-
-Use **Microsoft Entra ID** OAuth tokens as the default runtime caller
-authentication, granting **AI Gateway Models User** or **AI Gateway Tools User**
-at the target alias, MCP server, workspace, or gateway scope. Configure
-gateway-to-backend managed identity separately, with grants on the selected
-model or tool target. An ARM management token, gateway runtime token, and
-backend token are not interchangeable.
-
-When a client workload requires API key authentication instead of Microsoft
-Entra ID, create a dedicated named key per workload with
-`az aigateway api-key create -g "$RG" --gateway-name "$GATEWAY" -n "<workload-name>"`.
-`api-key create/list/show` return metadata only; run `api-key list-secrets`
-explicitly with authorization and protected storage to retrieve generated key
-values. Client keys grant gateway-wide runtime access rather than per-asset
-roles. Rotate one primary or secondary value at a time using
-`api-key regenerate --key-type primary|secondary`, move clients, and confirm
-cutover before rotating the other.
-See [authentication, key storage, rotation, and identity commands](../skills/manage-ai-gateway/references/keys-and-identities.md).
-
-## Networking
-
-For `Microsoft.ApiManagement/aigateways`, `network show` returns
-`publicNetworkAccess`, `backend`, and `provisioningState`. Use
-`--query backend.subnet.id` for the outbound subnet rather than the legacy
-`virtualNetworkConfiguration.subnetResourceId` field.
-
-Private endpoint approval preserves the supplied description and waits for
-provisioning when needed unless `--no-wait` is supplied. Approval and rejection
-also confirm the connection state when the response omits provisioning state.
-Private endpoint connection commands manage the gateway-side connection,
-not the backing private endpoint or DNS.
-
-## Telemetry
-
-`telemetry-exporter update` keeps the endpoint if you omit it, clears it if
-you pass `null`, and does not let you change the exporter kind. Hidden URL
-components are shown as `***`.
-
-## Output and verification
-
-Use `-o json` to inspect complete metadata, `-o table` for an overview, and
-`--query ... -o tsv` to select a nonsecret field. Before sharing output or
-debug logs, check for and redact credentials, connection strings, and
-sensitive parts of URLs. Do not assume that every command masks them.
+**Bash**
 
 ```bash
-az aigateway show --subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY" \
-  --query '{id:id,state:properties.provisioningState,hostname:properties.frontend.defaultHostname}' -o json
+az aigateway telemetry-exporter show -g rg-ai \
+  --gateway-name gw-01 -n app-insights
 ```
 
-Prefix the returned `hostname` with `https://` to get the gateway runtime
-URL. If the hostname is missing, ask the gateway owner for the published
-runtime URL rather than deriving it from the gateway name.
+**PowerShell**
 
-For list commands exposing `--max-items` and `--next-token`, retain and
-follow continuation tokens before claiming an inventory is complete.
-For asynchronous operations, use the matching `wait` and a bounded timeout
-where exposed; otherwise use bounded read-back. Acceptance is not completion.
+```powershell
+az aigateway telemetry-exporter show -g rg-ai `
+  --gateway-name gw-01 -n app-insights
+```
 
-Management reads establish saved configuration, not successful inference,
-MCP tool exposure, policy enforcement, or telemetry ingestion.
-Runtime clients use the gateway URL and published alias/MCP endpoint.
-Do not bypass the gateway or switch caller identities to hide a failure.
+## `mcp source`
 
-Gateway deletion affects consumers and can retain a soft-delete record.
-Deleting a model registration does not delete its external deployment.
+Add, inspect, or remove individual sources on an MCP server.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway mcp source add --gateway-name <value> --resource-group <value> --name <value> --kind {http,mcp,openApi} --namespace <value> [--url <value>] [--transport {sse,streamableHttp}] [--required {false,true}] [--tools <json-or-@file>] [--mcp <json-or-@file>] [--open-api <json-or-@file>] [--credentials <json-or-@file>]` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name` |
+| `az aigateway mcp source list --gateway-name <value> --resource-group <value> --name <value>` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name` |
+| `az aigateway mcp source remove --gateway-name <value> --resource-group <value> --name <value> --namespace <value>` | `--resource-group`: `-g`; `--name`: `-n`, `--tool-server-name` |
+
+**Bash**
+
+```bash
+az aigateway mcp source list -g rg-ai \
+  --gateway-name gw-01 -n learn
+```
+
+**PowerShell**
+
+```powershell
+az aigateway mcp source list -g rg-ai `
+  --gateway-name gw-01 -n learn
+```
+
+## `model policy`
+
+Configure token and cost limits on a single model registration.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway model policy list [--gateway-name <value>] --name <value> --provider-name <value> [--resource-group <value>] [--gateway-id <value>]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g` |
+| `az aigateway model policy remove --gateway-name <value> --name <value> --provider-name <value> --resource-group <value> [--remove-token-limit {false,true}] [--remove-cost-limit {false,true}]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g` |
+| `az aigateway model policy set --gateway-name <value> --name <value> --provider-name <value> --resource-group <value> [--token-limit <integer>] [--token-period {minute,hour,day}] [--token-counter-key <json-or-@file>] [--cost-limit <number>] [--cost-period {hour,day,week,month,year}] [--cost-counter-key <json-or-@file>] [--cost-id <value>] [--cost-overrides <json-or-@file>]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g` |
+| `az aigateway model policy set-cost-limit --gateway-name <value> --name <value> --provider-name <value> --resource-group <value> [--amount <number>] [--period {hour,day,week,month,year}] [--counter-key <json-or-@file>] [--id <value>] [--overrides <json-or-@file>]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g` |
+| `az aigateway model policy set-token-limit --gateway-name <value> --name <value> --provider-name <value> --resource-group <value> [--token-limit <integer>] [--token-period {minute,hour,day}] [--token-counter-key <json-or-@file>]` | `--name`: `-n`, `--model-name`; `--provider-name`: `--model-provider`; `--resource-group`: `-g`; `--token-counter-key`: `--counter-key` |
+
+**Bash**
+
+```bash
+az aigateway model policy set-token-limit -g rg-ai --gateway-name gw-01 \
+  --provider-name foundry-prod -n chat --token-limit 5000 --token-period minute
+```
+
+**PowerShell**
+
+```powershell
+az aigateway model policy set-token-limit -g rg-ai --gateway-name gw-01 `
+  --provider-name foundry-prod -n chat --token-limit 5000 --token-period minute
+```
+
+## `network private-endpoint-connection`
+
+Manage the gateway side of an existing private endpoint connection.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway network private-endpoint-connection approve [--no-wait] --name <value> [--gateway-name <value>] [--resource-group <value>] [--description <value>] [--gateway-id <value>]` | `--name`: `-n`, `--connection-name`; `--resource-group`: `-g` |
+| `az aigateway network private-endpoint-connection delete [--no-wait] --name <value> [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>] [--yes]` | `--name`: `-n`, `--connection-name`; `--resource-group`: `-g`; `--yes`: `-y` |
+| `az aigateway network private-endpoint-connection list [--next-token <value>] [--max-items <value>] [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--resource-group`: `-g` |
+| `az aigateway network private-endpoint-connection reject [--no-wait] --name <value> [--gateway-name <value>] [--resource-group <value>] [--description <value>] [--gateway-id <value>]` | `--name`: `-n`, `--connection-name`; `--resource-group`: `-g` |
+| `az aigateway network private-endpoint-connection show --name <value> [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>]` | `--name`: `-n`, `--connection-name`; `--resource-group`: `-g` |
+| `az aigateway network private-endpoint-connection wait --name <value> [--gateway-name <value>] [--resource-group <value>] [--gateway-id <value>] [--timeout <integer>] [--interval <integer>] [--deleted] [--created] [--updated] [--exists] [--custom <value>]` | `--name`: `-n`, `--connection-name`; `--resource-group`: `-g` |
+
+This doesn't manage the backing private endpoint or DNS. List connections
+to get the gateway-side name before approving or rejecting one.
+
+**Bash**
+
+```bash
+az aigateway network private-endpoint-connection list -g rg-ai \
+  --gateway-name gw-01
+```
+
+**PowerShell**
+
+```powershell
+az aigateway network private-endpoint-connection list -g rg-ai `
+  --gateway-name gw-01
+```
+
+## `network private-link-resource`
+
+Look up private link group IDs and required DNS zones.
+
+| Command and options | Additional option aliases |
+| --- | --- |
+| `az aigateway network private-link-resource list [--next-token <value>] [--max-items <value>] [--gateway-id <value>] [--gateway-name <value>] [--resource-group <value>]` | `--resource-group`: `-g` |
+
+**Bash**
+
+```bash
+az aigateway network private-link-resource list -g rg-ai \
+  --gateway-name gw-01
+```
+
+**PowerShell**
+
+```powershell
+az aigateway network private-link-resource list -g rg-ai `
+  --gateway-name gw-01
+```
+
+## Deprecated aliases
+
+These aliases remain callable for compatibility. They are not counted as
+public commands; use the replacements in new scripts.
+
+| Alias | Replacement |
+| --- | --- |
+| `az aigateway api-key regenerate-primary-key` | `az aigateway api-key regenerate --key-type primary` |
+| `az aigateway api-key regenerate-secondary-key` | `az aigateway api-key regenerate --key-type secondary` |
+| `az aigateway mcp oauth` | `az aigateway mcp authorize` |
+| `az aigateway mcp oauth get-login-link` | `az aigateway mcp authorize` |
