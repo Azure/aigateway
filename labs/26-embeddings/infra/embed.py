@@ -4,7 +4,7 @@ with a refreshing Microsoft Entra token.
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
   az login

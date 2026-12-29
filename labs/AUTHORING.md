@@ -414,13 +414,16 @@ short status line with an emoji, so that readers see at a glance what happened. 
   need.
 - **Pitfalls:** no `!` in Bash echo strings, and write `"${VAR}:"` instead of `"$VAR:"` in PowerShell strings.
 - **Python packages:** install a sample's `requirements.txt` in a virtual environment, created in the same block as
-  `pip install`, because macOS has no `python` or `pip` command outside one, and Homebrew's Python refuses global
-  installs with `error: externally-managed-environment`. In Bash, run
-  `python3 -m venv .venv && source .venv/bin/activate`. In PowerShell, set `$python = $IsWindows ? "python" : "python3"`,
-  then run `& $python -m venv .venv` and `& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")`. In a
-  `title="Python"` language tab, use the Bash form with a `# PowerShell: …` comment. Follow it with a checkpoint
-  that the prompt starts with `(.venv)`, and say "in the shell where `.venv` is active" before a later section runs
-  `python`. Lab 32's **Install the SDK** is the model.
+  the install, because macOS has no `python` or `pip` command outside one, and Homebrew's Python refuses global
+  installs with `error: externally-managed-environment`. Use uv first: in Bash, run
+  `uv venv --allow-existing && source .venv/bin/activate`, then `uv pip install -r requirements.txt`. In PowerShell,
+  run `uv venv --allow-existing`, `& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")`, and
+  `uv pip install -r requirements.txt`. `--allow-existing` keeps a rerun from failing on an existing `.venv`. Right
+  after the install, give pip as the alternative in a comment: `# Without uv: python3 -m venv .venv creates the
+  environment, and pip install -r requirements.txt installs the packages` (in PowerShell, `python -m venv .venv` with
+  "python3 on macOS and Linux"). In a `title="Python"` language tab, use the Bash form with a `# PowerShell: …`
+  comment. Follow it with a checkpoint that the prompt starts with `(.venv)`, and say "in the shell where `.venv` is
+  active" before a later section runs `python`. Lab 32's **Install the SDK** is the model.
 - **Secret prompts:** read a secret with `printf "AI Gateway API key: " && read -rs AI_GATEWAY_API_KEY && echo` in Bash,
   never `read -rsp` or `read -p`, which zsh rejects with `-p: no coprocess`. In PowerShell, use
   `Read-Host -AsSecureString` and convert the value only where a command needs it.

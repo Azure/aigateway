@@ -1,8 +1,8 @@
 # Tested together on Python 3.13 (Python 3.10 or later is required).
-#   python -m venv .venv
-#   source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
+#   uv venv --allow-existing
+#   source .venv/bin/activate          # PowerShell: & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 #   uv pip install -r requirements.txt
-#   python -m pip install -r requirements.txt  # alternate
+#   Without uv: python3 -m venv .venv creates the environment, and pip install -r requirements.txt installs the packages
 # Pick only the framework you need if you prefer: each group below is independent, except the shared lines.
 
 # Shared

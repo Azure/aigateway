@@ -2671,12 +2671,36 @@ open `support-chat` and select **Policies**.
 ## Go further
 
 **Call the alias with an SDK.** Your app keeps the SDK of the API format and changes only the base URL and the
-credential. Install the sample dependencies first:
+credential. Install the sample dependencies first, in a virtual environment in the lab folder:
 
-```bash title="Bash / PowerShell"
-uv pip install -r infra/requirements.txt
-# Alternate: python -m pip install -r infra/requirements.txt
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+uv venv --allow-existing && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
+# Install the Anthropic and OpenAI SDKs and Azure Identity
+uv pip install -r infra/requirements.txt &&
+  echo "📦 The packages in infra/requirements.txt are installed"
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r infra/requirements.txt installs the packages
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+uv venv --allow-existing
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the Anthropic and OpenAI SDKs and Azure Identity
+uv pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The packages in infra/requirements.txt are installed" }
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r infra/requirements.txt installs the packages
+```
+</details> <!-- gh -->
 
 <!-- provider: anthropic -->
 <details open><summary><img src="../assets/providers/anthropic.svg" alt="" width="16" height="16"> <b>Anthropic</b></summary> <!-- gh -->

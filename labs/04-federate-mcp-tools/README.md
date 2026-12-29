@@ -1406,12 +1406,13 @@ On GitHub, open [infra/list_tools.py](infra/list_tools.py).
 
 ```bash title="Bash"
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python3 -m venv .venv && source .venv/bin/activate &&
+uv venv --allow-existing && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the MCP Python SDK, httpx, and Azure Identity
-pip install -r infra/requirements.txt &&
+uv pip install -r infra/requirements.txt &&
   echo "📦 The packages in infra/requirements.txt are installed"
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r infra/requirements.txt installs the packages
 
 # List the tools on learn through your gateway, then call learn_microsoft_docs_search
 echo "🔧 Tools on learn, and a call to learn_microsoft_docs_search:"
@@ -1422,17 +1423,15 @@ python infra/list_tools.py learn learn_microsoft_docs_search "How do I add a tok
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
-$python = $IsWindows ? "python" : "python3"
-
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-& $python -m venv .venv
+uv venv --allow-existing
 & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the MCP Python SDK, httpx, and Azure Identity
-pip install -r infra/requirements.txt
+uv pip install -r infra/requirements.txt
 if ($?) { Write-Host "📦 The packages in infra/requirements.txt are installed" }
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r infra/requirements.txt installs the packages
 
 # List the tools on learn through your gateway, then call learn_microsoft_docs_search
 Write-Host "🔧 Tools on learn, and a call to learn_microsoft_docs_search:"

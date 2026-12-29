@@ -7,7 +7,7 @@ sends the result as `Authorization: Bearer <token>`.
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   az login
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="<model-name>"

@@ -4,7 +4,7 @@ Both aliases require Models User grants for the signed-in caller.
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="gpt-5-mini"                          # the chat alias
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"   # the embeddings alias

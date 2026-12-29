@@ -1564,13 +1564,14 @@ Homebrew's Python refuses global installs with `error: externally-managed-enviro
 
 ```bash title="Python"
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
-python3 -m venv .venv && source .venv/bin/activate &&
+# PowerShell: uv venv --allow-existing; & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+uv venv --allow-existing && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Move into the samples folder, and install the OpenAI SDK for Python that requirements.txt lists
 cd infra
-pip install -r requirements.txt     # the openai and azure-identity packages
+uv pip install -r requirements.txt     # the openai and azure-identity packages
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r requirements.txt installs the packages
 echo "📦 The OpenAI SDK for Python and Azure Identity are installed"
 ```
 </details> <!-- gh -->

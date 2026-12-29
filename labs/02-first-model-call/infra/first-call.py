@@ -3,7 +3,7 @@ Chat Completions. A Microsoft Entra token provider refreshes the caller's creden
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="<model-name>"
   python first-call.py

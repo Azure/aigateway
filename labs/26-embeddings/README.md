@@ -1149,29 +1149,28 @@ command outside one, and Homebrew's Python refuses global installs with `error: 
 
 ```bash title="Bash"
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python3 -m venv .venv && source .venv/bin/activate &&
+uv venv --allow-existing && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the samples' requirements: the openai, azure-identity, and requests packages
-pip install -r infra/requirements.txt &&
+uv pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK and Azure Identity are installed"
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r infra/requirements.txt installs the packages
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
-$python = $IsWindows ? "python" : "python3"
-
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-& $python -m venv .venv
+uv venv --allow-existing
 & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the samples' requirements: the openai, azure-identity, and requests packages
-pip install -r infra/requirements.txt
+uv pip install -r infra/requirements.txt
 if ($?) { Write-Host "📦 The OpenAI SDK and Azure Identity are installed" }
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r infra/requirements.txt installs the packages
 ```
 </details> <!-- gh -->
 
@@ -1211,7 +1210,7 @@ with a refreshing Microsoft Entra token.
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
   az login
@@ -1313,7 +1312,7 @@ Both aliases require Models User grants for the signed-in caller.
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="gpt-5-mini"                          # the chat alias
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"   # the embeddings alias
@@ -1411,12 +1410,13 @@ two commands when your prompt already starts with `(.venv)`.
 
 ```bash title="Bash"
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python3 -m venv .venv && source .venv/bin/activate &&
+uv venv --allow-existing && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the packages that the app uses: openai, azure-identity, and requests
-pip install -r infra/requirements.txt &&
+uv pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK and Azure Identity are installed"
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r infra/requirements.txt installs the packages
 
 # Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
 echo "🤖 Mini RAG through the gateway:"
@@ -1427,17 +1427,15 @@ python infra/rag.py
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
-$python = $IsWindows ? "python" : "python3"
-
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-& $python -m venv .venv
+uv venv --allow-existing
 & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the packages that the app uses: openai, azure-identity, and requests
-pip install -r infra/requirements.txt
+uv pip install -r infra/requirements.txt
 if ($?) { Write-Host "📦 The OpenAI SDK and Azure Identity are installed" }
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r infra/requirements.txt installs the packages
 
 # Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
 Write-Host "🤖 Mini RAG through the gateway:"
@@ -1672,7 +1670,7 @@ token limit stop a runaway ingestion job before it uses up the embedding deploym
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_EMBEDDINGS_MODEL="text-embedding-3-small"
   az login

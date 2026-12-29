@@ -1674,13 +1674,14 @@ npm start            # runs copilot-sdk.ts on Node.js 22.18 or later
 
 ```bash title="Python"
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
-python3 -m venv .venv && source .venv/bin/activate &&
+# PowerShell: uv venv --allow-existing; & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+uv venv --allow-existing && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the samples' dependencies in the infra folder: the Copilot SDK, which brings the Copilot runtime with it
 cd infra
-pip install -r requirements.txt     # github-copilot-sdk
+uv pip install -r requirements.txt     # github-copilot-sdk
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r requirements.txt installs the packages
 echo "📦 The Copilot SDK for Python is installed"
 
 # Run the sample: the agent says which model it is, and lists the files in the folder

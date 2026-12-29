@@ -1112,8 +1112,6 @@ if ($?) { Write-Host "🤖 $($response.choices[0].message.content)" }
 
 ### Install the packages
 
-Use `uv pip install -r requirements.txt` for Python; `python -m pip install -r requirements.txt` is the alternate.
-
 Each sample uses `DefaultAzureCredential`, which uses your Azure CLI or IDE sign-in on a laptop and a managed
 identity or workload identity when the code runs in Azure. No key or secret appears in code or config.
 
@@ -1125,12 +1123,13 @@ cd infra
 echo "📂 Sample folder: infra"
 
 # Create a virtual environment for the packages, and activate it
-# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
-python3 -m venv .venv && source .venv/bin/activate
+# PowerShell: uv venv --allow-existing; & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+uv venv --allow-existing && source .venv/bin/activate
 echo "📦 The virtual environment .venv is active"
 
 # Install the OpenAI and Azure Identity packages that the sample uses
-pip install -r requirements.txt
+uv pip install -r requirements.txt
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r requirements.txt installs the packages
 echo "📦 The OpenAI and Azure Identity packages are installed"
 ```
 </details> <!-- gh -->
@@ -1143,12 +1142,13 @@ Set-Location infra
 Write-Host "📂 Sample folder: infra"
 
 # Create a virtual environment for the packages, and activate it
-python -m venv .venv
-. ./.venv/Scripts/Activate.ps1     # Windows: .venv\Scripts\activate
+uv venv --allow-existing
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 Write-Host "📦 The virtual environment .venv is active"
 
 # Install the OpenAI and Azure Identity packages that the sample uses
-pip install -r requirements.txt
+uv pip install -r requirements.txt
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r requirements.txt installs the packages
 Write-Host "📦 The OpenAI and Azure Identity packages are installed"
 ```
 </details> <!-- gh -->
@@ -1277,7 +1277,7 @@ sends the result as `Authorization: Bearer <token>`.
 
 Usage:
   uv pip install -r requirements.txt
-  # Alternate: python -m pip install -r requirements.txt
+  # Without uv: python -m pip install -r requirements.txt
   az login
   export AI_GATEWAY_URL="<gateway-url>"
   export AI_GATEWAY_MODEL="<model-name>"
