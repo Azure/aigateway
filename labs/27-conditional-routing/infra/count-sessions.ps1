@@ -1,7 +1,7 @@
 # Sends a few chat requests per session to one alias, each with a session-id header, and prints the backend model
 # that served each request, so you can see whether every session stays on one backend model.
 # Usage: ./infra/count-sessions.ps1 [-Alias chat] [-Count 4] [-Sessions alpha, bravo, none] [-SessionHeader session-id]
-# The session name "none" sends no session header. Needs $env:AI_GATEWAY_URL and $env:AI_GATEWAY_API_KEY, and PowerShell 7 or later.
+# Sign in with az login; this script acquires a delegated token.
 param(
   [string]$Alias = 'chat',
   [int]$Count = 4,
@@ -11,7 +11,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a gateway runtime API key' }
+function Get-GatewayToken {
+  $token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+  if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not acquire a delegated gateway token.' }
+  $token
+}
 
 $url = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions"
 $body = @{
@@ -23,7 +27,7 @@ $body = @{
 Write-Host "Sending $Count requests per session with `"model`": `"$Alias`" and a $SessionHeader header"
 Write-Host ('{0,-9} {1}' -f 'Session', 'Backend model of each request')
 foreach ($s in $Sessions) {
-  $headers = @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" }
+  $headers = @{ Authorization = "Bearer $(Get-GatewayToken)" }
   if ($s -ne 'none') { $headers[$SessionHeader] = $s }
   $served = for ($i = 1; $i -le $Count; $i++) {
     $r = Invoke-WebRequest -Uri $url -Method Post -Headers $headers `

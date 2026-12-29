@@ -1,7 +1,6 @@
 // Lab 02 with azd: "azd up" creates the resource group rg-<environment name> with lab 01's gateway and this lab's
 // Foundry account and gpt-5-mini deployment, then publishes the deployment through the gateway: the Foundry User
-// role, the model provider, the backend model, the alias, and the app-first-call key.
-// The runtime API key is never an output.
+// role, the model provider, the backend model, and the alias. Callers use Microsoft Entra ID and alias-scoped RBAC.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -48,7 +47,7 @@ module foundry 'foundry.bicep' = {
   }
 }
 
-// The Foundry User role for the gateway, then the provider, the backend model, the alias, and the key.
+// The Foundry User role for the gateway, then the provider, the backend model, and the alias.
 module publish 'publish-model.bicep' = {
   name: 'aigw-publish-model'
   scope: rg
@@ -67,5 +66,4 @@ output AI_GATEWAY_URL string = gateway.outputs.gatewayUrl
 output AI_GATEWAY_PROVIDER string = publish.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = publish.outputs.modelName
 output AI_GATEWAY_MODEL string = publish.outputs.aliasName
-output AI_GATEWAY_API_KEY_NAME string = publish.outputs.apiKeyName
 output FOUNDRY_ACCOUNT_NAME string = foundry.outputs.accountName

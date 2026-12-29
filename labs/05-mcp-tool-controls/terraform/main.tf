@@ -1,6 +1,5 @@
 # Lab 05 with Terraform: creates the resource group rg-<environment_name>, a gateway with lab 01's module, then the
-# learn MCP server with its tool controls and request rate limit, and the runtime API key app-first-call
-# (controlled-tool-server.tf). The runtime API key is never an output.
+# learn MCP server with its tool controls and request rate limit (controlled-tool-server.tf).
 data "azapi_client_config" "current" {}
 
 locals {

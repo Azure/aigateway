@@ -1,12 +1,9 @@
-# Sends chat completions through AI Gateway as two kinds of caller: a runtime API key and your Microsoft Entra
-# identity. Telemetry then has an API key ID for the first batch and token claims (tid, oid, appid or azp) for the
-# second, so you can attribute both in a chargeback report.
-#
-# The Entra calls need the AI Gateway Models User role (or AI Gateway User) on the gateway or the model.
+# Sends chat completions as the authenticated Microsoft Entra principal.
+# Requires AI Gateway Models User on the called alias.
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = "<delegated-token>"      # refresh before expiry; never commit
 #   az login
 #   ./send-attributed-traffic.ps1 -Model <model-name> [-Requests 5]
 param(
@@ -15,12 +12,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a Microsoft Entra token for https://ai.gateway.azure.com/Data.All' }
 
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions"
 $runId = "lab14-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
-$token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
-if (-not $token) { throw 'Could not get a Microsoft Entra token. Run az login first.' }
 $body = @{
   model    = $Model
   messages = @(@{ role = 'user'; content = 'In one sentence, what is a chargeback report?' })
@@ -34,8 +29,7 @@ function Send-Chat([string]$Caller, [hashtable]$AuthHeader, [string]$Correlation
 }
 
 $results = foreach ($i in 1..$Requests) {
-  Send-Chat 'key' @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } "$runId-key-$i"
-  Send-Chat 'entra' @{ Authorization = "Bearer $token" } "$runId-entra-$i"
+  Send-Chat 'entra' @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } "$runId-entra-$i"
   Start-Sleep -Seconds 1
 }
 $results | Format-Table -AutoSize

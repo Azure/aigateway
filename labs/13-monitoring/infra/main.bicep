@@ -1,7 +1,7 @@
 // Lab 13 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then the Application Insights destination for the gateway's telemetry.
+// model and default alias, then the Application Insights destination for the gateway's telemetry.
 // azure.yaml then connects the gateway to it over OpenTelemetry, once Azure has created the OTLP endpoints. The
-// runtime API key is never an output.
+// caller authenticates with Microsoft Entra ID and is authorized on the model alias.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -22,7 +22,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway and a Foundry model behind the default alias. Callers use Microsoft Entra ID.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -31,6 +31,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 

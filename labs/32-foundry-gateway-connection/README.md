@@ -11,7 +11,7 @@ illustration: diagrams/foundry-connection.svg
 tags: [Microsoft Foundry, Foundry projects, gateway connection, hub and spoke, playground, Foundry Agent Service, prompt agents, managed identity, Responses API, token limits, Python, Terraform]
 objectives:
   - Explain the hub-and-spoke model, where Foundry projects consume models from a shared gateway
-  - Give a Foundry project's managed identity the AI Gateway Models User role on the gateway
+  - Give a Foundry project's managed identity the AI Gateway Models User role on one gateway alias
   - Add a gateway connection to a Foundry project in the Foundry portal, with the Azure CLI, with Bicep and azd, or with Terraform
   - Call the gateway's models from the Foundry playground, a Foundry agent, curl, PowerShell, and the Python SDK
   - Cap a project's tokens with a gateway policy and read the 429 that Foundry returns
@@ -34,7 +34,7 @@ prereqs:
 **You'll learn to**
 
 - Explain the hub-and-spoke model, where Foundry projects consume models from a shared gateway
-- Give a Foundry project's managed identity the AI Gateway Models User role on the gateway
+- Give a Foundry project's managed identity the AI Gateway Models User role on one gateway alias
 - Add a gateway connection to a Foundry project in the Foundry portal, with the Azure CLI, with Bicep and azd, or with Terraform
 - Call the gateway's models from the Foundry playground, a Foundry agent, curl, PowerShell, and the Python SDK
 - Cap a project's tokens with a gateway policy and read the 429 that Foundry returns
@@ -178,7 +178,7 @@ Two identities need a role, and neither gets a key:
 
 | Identity | Role | Scope | Why |
 |---|---|---|---|
-| The project's managed identity | **AI Gateway Models User** | The gateway's default workspace, **All assets** | Foundry calls the gateway as the project. The Foundry portal doesn't assign this role: the platform team does, in the AI Gateway portal |
+| The project's managed identity | **AI Gateway Models User** | The model alias that the project uses | Foundry calls the gateway as the project. The Foundry portal doesn't assign this role: the platform team does, in the AI Gateway portal |
 | You, or your app's identity | **Foundry User** | The app team's Foundry resource | To use the project's playground and agents, and to call the project from code |
 
 | Caller | How it names the model |
@@ -284,13 +284,13 @@ then **Access** › **Entra ID** › **Add role assignment**:
 1. On **Select identities**, open the **Managed identities** tab. Filter **Resource type** to
    **Microsoft Foundry project**, search for `app-team`, check `<Foundry resource>/app-team`, and select **Next**.
 2. On **Choose access**, select **Invoke gateway assets only**, then **Next**.
-3. On **Choose scope**, select **All models**, then **Next**.
+3. On **Choose scope**, select **Specific assets**, select only the model alias that this project uses, then **Next**.
 4. On **Review**, select **Assign**.
 
-![The Add role assignments wizard on the Select identities step, with the Managed identities tab filtered to Microsoft Foundry projects and the app-team project checked](../assets/screens/foundry-conn-01-gateway-role.webp "The project's managed identity gets AI Gateway Models User on all assets.")
+![The Add role assignments wizard on the Select identities step, with the Managed identities tab filtered to Microsoft Foundry projects and the app-team project checked](../assets/screens/foundry-conn-01-gateway-role.webp "The project's managed identity gets AI Gateway Models User on the project's model alias.")
 
 > **Checkpoint**
-> **Access** › **Entra ID** lists the project with the **AI Gateway Models User** role on **All assets**. The role
+> **Access** › **Entra ID** lists the project with the **AI Gateway Models User** role on the selected alias. The role
 > reaches the runtime within about a minute.
 
 ### Open the gateway in Foundry
@@ -420,15 +420,14 @@ if ($?) { Write-Host "🔐 You have the Foundry User role on $APP_FOUNDRY" }
 
 ### Give the project access to the gateway's models
 
-Assign **AI Gateway Models User** to the project's managed identity on the gateway's default workspace, which holds
-all its assets:
+Assign **AI Gateway Models User** to the project's managed identity only on the model alias that the project calls:
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Give the project's identity the AI Gateway Models User role on the gateway's default workspace
+# Give the project's identity the AI Gateway Models User role on one gateway alias's default workspace
 az role assignment create --assignee-object-id "$PROJECT_PRINCIPAL_ID" --assignee-principal-type ServicePrincipal \
-  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" --scope "$GATEWAY_ID/workspaces/default" -o none &&
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" -o none &&
   echo "🔐 Project $PROJECT can call the gateway's models"
 ```
 </details> <!-- gh -->
@@ -436,9 +435,9 @@ az role assignment create --assignee-object-id "$PROJECT_PRINCIPAL_ID" --assigne
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Give the project's identity the AI Gateway Models User role on the gateway's default workspace
+# Give the project's identity the AI Gateway Models User role on one gateway alias's default workspace
 az role assignment create --assignee-object-id $PROJECT_PRINCIPAL_ID --assignee-principal-type ServicePrincipal `
-  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" --scope "$GATEWAY_ID/workspaces/default" -o none
+  --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" -o none
 if ($?) { Write-Host "🔐 Project $PROJECT can call the gateway's models" }
 ```
 </details> <!-- gh -->
@@ -606,7 +605,7 @@ works on its own.
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/main.bicep`](infra/main.bicep)
 
-<details><summary>Show all 81 lines</summary>
+<details><summary>Show all 82 lines</summary>
 
 ```bicep
 // Lab 32 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
@@ -646,7 +645,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -655,6 +654,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -703,13 +703,13 @@ silences its warning:
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`infra/foundry-project.bicep`](infra/foundry-project.bicep)
 
-<details><summary>Show all 165 lines</summary>
+<details><summary>Show all 166 lines</summary>
 
 ```bicep
 // The app team's side of the hub and spoke: a Foundry resource and project, each with a system-assigned managed
 // identity, and the project's connection to an AI Gateway, the same connection that Add consuming project creates on
-// the gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User on all of the gateway's
-// assets, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
+// the gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User only on its model
+// alias, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
 // Foundry resource. Foundry shows the connected model as <connection name>/<alias>.
 targetScope = 'resourceGroup'
 
@@ -840,7 +840,7 @@ resource connection 'Microsoft.CognitiveServices/accounts/projects/connections@2
   }
 }
 
-// 4. AI Gateway Models User for the project's identity on all of the gateway's assets (lab 11's module).
+// 4. AI Gateway Models User for the project's identity on its alias (lab 11's module).
 module gatewayRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
   name: 'aigw-project-models-user'
   scope: resourceGroup(gatewayResourceGroup)
@@ -849,7 +849,8 @@ module gatewayRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
     principalId: project.identity.principalId
     principalType: 'ServicePrincipal'
     role: 'models'
-    scope: 'workspace'
+    scope: 'alias'
+    scopeName: aliasName
   }
 }
 
@@ -1021,7 +1022,7 @@ The configuration's settings are Terraform variables, with the defaults in `terr
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
 📄 [`terraform/main.tf`](terraform/main.tf)
 
-<details><summary>Show all 29 lines</summary>
+<details><summary>Show all 30 lines</summary>
 
 ```tf
 # Lab 32 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
@@ -1041,9 +1042,10 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and no runtime key.
 module "base" {
-  source = "../../quickstart/terraform/resources"
+  source         = "../../quickstart/terraform/resources"
+  create_api_key = false
 
   subscription_id     = data.azapi_client_config.current.subscription_id
   resource_group_name = azurerm_resource_group.rg.name
@@ -1072,8 +1074,8 @@ module "base" {
 ```tf
 # The app team's side of the hub and spoke: a Foundry resource and project, each with a system-assigned managed
 # identity, and the project's connection to the gateway, the same connection that Add consuming project creates on the
-# gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User on all of the gateway's
-# assets, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
+# gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User only on its model
+# alias, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
 # Foundry resource. Foundry shows the connected model as <connection name>/<alias>.
 locals {
   app_account_name     = "aigw${local.suffix}-apps"
@@ -1162,10 +1164,10 @@ resource "azapi_resource" "connection" {
   }
 }
 
-# 4. AI Gateway Models User for the project's identity on all of the gateway's assets: its default workspace.
+# 4. AI Gateway Models User for the project's identity on its model alias.
 resource "azurerm_role_assignment" "models_user" {
-  name                             = uuidv5("url", "${module.base.workspace_id}/${azurerm_cognitive_account_project.project.id}/${local.models_user_role_id}")
-  scope                            = module.base.workspace_id
+  name                             = uuidv5("url", "${module.base.workspace_id}/aliases/${module.base.alias_name}/${azurerm_cognitive_account_project.project.id}/${local.models_user_role_id}")
+  scope                            = "${module.base.workspace_id}/aliases/${module.base.alias_name}"
   role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${local.models_user_role_id}"
   principal_id                     = azurerm_cognitive_account_project.project.identity[0].principal_id
   principal_type                   = "ServicePrincipal"
@@ -1444,29 +1446,28 @@ or `pip` command outside one, and Homebrew's Python refuses global installs with
 
 ```bash title="Bash"
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python3 -m venv .venv && source .venv/bin/activate &&
+uv venv --allow-existing && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the sample's requirements: the Foundry projects SDK, Azure Identity, and OpenAI
-pip install -r infra/requirements.txt &&
+uv pip install -r infra/requirements.txt &&
   echo "📦 The Foundry projects SDK is installed"
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r infra/requirements.txt installs the packages
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
-$python = $IsWindows ? "python" : "python3"
-
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-& $python -m venv .venv
+uv venv --allow-existing
 & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the sample's requirements: the Foundry projects SDK, Azure Identity, and OpenAI
-pip install -r infra/requirements.txt
+uv pip install -r infra/requirements.txt
 if ($?) { Write-Host "📦 The Foundry projects SDK is installed" }
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r infra/requirements.txt installs the packages
 ```
 </details> <!-- gh -->
 
@@ -1773,7 +1774,7 @@ link to Azure OpenAI quotas, but the limit is the gateway's policy, not a Foundr
 
 ```bash title="Bash"
 # List the roles of the project's identity on the gateway's default workspace
-az role assignment list --assignee "$PROJECT_PRINCIPAL_ID" --scope "$GATEWAY_ID/workspaces/default" \
+az role assignment list --assignee "$PROJECT_PRINCIPAL_ID" --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" \
   --query "[].{role: roleDefinitionName, scope: scope}" -o json
 ```
 </details> <!-- gh -->
@@ -1782,7 +1783,7 @@ az role assignment list --assignee "$PROJECT_PRINCIPAL_ID" --scope "$GATEWAY_ID/
 
 ```powershell title="PowerShell"
 # List the roles of the project's identity on the gateway's default workspace
-az role assignment list --assignee $PROJECT_PRINCIPAL_ID --scope "$GATEWAY_ID/workspaces/default" `
+az role assignment list --assignee $PROJECT_PRINCIPAL_ID --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" `
   --query "[].{role: roleDefinitionName, scope: scope}" -o json
 ```
 </details> <!-- gh -->
@@ -1793,7 +1794,7 @@ Expected output (your names differ):
 [
   {
     "role": "AI Gateway Models User",
-    "scope": "/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab32t/providers/Microsoft.ApiManagement/aigateways/aigw-guximp/workspaces/default"
+    "scope": "/subscriptions/<subscription-id>/resourceGroups/rg-aigw-lab32t/providers/Microsoft.ApiManagement/aigateways/aigw-guximp/workspaces/default/aliases/gpt-5-mini"
   }
 ]
 ```
@@ -1912,7 +1913,7 @@ Expected output of the Python burst (your values differ):
 <!-- /steps -->
 
 > **Checkpoint**
-> The project's identity holds **AI Gateway Models User** on the gateway's default workspace, Chat Completions gets
+> The project's identity holds **AI Gateway Models User** on its model alias, Chat Completions gets
 > `DeploymentNotFound`, and the token limit returns `rate_limit_exceeded` with the gateway's
 > `Token limit is exceeded` message.
 
@@ -1934,8 +1935,9 @@ Expected output of the Python burst (your values differ):
   ![The project's Connections in Project details, with the gateway connection, its category ApiManagement, and Project Managed Identity authentication](../assets/screens/foundry-conn-11-project-connections.webp "Project details lists the connection, which holds no key.")
 
 - **Use an API key where managed identity isn't an option.** The wizard's **Authentication** step also offers
-  **API key**: paste a gateway key from **Access** › **API keys**, as in
-  [Publish a Foundry model and make your first call](../02-first-model-call/README.md). Foundry stores the key in the
+  **API key**. A gateway **Owner** must first enable key-based access and acknowledge the risks, as in
+  [lab 10](../10-api-keys/README.md#key-based-access-prerequisite). Then paste a gateway key from **Access** ›
+  **API keys**. Foundry stores the key in the
   connection, and every caller of the project shares it.
 - **Make the gateway the only path.** Assign Azure Policy on the spoke projects to block direct model deployments,
   and let only the gateway's managed identity call the backend models, as in
@@ -2021,7 +2023,7 @@ az aigateway model policy remove --ids "$MODEL_ID" --remove-token-limit true -o 
 
 # Remove the project's role on the gateway
 az role assignment delete --assignee "$PROJECT_PRINCIPAL_ID" --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" \
-  --scope "$GATEWAY_ID/workspaces/default" &&
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL" &&
   echo "🚮 Removed project $PROJECT's role on the gateway"
 ```
 </details> <!-- gh -->
@@ -2035,7 +2037,7 @@ if ($?) { Write-Host "🚦 Removed the token limit from $AI_GATEWAY_MODEL" }
 
 # Remove the project's role on the gateway
 az role assignment delete --assignee $PROJECT_PRINCIPAL_ID --role "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" `
-  --scope "$GATEWAY_ID/workspaces/default"
+  --scope "$GATEWAY_ID/workspaces/default/aliases/$AI_GATEWAY_MODEL"
 if ($?) { Write-Host "🚮 Removed project $PROJECT's role on the gateway" }
 ```
 </details> <!-- gh -->

@@ -1,7 +1,7 @@
 # Lab 02 with Terraform: creates the resource group rg-<environment_name> with lab 01's gateway and this lab's
 # Foundry account and gpt-5-mini deployment (foundry.tf), then publishes the deployment through the gateway: the
-# Foundry User role (foundry-user-role.tf), the model provider, the backend model, the alias, and the
-# app-first-call key (publish-model.tf). The runtime API key is never an output.
+# Foundry User role (foundry-user-role.tf), the model provider, the backend model, and the alias
+# (publish-model.tf). Callers use Microsoft Entra ID and alias-scoped RBAC.
 data "azapi_client_config" "current" {}
 
 locals {

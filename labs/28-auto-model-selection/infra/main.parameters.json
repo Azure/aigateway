@@ -9,16 +9,22 @@
       "value": "${AZURE_LOCATION}"
     },
     "largeModelName": {
-      "value": "${LARGE_MODEL=gpt-5.5}"
+      "value": "${LARGE_MODEL=gpt-6-sol}"
     },
     "largeModelVersion": {
-      "value": "${LARGE_MODEL_VERSION=2026-04-24}"
+      "value": "${LARGE_MODEL_VERSION=2026-09-22}"
     },
     "objective": {
       "value": "${AUTO_OBJECTIVE=Balanced}"
     },
     "allowedRequestOverrides": {
       "value": "${AUTO_ALLOWED_OVERRIDES=[]}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

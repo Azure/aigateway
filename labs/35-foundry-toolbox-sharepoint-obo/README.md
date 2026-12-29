@@ -3590,13 +3590,14 @@ cd agent &&
   echo "📂 Agent folder: $(pwd)"
 
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python3 -m venv .venv
+uv venv --allow-existing
 source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the pinned packages for the OpenAI client, the Azure Identity library, and python-dotenv
-pip install -r requirements.txt &&
+uv pip install -r requirements.txt &&
   echo "📦 The packages in requirements.txt are installed"
+# Without uv: python3 -m venv .venv creates the environment, and pip install -r requirements.txt installs the packages
 ```
 </details> <!-- gh -->
 
@@ -3607,17 +3608,15 @@ pip install -r requirements.txt &&
 cd agent
 if ($?) { Write-Host "📂 Agent folder: $(Get-Location)" }
 
-# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
-$python = $IsWindows ? "python" : "python3"
-
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-& $python -m venv .venv
+uv venv --allow-existing
 & (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the pinned packages for the OpenAI client, the Azure Identity library, and python-dotenv
-pip install -r requirements.txt
+uv pip install -r requirements.txt
 if ($?) { Write-Host "📦 The packages in requirements.txt are installed" }
+# Without uv: python -m venv .venv creates the environment (python3 on macOS and Linux), and pip install -r requirements.txt installs the packages
 ```
 </details> <!-- gh -->
 

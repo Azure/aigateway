@@ -1,5 +1,5 @@
 # Lab 14 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then lab 13's Application Insights destination and OpenTelemetry exporter with
+# default alias, and Microsoft Entra runtime access, then lab 13's Application Insights destination and OpenTelemetry exporter with
 # the token claims to export, and lab 11's role so that you can call the model with your Microsoft Entra token. The
 # runtime API key is never an output.
 data "azapi_client_config" "current" {}
@@ -29,7 +29,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and no runtime key.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -40,6 +40,7 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
 }
 
 # Lab 13's module: the destination, the role on its Data Collection Rule, and the exporter with the claims above.
@@ -56,10 +57,10 @@ module "telemetry" {
   claim_attributes     = local.claim_attributes
 }
 
-# Lab 11's role assignment: AI Gateway Models User on the gateway, for the Entra calls.
+# Lab 11's role assignment: AI Gateway Models User on the called alias.
 resource "azurerm_role_assignment" "models_user" {
   name                             = uuidv5("url", "${module.base.gateway_id}/${local.principal_id}/${local.models_user_role_id}")
-  scope                            = module.base.gateway_id
+  scope                            = "${module.base.workspace_id}/aliases/${module.base.alias_name}"
   role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${local.models_user_role_id}"
   principal_id                     = local.principal_id
   principal_type                   = var.principal_type

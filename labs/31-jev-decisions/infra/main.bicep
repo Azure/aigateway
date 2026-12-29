@@ -1,6 +1,6 @@
 // Lab 31 with azd: "azd up" creates the resource group rg-<environment name> and a gateway with lab 01's template,
 // then publishes TypeSafe's Jev decision model with jev-decisions.bicep: a Custom provider, the jev-latest model, the
-// ticket-triage alias with a request rate limit, and the app-ticket-triage key. No Foundry account is needed. The
+// ticket-triage alias with a request rate limit and alias-scoped caller RBAC. No Foundry account is needed. The
 // TypeSafe key comes from JEV_API_KEY in the azd environment and is never an output.
 targetScope = 'subscription'
 
@@ -24,6 +24,13 @@ param jevModel string = 'jev-latest'
 @minValue(0)
 param decisionsPerMinute int = 5
 
+@description('Object ID of the runtime caller.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -44,11 +51,13 @@ module gateway '../../01-provision-gateway/infra/gateway.bicep' = {
   }
 }
 
-// This lab's template: the TypeSafe provider, the Jev model, the ticket-triage alias, and the runtime key.
+// This lab's template: the TypeSafe provider, the Jev model, and the ticket-triage alias with caller RBAC.
 module jev 'jev-decisions.bicep' = {
   name: 'aigw-jev-decisions'
   scope: rg
   params: {
+    principalType: principalType
+    principalId: principalId
     gatewayName: gateway.outputs.gatewayName
     jevApiKey: jevApiKey
     modelName: jevModel
@@ -63,6 +72,5 @@ output AI_GATEWAY_URL string = gateway.outputs.gatewayUrl
 output AI_GATEWAY_PROVIDER string = jev.outputs.providerName
 output AI_GATEWAY_BACKEND_MODEL string = jev.outputs.modelName
 output AI_GATEWAY_MODEL string = jev.outputs.aliasName
-output AI_GATEWAY_API_KEY_NAME string = jev.outputs.apiKeyName
 output JEV_SDK_BASE_URL string = jev.outputs.sdkBaseUrl
 output JEV_DECISIONS_URL string = jev.outputs.decisionsUrl

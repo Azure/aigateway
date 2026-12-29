@@ -1,11 +1,12 @@
 // Calls a model through AI Gateway with HttpClient: once with the Responses API and once with
-// Chat Completions. The runtime key goes in the Authorization header as a bearer token.
+// Chat Completions. Microsoft Entra ID authenticates the caller; Azure RBAC authorizes the alias.
 //
 // Usage:
 //   export AI_GATEWAY_URL="<gateway-url>"
 //   export AI_GATEWAY_MODEL="<model-name>"
-//   export AI_GATEWAY_API_KEY="..."      // never commit this value
 //   dotnet run
+using Azure.Core;
+using Azure.Identity;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -20,9 +21,17 @@ var gatewayUrl = Required("AI_GATEWAY_URL").TrimEnd('/');
 var model = Required("AI_GATEWAY_MODEL");
 
 using var http = new HttpClient { BaseAddress = new Uri($"{gatewayUrl}/default/models/openai/v1/") };
-http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Required("AI_GATEWAY_API_KEY"));
+var credential = new DefaultAzureCredential();
+var tokenContext = new TokenRequestContext(new[] { "https://ai.gateway.azure.com/.default" });
+
+async Task AuthorizeAsync()
+{
+    var token = await credential.GetTokenAsync(tokenContext);
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+}
 
 // Responses API: the text is in output[] items of type "message", in content parts of type "output_text".
+await AuthorizeAsync();
 using (var reply = await http.PostAsJsonAsync("responses", new
 {
     model,
@@ -46,6 +55,7 @@ using (var reply = await http.PostAsJsonAsync("responses", new
 }
 
 // Chat Completions
+await AuthorizeAsync();
 using (var reply = await http.PostAsJsonAsync("chat/completions", new
 {
     model,

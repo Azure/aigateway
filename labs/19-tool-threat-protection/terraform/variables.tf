@@ -32,3 +32,13 @@ variable "principal_id" {
     error_message = "The principal ID must be empty or a user's object ID (a GUID)."
   }
 }
+
+variable "principal_type" {
+  description = "Runtime caller type: User, Group, or ServicePrincipal."
+  type        = string
+  default     = "User"
+  validation {
+    condition     = contains(["User", "Group", "ServicePrincipal"], var.principal_type)
+    error_message = "Use User, Group, or ServicePrincipal."
+  }
+}

@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
-# Lab 14: "azd up" creates the quick start's gateway, model, and runtime API key, lab 13's Application Insights
+# Lab 14: "azd up" creates the quick start's gateway, model, and alias-scoped runtime role, lab 13's Application Insights
 # destination and OpenTelemetry exporter with the token claims to export, and lab 11's role for your Entra calls.
 # The lab clones the repo's main branch from GitHub and runs azd up in this folder.
 name: aigw-lab14

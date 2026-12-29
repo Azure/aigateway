@@ -1,7 +1,6 @@
 // Declares the learn MCP server of lab 04 with an agent hooks policy: before each tool call and after each tool
 // result, the gateway sends the call to the decision service and follows its allow or deny decision. The gateway signs
-// in to the decision service with its system-assigned managed identity. The template also creates a runtime API key,
-// which is never an output.
+// in to the decision service with its system-assigned managed identity. Inbound callers use server-scoped RBAC.
 // A deployment sends a PUT, which replaces the whole MCP server, so keep this template as its only source of truth.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
@@ -20,8 +19,12 @@ param hookAudience string
 @allowed([ 'failClosed', 'failOpen' ])
 param hookMode string = 'failClosed'
 
-@description('Runtime API key to create for the test calls.')
-param apiKeyName string = 'app-first-call'
+@description('Object ID of the runtime caller.')
+param principalId string
+
+@description('Type of the runtime caller.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
 
 #disable-next-line BCP081
 resource gateway 'Microsoft.ApiManagement/aigateways@2026-11-01' existing = {
@@ -73,12 +76,13 @@ resource toolServer 'Microsoft.ApiManagement/aigateways/workspaces/toolServers@2
   }
 }
 
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: apiKeyName
+resource caller 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: toolServer
+  name: guid(toolServer.id, principalId, 'dce03f8d-857f-4e40-a90d-67770fa6ecd2')
   properties: {
-    displayName: apiKeyName
+    principalId: principalId
+    principalType: principalType
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'dce03f8d-857f-4e40-a90d-67770fa6ecd2')
   }
 }
 

@@ -1,7 +1,7 @@
 // Declares the learn MCP server of lab 04 with an optional Agent 365 tool threat protection policy, which has Microsoft
 // Defender and Microsoft Purview evaluate each tool request (preInvocation), each tool result (postInvocation), or
 // both. It assigns AI Gateway Tools User on the server to a user, so that user can call tools with a delegated token,
-// and creates a runtime API key. The key is never an output.
+// with no runtime API key.
 // A deployment sends a PUT, which replaces the whole MCP server, so keep this template as its only source of truth.
 
 @description('Name of the existing AI Gateway (Microsoft.ApiManagement/aigateways).')
@@ -19,8 +19,9 @@ param postInvocation bool = true
 @description('Object ID of the user who gets AI Gateway Tools User on the MCP server. Empty skips the role assignment.')
 param principalId string = ''
 
-@description('Runtime API key to create for the key-only test call.')
-param apiKeyName string = 'app-first-call'
+@description('Type of the runtime caller.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
 
 // AI Gateway Tools User: call the tools of an MCP server with a Microsoft Entra ID token.
 var toolsUserRoleId = 'dce03f8d-857f-4e40-a90d-67770fa6ecd2'
@@ -73,17 +74,8 @@ resource toolsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!e
   scope: toolServer
   properties: {
     principalId: principalId
-    principalType: 'User'
+    principalType: principalType
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', toolsUserRoleId)
-  }
-}
-
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: apiKeyName
-  properties: {
-    displayName: apiKeyName
   }
 }
 

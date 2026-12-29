@@ -22,6 +22,9 @@
     },
     "tokensPerMinute": {
       "value": "${BYOK_TOKENS_PER_MINUTE=100000}"
+    },
+    "createApiKey": {
+      "value": "${CREATE_API_KEY=false}"
     }
   }
 }

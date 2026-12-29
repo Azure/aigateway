@@ -32,33 +32,10 @@ variable "period" {
   }
 }
 
-variable "default_key_name" {
-  description = "Runtime API key that gets the default budget."
-  type        = string
-  default     = "app-dev"
-}
-
-variable "override_key_name" {
-  description = "Runtime API key that gets its own budget."
-  type        = string
-  default     = "support-bot"
-}
-
-variable "override_amount" {
-  description = "Budget for the override key, in US dollars."
-  type        = number
-  default     = 50
-
-  validation {
-    condition     = var.override_amount > 0
-    error_message = "The override budget must be greater than 0."
-  }
-}
-
 variable "entra_object_id" {
-  description = "Object ID of the Microsoft Entra user or service principal that gets its own budget. Leave it unset for the identity that runs Terraform; an empty string adds no Entra override."
+  description = "Object ID of the Microsoft Entra user or service principal that gets its own budget. An empty string adds no override, so the signed-in identity starts on the default budget."
   type        = string
-  default     = null
+  default     = ""
 }
 
 variable "entra_amount" {

@@ -5,7 +5,7 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "<runtime key>"           # Access > API keys; never paste it into a file
+# Sign in with az login; this script acquires a delegated token.
 #   ./call-tool.ps1 <tool-name> '<arguments as JSON>' [server-name]
 #
 # Example:
@@ -17,13 +17,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+function Get-GatewayToken {
+  $token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+  if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not acquire a delegated gateway token.' }
+  $token
+}
 try { $toolArguments = $Arguments | ConvertFrom-Json -AsHashtable } catch { throw 'The arguments must be a JSON object.' }
 if ($toolArguments -isnot [hashtable]) { throw 'The arguments must be a JSON object.' }
 
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/toolservers/$Server/mcp"
 $headers = @{
-  Authorization = "Bearer $env:AI_GATEWAY_API_KEY"
+  Authorization = "Bearer $(Get-GatewayToken)"
   Accept        = 'application/json, text/event-stream'
 }
 
@@ -33,6 +37,7 @@ function Get-Body($Response) {
 
 # Sends one JSON-RPC message and returns the raw HTTP response. Stops when the status isn't 2xx.
 function Send-Mcp([hashtable]$Message, [string]$Step) {
+  $headers.Authorization = "Bearer $(Get-GatewayToken)"
   $r = Invoke-WebRequest -Method Post -Uri $uri -Headers $headers -ContentType 'application/json' `
     -Body ($Message | ConvertTo-Json -Depth 20 -Compress) -TimeoutSec 120 -SkipHttpErrorCheck
   if ($r.StatusCode -lt 200 -or $r.StatusCode -gt 299) {

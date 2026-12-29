@@ -1,5 +1,5 @@
 // Lab 10 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then a runtime API key for each caller. Key values are never outputs.
+// model, default alias, and the app-first-call named key, then a runtime API key for each caller. Key values are never outputs.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -27,7 +27,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call named key after Owner enablement.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -36,6 +36,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: true
   }
 }
 

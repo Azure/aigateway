@@ -48,21 +48,5 @@ resource "azurerm_role_assignment" "tools_user" {
   scope              = azapi_resource.tool_server.id
   role_definition_id = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${local.tools_user_role_id}"
   principal_id       = local.principal_id
-  principal_type     = "User"
-}
-
-# A runtime API key for the key-only test call. Read its value with az aigateway api-key list-secrets; it's never an
-# output, so it stays out of the Terraform state.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "app-first-call"
-    }
-  }
-
-  schema_validation_enabled = false
+  principal_type     = var.principal_type
 }

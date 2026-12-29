@@ -158,7 +158,7 @@ Now verify from a terminal.
 
 40
 00:02:23.269 --> 00:02:27.589
-Read the host name from the resource, then call a model route without a key.
+Read the host name from the resource, then call a model route without a credential.
 
 41
 00:02:27.589 --> 00:02:30.229

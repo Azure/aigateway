@@ -1,8 +1,8 @@
 """An OpenAI Agents SDK agent whose model and MCP tool calls both go through AI Gateway.
 
 The agent uses the Responses model class with an AsyncOpenAI client pointed at the gateway's
-OpenAI-compatible endpoint, and an MCP server connection to the gateway's MCP endpoint. The client sends the runtime
-key as its API key, and the MCP connection sends it as a bearer token.
+OpenAI-compatible endpoint, and an MCP server connection to the gateway's MCP endpoint. Both use refreshing
+Microsoft Entra credentials, scoped to the alias and MCP server respectively.
 
 Usage:
     cp .env.example .env      # then fill in the values
@@ -17,6 +17,7 @@ from agents import Agent, OpenAIResponsesModel, Runner, set_tracing_disabled
 from agents.mcp import MCPServerStreamableHttp
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
+from gateway_auth import GatewayAuth, async_token_provider
 
 INSTRUCTIONS = (
     "You answer questions about Microsoft technologies. Use the Microsoft Learn tools to find current "
@@ -25,18 +26,18 @@ INSTRUCTIONS = (
 QUESTION = "What is Azure AI Gateway? Answer in three bullet points."
 
 
-def settings() -> tuple[str, str, str, str]:
+def settings() -> tuple[str, str, str]:
     load_dotenv()
-    missing = [name for name in ("AI_GATEWAY_URL", "AI_GATEWAY_MODEL", "AI_GATEWAY_API_KEY") if not os.environ.get(name)]
+    missing = [name for name in ("AI_GATEWAY_URL", "AI_GATEWAY_MODEL") if not os.environ.get(name)]
     if missing:
         sys.exit(f"Set {', '.join(missing)} in .env or your shell. See .env.example.")
     gateway_url = os.environ["AI_GATEWAY_URL"].rstrip("/")
     server = os.environ.get("AI_GATEWAY_MCP_SERVER", "learn")
-    return gateway_url, os.environ["AI_GATEWAY_MODEL"], os.environ["AI_GATEWAY_API_KEY"], server
+    return gateway_url, os.environ["AI_GATEWAY_MODEL"], server
 
 
 async def main() -> None:
-    gateway_url, model, api_key, server = settings()
+    gateway_url, model, server = settings()
     question = " ".join(sys.argv[1:]) or QUESTION
 
     # The SDK exports its own traces to OpenAI by default. AI Gateway already records every model and tool call.
@@ -44,14 +45,14 @@ async def main() -> None:
 
     client = AsyncOpenAI(
         base_url=f"{gateway_url}/default/models/openai/v1",
-        api_key=api_key,
+        api_key=async_token_provider,
     )
 
     async with MCPServerStreamableHttp(
         name="gateway-tools",
         params={
             "url": f"{gateway_url}/default/toolservers/{server}/mcp",
-            "headers": {"Authorization": f"Bearer {api_key}"},
+            "auth": GatewayAuth(),
             "timeout": 60,
         },
         cache_tools_list=True,

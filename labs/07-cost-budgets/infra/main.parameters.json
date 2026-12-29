@@ -14,14 +14,17 @@
     "period": {
       "value": "${COST_LIMIT_PERIOD=day}"
     },
-    "overrideAmount": {
-      "value": "${COST_LIMIT_OVERRIDE_AMOUNT=50}"
-    },
     "entraObjectId": {
-      "value": "${AZURE_PRINCIPAL_ID}"
+      "value": "${COST_LIMIT_ENTRA_OBJECT_ID=}"
     },
     "entraAmount": {
       "value": "${COST_LIMIT_ENTRA_AMOUNT=20}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

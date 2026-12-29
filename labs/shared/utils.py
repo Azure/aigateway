@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import requests
@@ -51,6 +52,7 @@ COGNITIVE_API = "2025-04-01-preview"    # Microsoft.CognitiveServices (Foundry)
 RESOURCES_API = "2021-04-01"            # resource groups, resource providers, and deployments
 ROLES_API = "2022-04-01"                # Microsoft.Authorization/roleAssignments
 AIGW_SCOPE = "https://ai.gateway.azure.com/.default"      # Microsoft Entra token scope for gateway callers
+AIGW_DELEGATED_SCOPE = "https://ai.gateway.azure.com/Data.All"
 AIGW_APP_ID = "18550318-e177-4205-a743-6816d6fcdc3f"      # the aud claim of a gateway token: AI Gateway's app ID
 
 RESOURCE_KINDS = {   # ARM collection -> the name that clean-up messages use
@@ -81,6 +83,30 @@ def az(*args: str, check: bool = True):
         errors = [line for line in result.stderr.splitlines() if line.strip() and not any(n in line for n in _NOISE)]
         raise RuntimeError(f"az {' '.join(args[:3])} failed:\n" + "\n".join(errors))
     return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+_runtime_tokens: dict[str, tuple[str, float]] = {}
+
+
+def runtime_token(scope: str = AIGW_DELEGATED_SCOPE) -> str:
+    """Return a cached delegated gateway token for your `az login` identity, refreshed 5 minutes before expiry.
+
+    Uses `az account get-access-token --scope`. AzureCliCredential turns Data.All into `--resource`, which asks
+    for the wrong token, so delegated callers use this instead. Needs no gateway or ARM access. Never print it.
+    """
+    cached = _runtime_tokens.get(scope)
+    if cached is None or cached[1] - time.time() < 300:
+        result = az("account", "get-access-token", "--scope", scope)
+        expires = result.get("expires_on")
+        if expires is None:
+            expires = time.mktime(time.strptime(result["expiresOn"][:19], "%Y-%m-%d %H:%M:%S"))
+        cached = _runtime_tokens[scope] = (result["accessToken"], float(expires))
+    return cached[0]
+
+
+def runtime_token_provider(scope: str = AIGW_DELEGATED_SCOPE) -> Callable[[], str]:
+    """Return a callable for SDKs that accept a token provider, such as OpenAI's `api_key` or `azure_ad_token_provider`."""
+    return lambda: runtime_token(scope)
 
 
 def _lab_title() -> str | None:
@@ -248,7 +274,7 @@ class Lab:
 
     # Bicep deployments -----------------------------------------------------------------------------------------
 
-    def deploy(self, template: str, resource_group: str | None = None, timeout_minutes: int = 30, **parameters):
+    def deploy(self, template: str | Path, resource_group: str | None = None, timeout_minutes: int = 30, **parameters):
         """Deploy a Bicep file with `az deployment group create` and return its outputs as a dict.
 
         Pass the template's parameters as keyword arguments. A card updates in place while Azure Resource Manager
@@ -330,6 +356,45 @@ class Lab:
         return lines or ["❌ See the deployment in the Azure portal for details."]
 
     # Gateway helpers ---------------------------------------------------------------------------------------------
+
+    def runtime_token(self) -> str:
+        """Return a refreshing delegated gateway token for the notebook's Azure CLI identity."""
+        return runtime_token()
+
+    def authorize(self, *, alias: str | None = None, server: str | None = None) -> tuple[str, bool]:
+        """Grant the notebook identity invocation on one asset. Return (assignment ID, created)."""
+        if (alias is None) == (server is None):
+            raise ValueError("Specify exactly one model alias or MCP server.")
+        name = alias if alias is not None else server
+        if not name or any(character in name for character in "/?#"):
+            raise ValueError("Use one asset name, not a URL or resource ID.")
+        kind, scope, role = (
+            ("aliases", "alias", "models") if alias is not None else ("toolServers", "mcp", "tools")
+        )
+        role_id = ("a6b68e3d-a1f0-4c60-8678-237c050cf4ea" if alias is not None
+                   else "dce03f8d-857f-4e40-a90d-67770fa6ecd2")
+        asset_id = f"{self.workspace_id}/{kind}/{name}"
+        if self.arm("GET", asset_id) is None:
+            raise RuntimeError(f"Publish {kind}/{name} before granting runtime access.")
+        principal_id, principal_type, _ = self.signed_in_identity()
+        assignments = self.arm(
+            "GET", f"{asset_id}/providers/Microsoft.Authorization/roleAssignments",
+            api_version=ROLES_API, params={"$filter": f"principalId eq '{principal_id}'"},
+        )
+        if assignments is None:
+            raise RuntimeError(f"Could not read runtime role assignments for {kind}/{name}.")
+        for assignment in assignments["value"]:
+            properties = assignment["properties"]
+            if (properties["scope"].lower() == asset_id.lower()
+                    and properties["principalId"].lower() == principal_id.lower()
+                    and properties["roleDefinitionId"].split("/")[-1].lower() == role_id):
+                return assignment["id"], False
+        outputs = self.deploy(
+            Path(__file__).resolve().parents[1] / "11-entra-rbac/infra/role-assignment.bicep",
+            gatewayName=self.gateway_name, principalId=principal_id, principalType=principal_type,
+            role=role, scope=scope, scopeName=name,
+        )
+        return outputs["roleAssignmentId"], True
 
     def api_key(self, name: str):
         """Return (value, created) for a runtime API key, creating the key if it's missing."""
@@ -422,9 +487,10 @@ def parse_mcp(response: requests.Response) -> dict:
     return response.json() if response.content else {}
 
 
-def mcp_session(url: str, key: str):
+def mcp_session(url: str, credential: str | Callable[[], str]):
     """Run initialize and notifications/initialized. Return the headers for later requests and the server info."""
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    token = credential() if callable(credential) else credential
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     init = requests.post(url, headers=headers, timeout=60, json={
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -434,12 +500,19 @@ def mcp_session(url: str, key: str):
     headers["MCP-Protocol-Version"] = result["protocolVersion"]
     if init.headers.get("mcp-session-id"):
         headers["Mcp-Session-Id"] = init.headers["mcp-session-id"]
-    requests.post(url, headers=headers, timeout=60, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    if callable(credential):
+        headers["Authorization"] = f"Bearer {credential()}"
+    notification = requests.post(url, headers=headers, timeout=60,
+                                 json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    notification.raise_for_status()
     return headers, result
 
 
-def mcp_request(url: str, headers: dict, method: str, params: dict | None = None, id: int = 2) -> dict:
+def mcp_request(url: str, headers: dict, method: str, params: dict | None = None, id: int = 2,
+                token_provider: Callable[[], str] | None = None) -> dict:
     """Send one JSON-RPC request in an MCP session and return the response message."""
+    if token_provider is not None:
+        headers = {**headers, "Authorization": f"Bearer {token_provider()}"}
     response = requests.post(url, headers=headers, timeout=120,
                              json={"jsonrpc": "2.0", "id": id, "method": method, "params": params or {}})
     response.raise_for_status()

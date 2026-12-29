@@ -16,6 +16,12 @@
     },
     "decisionsPerMinute": {
       "value": "${DECISIONS_PER_MINUTE=5}"
+    },
+    "principalId": {
+      "value": "${AZURE_PRINCIPAL_ID}"
+    },
+    "principalType": {
+      "value": "${AZURE_PRINCIPAL_TYPE=User}"
     }
   }
 }

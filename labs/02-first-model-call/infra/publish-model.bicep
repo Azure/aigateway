@@ -1,7 +1,7 @@
 // Publishes one Microsoft Foundry model deployment through an existing AI Gateway:
 // grants the gateway's managed identity the Foundry User role on the account, creates a Foundry model
 // provider that authenticates with that identity, registers the deployment as a backend model, publishes a
-// callable alias for it, and creates a runtime API key for the first app.
+// callable alias for it. Named-key creation is an explicit option for dedicated key-client exercises.
 // Mirrors the Foundry provider and model registration in infra/ai-gateway/main.bicep of the reference sample.
 // The lab's main.bicep calls it with azd, and other labs call it as a module. You can also deploy it on its own
 // to a gateway you already have with "az deployment group create".
@@ -30,6 +30,9 @@ param apiKeyName string = 'app-first-call'
 
 @description('Display name of the runtime API key.')
 param apiKeyDisplayName string = 'First call app key'
+
+@description('Create a named key only after a gateway Owner enables key-based access. Does not enable key-based access.')
+param createApiKey bool = false
 
 @description('Tokens per minute that each caller identity can use on this model.')
 @minValue(1)
@@ -137,7 +140,7 @@ resource alias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01
 }
 
 #disable-next-line BCP081
-resource runtimeApiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
+resource runtimeApiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = if (createApiKey) {
   parent: aiGateway
   name: apiKeyName
   properties: {
@@ -148,7 +151,7 @@ resource runtimeApiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' =
 output providerName string = foundryProvider.name
 output modelName string = model.name
 output aliasName string = alias.name
-output apiKeyName string = runtimeApiKey.name
+output apiKeyName string = createApiKey ? runtimeApiKey!.name : ''
 output gatewayUrl string = 'https://${aiGateway.properties.frontend.defaultHostname}'
 output modelEndpoint string = 'https://${aiGateway.properties.frontend.defaultHostname}/default/models/openai/v1'
 output foundryUserRoleAssignmentName string = foundryUserRole.outputs.roleAssignmentName

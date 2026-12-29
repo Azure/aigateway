@@ -6,7 +6,7 @@
 #                          user   = AI Gateway User        (models and tools)
 #                          models = AI Gateway Models User (models only)
 #                          tools  = AI Gateway Tools User  (tools only)
-#   scope                workspace (default: all assets, the default workspace) | gateway | alias:<alias-name>
+#   scope                alias:$AI_GATEWAY_MODEL (default); workspace (scope-inheritance exercise only) | gateway | alias:<alias-name>
 #                        | mcp:<mcp-server-name>
 #   principal-object-id  defaults to the signed-in user
 #   principal-type       User (default) | Group | ServicePrincipal
@@ -19,7 +19,7 @@ set -euo pipefail
 : "${GATEWAY:?Set GATEWAY to the gateway name}"
 
 ROLE="${1:?Usage: ./assign-roles.sh <user|models|tools> [workspace|gateway|alias:<name>|mcp:<name>] [principal-object-id] [principal-type]}"
-TARGET="${2:-workspace}"
+TARGET="${2:-alias:${AI_GATEWAY_MODEL:?Set AI_GATEWAY_MODEL or pass an explicit scope}}"
 PRINCIPAL_ID="${3:-}"
 PRINCIPAL_TYPE="${4:-User}"
 

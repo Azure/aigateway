@@ -52,16 +52,12 @@ resource "azapi_resource" "tool_server" {
 }
 
 # A runtime API key for the test calls. Read its value with az aigateway api-key list-secrets.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "app-first-call"
-  parent_id = module.gateway.gateway_id
 
-  body = {
-    properties = {
-      displayName = "app-first-call"
-    }
-  }
-
-  schema_validation_enabled = false
+resource "azurerm_role_assignment" "runtime_caller" {
+  name                             = uuidv5("url", "${azapi_resource.tool_server.id}/${coalesce(var.principal_id, data.azapi_client_config.current.object_id)}/dce03f8d-857f-4e40-a90d-67770fa6ecd2")
+  scope                            = azapi_resource.tool_server.id
+  role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/dce03f8d-857f-4e40-a90d-67770fa6ecd2"
+  principal_id                     = coalesce(var.principal_id, data.azapi_client_config.current.object_id)
+  principal_type                   = var.principal_type
+  skip_service_principal_aad_check = var.principal_type == "ServicePrincipal"
 }

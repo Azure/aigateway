@@ -5,7 +5,7 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   export AI_GATEWAY_TOKEN="<delegated-token>"      # refresh before expiry; never commit
 #   ./test-content-safety.sh <model-name> ["your own benign prompt"]
 #
 # Requires curl and jq.
@@ -14,7 +14,7 @@ set -euo pipefail
 MODEL="${1:?Pass the callable model alias as the first argument}"
 CUSTOM_PROMPT="${2:-}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+: "${AI_GATEWAY_TOKEN:?Set AI_GATEWAY_TOKEN to a Microsoft Entra token for https://ai.gateway.azure.com/Data.All}"
 command -v jq >/dev/null || { echo "This script needs jq." >&2; exit 1; }
 
 URL="${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions"
@@ -25,7 +25,7 @@ send() {
   body="$(jq -cn --arg model "$MODEL" --arg prompt "$2" \
     '{model:$model,max_completion_tokens:200,reasoning_effort:"none",messages:[{role:"user",content:$prompt}]}')"
   response="$(curl -sS --max-time 120 -w $'\n%{http_code}' "$URL" \
-    -H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json" -d "$body")"
+    -H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json" -d "$body")"
   status="${response##*$'\n'}"
   response="${response%$'\n'*}"
   if [ "$status" = "200" ]; then

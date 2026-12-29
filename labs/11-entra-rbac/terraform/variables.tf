@@ -46,7 +46,7 @@ variable "role" {
 variable "role_scope" {
   description = "Where to grant the role: all assets (workspace, the default workspace), the whole gateway, or only the default alias."
   type        = string
-  default     = "workspace"
+  default     = "alias"
 
   validation {
     condition     = contains(["workspace", "gateway", "alias"], var.role_scope)

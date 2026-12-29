@@ -4,7 +4,7 @@
 #
 # Usage (PowerShell 7.4 or later):
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+# Sign in with az login; this script acquires a delegated token.
 #   ./stream-burst.ps1 -Model <model-name> [-Requests 8] [-Usage]
 param(
   [Parameter(Mandatory = $true)][string]$Model,
@@ -13,7 +13,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+function Get-GatewayToken {
+  $token = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+  if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not acquire a delegated gateway token.' }
+  $token
+}
 
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions"
 # Each request asks for about 200 output tokens, the same prompt as lab 06.
@@ -30,7 +34,7 @@ $json = $body | ConvertTo-Json -Depth 5
 1..$Requests | ForEach-Object {
   # The script reads each body in full, so Invoke-WebRequest is enough here.
   $r = Invoke-WebRequest -Method Post -Uri $uri -Body $json -ContentType 'application/json' `
-    -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -SkipHttpErrorCheck
+    -Headers @{ Authorization = "Bearer $(Get-GatewayToken)" } -SkipHttpErrorCheck
   $content = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { $r.Content }
   if ($r.StatusCode -eq 200) {
     $chunks = @($content -split "`n" | Where-Object { $_.StartsWith('data: {') } | ForEach-Object { $_.Substring(6) | ConvertFrom-Json })

@@ -1,5 +1,5 @@
 # Lab 10 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then one runtime API key for each caller in api_key_names (api-keys.tf). Key
+# default alias, and the app-first-call named key, then one runtime API key for each caller in api_key_names (api-keys.tf). Key
 # values are never outputs: read them with az aigateway api-key list-secrets.
 data "azapi_client_config" "current" {}
 
@@ -14,7 +14,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call named key after Owner enablement.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -25,4 +25,5 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = true
 }

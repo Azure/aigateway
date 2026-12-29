@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
 # Post-deployment smoke test for the enterprise reference gateway. It proves the two runtime paths work end to end:
-#   1. Model: a chat completion through the alias with an app's runtime API key (gateway -> managed identity -> Foundry).
+# Runtime callers use Microsoft Entra ID with asset-scoped roles.
 #   2. Tools: the MCP handshake and tools/list on the federated Microsoft Learn MCP server.
-# It reads the gateway host name and the key with the aigateway CLI extension, and it never prints the key.
-# In GitHub Actions the key is also masked in the log.
+# Runtime callers use Microsoft Entra ID with asset-scoped roles.
+# Runtime callers use Microsoft Entra ID with asset-scoped roles.
 #
 # Usage:
 #   export RG="<gateway-resource-group>" GATEWAY="<gateway-name>"
-#   ./smoke-test.sh [alias] [api-key-name] [mcp-server]
-#   ./smoke-test.sh chat web-chat learn
+#   ./smoke-test.sh [alias] [mcp-server]
+#   ./smoke-test.sh chat learn
 #
 # Exits 0 when both checks pass, 1 otherwise. Requires Azure CLI with the aigateway extension, curl, and jq.
 set -euo pipefail
 
 ALIAS="${1:-chat}"
-KEY_NAME="${2:-web-chat}"
-SERVER="${3:-learn}"
+SERVER="${2:-learn}"
 : "${RG:?Set RG to the gateway resource group}"
 : "${GATEWAY:?Set GATEWAY to the gateway name}"
 command -v jq >/dev/null || { echo "This script needs jq." >&2; exit 1; }
@@ -25,10 +24,15 @@ az extension show --name aigateway -o none 2>/dev/null \
 GATEWAY_HOST="$(az aigateway show -g "$RG" -n "$GATEWAY" --query properties.frontend.defaultHostname -o tsv)"
 if [ -z "$GATEWAY_HOST" ]; then echo "Couldn't read the host name of gateway '$GATEWAY'." >&2; exit 1; fi
 GATEWAY_URL="https://$GATEWAY_HOST"
-API_KEY="$(az aigateway api-key list-secrets -g "$RG" --gateway-name "$GATEWAY" -n "$KEY_NAME" \
-  --query primaryKey -o tsv)"
-if [ -z "$API_KEY" ]; then echo "Couldn't read the secret of API key '$KEY_NAME'." >&2; exit 1; fi
-if [ "${GITHUB_ACTIONS:-}" = "true" ]; then echo "::add-mask::$API_KEY"; fi
+gateway_token() {
+  local scope token account_type
+  account_type="$(az account show --query user.type -o tsv)"
+  scope="https://ai.gateway.azure.com/Data.All"
+  if [ "$account_type" = "servicePrincipal" ]; then scope="https://ai.gateway.azure.com/.default"; fi
+  token="$(az account get-access-token --scope "$scope" --query accessToken -o tsv)" || return
+  [ -n "$token" ] || { echo "Azure CLI returned no gateway token." >&2; return 1; }
+  printf '%s' "$token"
+}
 
 echo "Gateway: $GATEWAY_URL"
 
@@ -38,8 +42,9 @@ CHAT_BODY="$(jq -cn --arg model "$ALIAS" \
   '{model: $model, messages: [{role: "user", content: "Reply with exactly one word: ok"}], max_completion_tokens: 128}')"
 STATUS="" BODY=""
 for attempt in $(seq 1 15); do
+  TOKEN="$(gateway_token)"
   RAW="$(curl -sS --max-time 60 -w $'\n%{http_code}' -X POST "$CHAT_URL" \
-    -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" --data "$CHAT_BODY" || true)"
+    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data "$CHAT_BODY" || true)"
   STATUS="${RAW##*$'\n'}"
   BODY="${RAW%$'\n'*}"
   case "$STATUS" in 2??) break ;; esac
@@ -62,13 +67,15 @@ esac
 
 # 2. MCP route: initialize -> notifications/initialized -> tools/list (Streamable HTTP).
 ENDPOINT="${GATEWAY_URL%/}/default/toolservers/${SERVER}/mcp"
-HEADERS=(-H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
+HEADERS=(-H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
 SESSION_ID=""
 
 # post <json>: sends one JSON-RPC message and sets STATUS, BODY, and SESSION_ID (when returned).
 post() {
   local raw head sid
-  raw="$(curl -sS --max-time 60 -D - "$ENDPOINT" "${HEADERS[@]}" --data "$1" | tr -d '\r')"
+  local token
+  token="$(gateway_token)"
+  raw="$(curl -sS --max-time 60 -D - "$ENDPOINT" -H "Authorization: Bearer $token" "${HEADERS[@]}" --data "$1" | tr -d '\r')"
   if [[ "$raw" == *$'\n\n'* ]]; then head="${raw%%$'\n\n'*}"; BODY="${raw#*$'\n\n'}"; else head="$raw"; BODY=""; fi
   STATUS="$(printf '%s\n' "$head" | awk 'toupper($1) ~ /^HTTP/ {code=$2} END {print code}')"
   sid="$(printf '%s\n' "$head" | awk -F': ' 'tolower($1)=="mcp-session-id" {print $2}')"
@@ -116,4 +123,8 @@ if [ "$COUNT" -lt 1 ]; then echo "Tools  : FAILED, tools/list returned no tools"
 echo "Tools  : HTTP $STATUS, $COUNT tools on $SERVER"
 printf '%s' "$LIST" | jq -r '.result.tools[].name | "         " + .'
 
+DENIED="$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' "$CHAT_URL" \
+  -H "Content-Type: application/json" --data "$CHAT_BODY")"
+if [ "$DENIED" != 401 ]; then echo "Unauthenticated call: expected 401, got $DENIED." >&2; exit 1; fi
+echo "Unauthenticated call: denied with HTTP 401."
 echo "Smoke test passed."

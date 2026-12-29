@@ -1,7 +1,7 @@
 // The app team's side of the hub and spoke: a Foundry resource and project, each with a system-assigned managed
 // identity, and the project's connection to an AI Gateway, the same connection that Add consuming project creates on
-// the gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User on all of the gateway's
-// assets, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
+// the gateway's page in the Foundry portal. The project's identity gets AI Gateway Models User only on its model
+// alias, so the gateway accepts the project's calls, and the identity that uses the project gets Foundry User on the
 // Foundry resource. Foundry shows the connected model as <connection name>/<alias>.
 targetScope = 'resourceGroup'
 
@@ -132,7 +132,7 @@ resource connection 'Microsoft.CognitiveServices/accounts/projects/connections@2
   }
 }
 
-// 4. AI Gateway Models User for the project's identity on all of the gateway's assets (lab 11's module).
+// 4. AI Gateway Models User for the project's identity on its alias (lab 11's module).
 module gatewayRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
   name: 'aigw-project-models-user'
   scope: resourceGroup(gatewayResourceGroup)
@@ -141,7 +141,8 @@ module gatewayRole '../../11-entra-rbac/infra/role-assignment.bicep' = {
     principalId: project.identity.principalId
     principalType: 'ServicePrincipal'
     role: 'models'
-    scope: 'workspace'
+    scope: 'alias'
+    scopeName: aliasName
   }
 }
 

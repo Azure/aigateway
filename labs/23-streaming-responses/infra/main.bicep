@@ -1,6 +1,6 @@
 // Lab 23 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// account, gpt-5-mini alias, and app-first-call key, then reuses lab 06's limited-alias.bicep to publish the
-// gpt-5-mini-stream alias with a limit of 1,000 tokens per minute for each caller. The key value is never an output.
+// account, gpt-5-mini alias, and asset-scoped caller access, then reuses lab 06's limited-alias.bicep to publish the
+// gpt-5-mini-stream alias with a limit of 1,000 tokens per minute for each caller. No runtime key is created.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -12,6 +12,13 @@ param environmentName string
 @metadata({ azd: { type: 'location' } })
 param location string
 
+@description('Object ID of the caller authorized on this lab\'s model aliases.')
+param principalId string
+
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+@description('Principal type of the runtime caller.')
+param principalType string = 'User'
+
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
 
@@ -21,7 +28,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and a key.
+// The quick start's template: a gateway, a Foundry account with gpt-5-mini, the gpt-5-mini alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -30,6 +37,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 
@@ -47,6 +55,33 @@ module streamAlias '../../06-token-limits/infra/limited-alias.bicep' = {
     counterKey: [
       'identity'
     ]
+  }
+}
+
+
+module runtimeCaller0 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-0'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: base.outputs.aliasName
+  }
+}
+
+module runtimeCaller1 '../../11-entra-rbac/infra/role-assignment.bicep' = {
+  name: 'runtime-caller-1'
+  scope: rg
+  params: {
+    gatewayName: base.outputs.gatewayName
+    principalId: principalId
+    principalType: principalType
+    role: 'models'
+    scope: 'alias'
+    scopeName: streamAlias.outputs.aliasName
   }
 }
 

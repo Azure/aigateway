@@ -1,8 +1,7 @@
 // Publishes TypeSafe's Jev decision model on an existing gateway: a Custom model provider that calls the TypeSafe API
 // with your TypeSafe key, the jev-latest model with the System One endpoint, the ticket-triage alias with a request
-// rate limit for each caller, and a runtime API key for the triage app. The TypeSafe key is a secure parameter: the
-// gateway stores it and never returns it, and it's never an output. Read the runtime key with
-// az aigateway api-key list-secrets.
+// rate limit for each caller and alias-scoped Entra authorization. The TypeSafe key is a secure parameter:
+// the gateway stores it and never returns it, and it is never an output.
 targetScope = 'resourceGroup'
 
 @description('Name of an existing AI Gateway in this resource group.')
@@ -28,8 +27,12 @@ param aliasName string = 'ticket-triage'
 @minValue(0)
 param requestsPerMinute int = 5
 
-@description('Name of the runtime API key for the triage app.')
-param apiKeyName string = 'app-ticket-triage'
+@description('Object ID of the triage caller.')
+param principalId string = ''
+
+@description('Type of the triage caller.')
+@allowed([ 'User', 'Group', 'ServicePrincipal' ])
+param principalType string = 'User'
 
 #disable-next-line BCP081
 resource gateway 'Microsoft.ApiManagement/aigateways@2026-11-01' existing = {
@@ -112,19 +115,18 @@ resource alias 'Microsoft.ApiManagement/aigateways/workspaces/aliases@2026-11-01
   }
 }
 
-// 4. A runtime API key for the triage app. Its value is never an output.
-#disable-next-line BCP081
-resource apiKey 'Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01' = {
-  parent: gateway
-  name: apiKeyName
+resource caller 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(principalId)) {
+  scope: alias
+  name: guid(alias.id, principalId, 'a6b68e3d-a1f0-4c60-8678-237c050cf4ea')
   properties: {
-    displayName: apiKeyName
+    principalId: principalId
+    principalType: principalType
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a6b68e3d-a1f0-4c60-8678-237c050cf4ea')
   }
 }
 
 output providerName string = provider.name
 output modelName string = model.name
 output aliasName string = alias.name
-output apiKeyName string = apiKey.name
 output sdkBaseUrl string = 'https://${gateway.properties.frontend.defaultHostname}/default/models/typesafe'
 output decisionsUrl string = 'https://${gateway.properties.frontend.defaultHostname}/default/models/typesafe/v1/systemone'

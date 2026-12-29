@@ -5,7 +5,7 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # never commit this value
+#   export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"      # never commit this value
 #   ./trigger-request-rate.sh [server-name] [tools/list requests]
 #
 # Set AI_GATEWAY_MCP_ENDPOINT to use a full MCP endpoint URL instead of building it from AI_GATEWAY_URL.
@@ -14,14 +14,14 @@ set -euo pipefail
 
 SERVER="${1:-learn}"
 REQUESTS="${2:-8}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+: "${AI_GATEWAY_TOKEN:?Set AI_GATEWAY_TOKEN to a delegated Entra token for https://ai.gateway.azure.com/Data.All}"
 if [ -z "${AI_GATEWAY_MCP_ENDPOINT:-}" ]; then
   : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
   AI_GATEWAY_MCP_ENDPOINT="${AI_GATEWAY_URL%/}/default/toolservers/${SERVER}/mcp"
 fi
 command -v jq >/dev/null || { echo "This script needs jq." >&2; exit 1; }
 
-HEADERS=(-H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json"
+HEADERS=(-H "Authorization: Bearer $AI_GATEWAY_TOKEN" -H "Content-Type: application/json"
   -H "Accept: application/json, text/event-stream")
 COUNT=0 STATUS="" BODY="" SESSION_ID=""
 

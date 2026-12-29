@@ -6,7 +6,7 @@
 # - the deployment as a model, with the llm-token-limit policy as a per-caller tokenLimit
 # - an alias with the model's name, so apps keep sending "model": "gpt-5-mini" (decision use-model-names)
 # - the learn-mcp MCP API as a federated MCP server with the namespace learn-mcp
-# - one runtime key for the ticket-app subscription (decision gateway-key-per-consumer)
+# - caller roles scoped to the model alias and the learn-mcp server
 # What stays out, as decided: the image generation and embeddings operations stay on APIM (split), the
 # x-caller-app header has no equivalent (accept), and telemetry uses the gateway's built-in metrics
 # (gateway-metrics-only).
@@ -137,17 +137,15 @@ resource "azapi_resource" "tool_server" {
   schema_validation_enabled = false
 }
 
-# One key for each APIM subscription. Key values never carry over: the gateway generates new ones.
-resource "azapi_resource" "api_key" {
-  type      = "Microsoft.ApiManagement/aigateways/apiKeys@2026-11-01"
-  name      = "ticket-app"
-  parent_id = module.gateway.gateway_id
-
-  body = {
-    properties = {
-      displayName = "Ticket app"
-    }
+resource "azurerm_role_assignment" "runtime_caller" {
+  for_each = {
+    model = { scope = azapi_resource.alias.id, role = "a6b68e3d-a1f0-4c60-8678-237c050cf4ea" }
+    tools = { scope = azapi_resource.tool_server.id, role = "dce03f8d-857f-4e40-a90d-67770fa6ecd2" }
   }
-
-  schema_validation_enabled = false
+  name                             = uuidv5("url", "${each.value.scope}/${coalesce(var.principal_id, data.azapi_client_config.current.object_id)}/${each.value.role}")
+  scope                            = each.value.scope
+  role_definition_id               = "/subscriptions/${data.azapi_client_config.current.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${each.value.role}"
+  principal_id                     = coalesce(var.principal_id, data.azapi_client_config.current.object_id)
+  principal_type                   = var.principal_type
+  skip_service_principal_aad_check = var.principal_type == "ServicePrincipal"
 }

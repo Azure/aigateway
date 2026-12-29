@@ -13,13 +13,13 @@ variable "location" {
 variable "large_model_name" {
   description = "Higher-quality model to deploy in Foundry. It must be a model that Model Router supports."
   type        = string
-  default     = "gpt-5.5"
+  default     = "gpt-6-sol"
 }
 
 variable "large_model_version" {
   description = "Version of the higher-quality model."
   type        = string
-  default     = "2026-04-24"
+  default     = "2026-09-22"
 }
 
 variable "objective" {

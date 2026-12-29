@@ -54,3 +54,9 @@ variable "tokens_per_minute" {
     error_message = "The token limit must be a whole number of at least 1000."
   }
 }
+
+variable "create_api_key" {
+  description = "Create the dedicated client key only after a gateway Owner enables key-based access."
+  type        = bool
+  default     = false
+}

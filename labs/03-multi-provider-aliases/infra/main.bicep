@@ -1,7 +1,7 @@
 // Lab 03 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then a custom model provider with two models behind three aliases. The
-// defaults add Anthropic; set the PROVIDER_* values in the azd environment for another provider. The provider key
-// comes from PROVIDER_API_KEY in the azd environment and is never an output.
+// model and default alias, then a custom model provider with two models behind three aliases. The defaults add
+// Anthropic; set the PROVIDER_* values in the azd environment for another provider. The provider key comes from
+// PROVIDER_API_KEY in the azd environment and is never an output.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -62,7 +62,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway and a Foundry model behind the default alias.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -71,6 +71,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 

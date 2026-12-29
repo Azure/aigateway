@@ -1,6 +1,6 @@
 """Triage support tickets with a Jev decision model through AI Gateway.
 
-Reads AI_GATEWAY_URL, AI_GATEWAY_API_KEY, and AI_GATEWAY_MODEL (the alias, ticket-triage by default). Each ticket
+Reads AI_GATEWAY_URL and AI_GATEWAY_MODEL (the alias, ticket-triage by default). Uses your Azure CLI sign-in. Each ticket
 gets three typed answers: is it urgent (noul), which team owns it (choice), and how frustrated the customer is (score).
 
     python infra/triage.py             # triage three sample tickets
@@ -9,9 +9,16 @@ gets three typed answers: is it urgent (noul), which team owns it (choice), and 
 
 import argparse
 import os
+import sys
 import time
+from pathlib import Path
+from typing import Literal
 
+import httpx2
 from typesafe_sdk import Choice, Noul, RetryPolicy, Score, TypeSafeAPIError, TypeSafeClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from utils import runtime_token_provider
 
 TICKETS = [
     {
@@ -55,14 +62,21 @@ QUESTIONS = {
 ALIAS = os.environ.get("AI_GATEWAY_MODEL", "ticket-triage")
 
 
-def make_client() -> TypeSafeClient:
+def make_client(*, compression: Literal["zstd", False] = False) -> TypeSafeClient:
     # The SDK's base URL is the gateway's System One base: it adds /v1/systemone to it. The gateway takes only
     # uncompressed JSON, so turn compression off. No retries, so that a 429 from the gateway shows up right away.
+    token = runtime_token_provider()
+
+    def authorize(request: httpx2.Request) -> None:
+        request.headers.pop("api-key", None)
+        request.headers["Authorization"] = f"Bearer {token()}"
+
     return TypeSafeClient(
-        api_key=os.environ["AI_GATEWAY_API_KEY"],
+        api_key=token(),
+        http_client=httpx2.Client(event_hooks={"request": [authorize]}),
         base_url=os.environ["AI_GATEWAY_URL"].rstrip("/") + "/default/models/typesafe",
         model=ALIAS,
-        compression=False,
+        compression=compression,
         retry=RetryPolicy(max_retries=0),
     )
 

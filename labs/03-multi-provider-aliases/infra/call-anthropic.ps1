@@ -4,7 +4,7 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # your gateway runtime key, never the provider key; never commit it
+#   $env:AI_GATEWAY_TOKEN = az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv      # a delegated Entra token; never commit it
 #   ./call-anthropic.ps1 -Alias <alias> [-Prompt "Your prompt"]
 param(
   [Parameter(Mandatory = $true)][string]$Alias,
@@ -12,11 +12,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a delegated Entra token for https://ai.gateway.azure.com/Data.All' }
 
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/anthropic/v1/messages"
 $headers = @{
-  Authorization       = "Bearer $env:AI_GATEWAY_API_KEY"
+  Authorization       = "Bearer $env:AI_GATEWAY_TOKEN"
   'anthropic-version' = '2023-06-01'
 }
 $body = @{

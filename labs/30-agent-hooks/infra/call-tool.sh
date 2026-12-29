@@ -5,7 +5,7 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="<runtime key>"            # Access > API keys; never paste it into a file
+#   Sign in with az login; the script requests a delegated token.
 #   ./call-tool.sh <tool-name> '<arguments as JSON>' [server-name]
 #
 # Example:
@@ -18,18 +18,25 @@ ARGS="${2:-}"
 [ -n "$ARGS" ] || ARGS='{}'
 SERVER="${3:-learn}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+gateway_token() {
+  local token
+  token="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)" || return
+  [ -n "$token" ] || { echo "Azure CLI returned no gateway token." >&2; return 1; }
+  printf '%s' "$token"
+}
 command -v jq >/dev/null || { echo "This script needs jq." >&2; exit 1; }
 printf '%s' "$ARGS" | jq -e 'type == "object"' >/dev/null || { echo "The arguments must be a JSON object." >&2; exit 1; }
 ENDPOINT="${AI_GATEWAY_URL%/}/default/toolservers/${SERVER}/mcp"
-HEADERS=(-H "Authorization: Bearer $AI_GATEWAY_API_KEY" -H "Content-Type: application/json"
+HEADERS=(-H "Content-Type: application/json"
   -H "Accept: application/json, text/event-stream")
 STATUS="" BODY="" SESSION_ID=""
 
 # post <json>: sends one JSON-RPC message and sets STATUS and BODY (and SESSION_ID when the server returns one).
 post() {
   local raw head sid
-  raw="$(curl -sS --max-time 120 -D - "$ENDPOINT" "${HEADERS[@]}" --data "$1" | tr -d '\r')"
+  local token
+  token="$(gateway_token)"
+  raw="$(curl -sS --max-time 120 -D - "$ENDPOINT" -H "Authorization: Bearer $token" "${HEADERS[@]}" --data "$1" | tr -d '\r')"
   if [[ "$raw" == *$'\n\n'* ]]; then head="${raw%%$'\n\n'*}"; BODY="${raw#*$'\n\n'}"; else head="$raw"; BODY=""; fi
   STATUS="$(printf '%s\n' "$head" | awk 'toupper($1) ~ /^HTTP/ {code=$2} END {print code}')"
   sid="$(printf '%s\n' "$head" | awk -F': ' 'tolower($1)=="mcp-session-id" {print $2}')"

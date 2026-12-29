@@ -1,4 +1,4 @@
-// Chargeback starter: requests, tokens, and cost per tenant, caller, client app, API key, and model, from AI Gateway
+// Chargeback starter: requests, tokens, and cost per tenant, caller, client app, and model, from AI Gateway
 // request logs. This is a starting point. Check the attribute names in one request's correlated log before you rely
 // on a column.
 //
@@ -62,7 +62,6 @@ OTelLogs
                               tostring(Attributes["azure.ai_gateway.identity.claims.appid"])),
          // Empty unless you add a custom claim named cost_center and your tokens carry it.
          CostCenter = tostring(Attributes["azure.ai_gateway.identity.claims.cost_center"]),
-         ApiKeyId = tostring(Attributes["azure.ai_gateway.api_key_id"]),
          Alias = tostring(Attributes["gen_ai.request.model"])
 // One row per request: the status and model of its last attempt, and the tokens and cost of all its attempts
 | summarize arg_max(Attempt, Status, Model),
@@ -73,7 +72,7 @@ OTelLogs
             GatewayCost = sum(coalesce(todouble(Attributes["azure.ai_gateway.client.token.cost"]), 0.0)),
             Currency = take_anyif(tostring(Attributes["azure.ai_gateway.currency"]),
                                   isnotempty(Attributes["azure.ai_gateway.currency"]))
-    by TraceId, SpanId, Tenant, ObjectId, ClientApp, CostCenter, ApiKeyId, Alias
+    by TraceId, SpanId, Tenant, ObjectId, ClientApp, CostCenter, Alias
 | lookup kind=leftouter spanErrors on TraceId, SpanId
 | extend Failed = coalesce(Status, 0) >= 400 or set_has_element(ErrorAttempts, 0) or set_has_element(ErrorAttempts, Attempt)
 | summarize Requests = count(),
@@ -84,6 +83,6 @@ OTelLogs
             OutputTokens = sum(OutputTokens),
             GatewayCost = round(sum(GatewayCost), 6),
             Currency = take_anyif(Currency, isnotempty(Currency))
-    by Tenant, ObjectId, ClientApp, CostCenter, ApiKeyId, Alias, Model
+    by Tenant, ObjectId, ClientApp, CostCenter, Alias, Model
 | extend TotalTokens = InputTokens + OutputTokens
 | order by TotalTokens desc

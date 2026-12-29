@@ -5,7 +5,7 @@
 #
 # Usage:
 #   export AI_GATEWAY_URL="<gateway-url>"
-#   export AI_GATEWAY_API_KEY="..."      # your gateway runtime key, never the provider key; never commit it
+#   export AI_GATEWAY_TOKEN="$(az account get-access-token --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"      # a delegated Entra token; never commit it
 #   ./call-anthropic.sh <alias> ["Your prompt"]
 # Requires curl and jq.
 set -euo pipefail
@@ -13,14 +13,14 @@ set -euo pipefail
 ALIAS="${1:?Pass the callable alias as the first argument}"
 PROMPT="${2:-In one sentence, what is an AI gateway?}"
 : "${AI_GATEWAY_URL:?Set AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com}"
-: "${AI_GATEWAY_API_KEY:?Set AI_GATEWAY_API_KEY to a runtime key from Access > API keys}"
+: "${AI_GATEWAY_TOKEN:?Set AI_GATEWAY_TOKEN to a delegated Entra token for https://ai.gateway.azure.com/Data.All}"
 
 URL="${AI_GATEWAY_URL%/}/default/models/anthropic/v1/messages"
 BODY="$(jq -cn --arg model "$ALIAS" --arg prompt "$PROMPT" \
   '{model: $model, max_tokens: 1024, messages: [{role: "user", content: $prompt}]}')"
 
 RESPONSE="$(curl -sS -w '\n%{http_code}' "$URL" \
-  -H "Authorization: Bearer $AI_GATEWAY_API_KEY" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
   -H "anthropic-version: 2023-06-01" \
   -H "Content-Type: application/json" \
   -d "$BODY")"

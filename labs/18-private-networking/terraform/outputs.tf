@@ -26,10 +26,6 @@ output "ai_gateway_model" {
   value = azapi_resource.alias.name
 }
 
-output "ai_gateway_key_name" {
-  value = azapi_resource.api_key.name
-}
-
 output "ai_gateway_subnet_id" {
   value = azurerm_subnet.integration.id
 }

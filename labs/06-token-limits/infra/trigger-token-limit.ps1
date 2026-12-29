@@ -4,7 +4,7 @@
 #
 # Usage:
 #   $env:AI_GATEWAY_URL = "<gateway-url>"
-#   $env:AI_GATEWAY_API_KEY = "..."      # never commit this value
+#   $env:AI_GATEWAY_TOKEN = "<delegated-token>"      # refresh before expiry; never commit
 #   ./trigger-token-limit.ps1 -Model <model-name> [-Requests 8]
 param(
   [Parameter(Mandatory = $true)][string]$Model,
@@ -12,7 +12,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if (-not $env:AI_GATEWAY_URL) { throw 'Set $env:AI_GATEWAY_URL to the gateway runtime URL, for example https://aigw-labs-k3v7qz2m9xw4p.eastus2-01.ai.gateway.azure.com' }
-if (-not $env:AI_GATEWAY_API_KEY) { throw 'Set $env:AI_GATEWAY_API_KEY to a runtime key from Access > API keys' }
+if (-not $env:AI_GATEWAY_TOKEN) { throw 'Set $env:AI_GATEWAY_TOKEN to a Microsoft Entra token for https://ai.gateway.azure.com/Data.All' }
 
 $uri = "$($env:AI_GATEWAY_URL.TrimEnd('/'))/default/models/openai/v1/chat/completions"
 # reasoning_effort none spends the budget on the reply instead of hidden reasoning, so token counts stay predictable.
@@ -25,7 +25,7 @@ $body = @{
 
 1..$Requests | ForEach-Object {
   $r = Invoke-WebRequest -Method Post -Uri $uri -Body $body -ContentType 'application/json' `
-    -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_API_KEY" } -SkipHttpErrorCheck
+    -Headers @{ Authorization = "Bearer $env:AI_GATEWAY_TOKEN" } -SkipHttpErrorCheck
   $used = if ($r.StatusCode -eq 200) { ($r.Content | ConvertFrom-Json).usage.total_tokens } else { '-' }
   [pscustomobject]@{
     Request           = $_

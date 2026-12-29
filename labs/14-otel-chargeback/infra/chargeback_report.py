@@ -15,7 +15,7 @@ Usage:
 
 Examples:
     python chargeback_report.py usage.csv prices.json
-    python chargeback_report.py usage.json prices.json --by ApiKeyId,Model --out chargeback.csv
+    python chargeback_report.py usage.json prices.json --by ObjectId,Model --out chargeback.csv
 """
 
 import argparse
@@ -76,8 +76,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Price AI Gateway token usage per owner.")
     parser.add_argument("usage", type=Path, help="CSV export or query API JSON from chargeback.kql")
     parser.add_argument("prices", type=Path, help="price list JSON, see prices.example.json")
-    parser.add_argument("--by", default="Tenant,ClientApp,ApiKeyId",
-                        help="comma-separated columns to group by (default: Tenant,ClientApp,ApiKeyId)")
+    parser.add_argument("--by", default="Tenant,ObjectId,ClientApp",
+                        help="comma-separated columns to group by (default: Tenant,ObjectId,ClientApp)")
     parser.add_argument("--out", type=Path, help="also write the report to this CSV file")
     args = parser.parse_args()
 

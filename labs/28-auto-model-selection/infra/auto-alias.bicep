@@ -1,7 +1,7 @@
 // Publishes an alias that lets Model Router pick a model for each prompt. main.bicep calls it after the quick start's
 // template, and you can also deploy it on its own to a gateway you already have, such as the one from lab 02.
-// Registers the gpt-5.5 deployment under the existing Foundry provider, then publishes the auto alias with gpt-5-mini
-// and gpt-5.5 at the same priority, so auto model selection chooses between them.
+// Registers the gpt-6-sol deployment under the existing Foundry provider, then publishes the auto alias with gpt-5-mini
+// and gpt-6-sol at the same priority, so auto model selection chooses between them.
 // The gpt-5-mini backend model is only referenced, so its settings stay untouched.
 targetScope = 'resourceGroup'
 
@@ -21,16 +21,16 @@ param smallSelectorModelName string = 'gpt-5-mini'
 param foundryAccountId string
 
 @description('Name of the higher-quality deployment in that account.')
-param largeDeploymentName string = 'gpt-5.5'
+param largeDeploymentName string = 'gpt-6-sol'
 
 @description('Model of that deployment. It\'s also the model\'s Model Router name, which must be a supported selector model.')
-param largeModelName string = 'gpt-5.5'
+param largeModelName string = 'gpt-6-sol'
 
 @description('Version of the higher-quality model.')
-param largeModelVersion string = '2026-04-24'
+param largeModelVersion string = '2026-09-22'
 
-@description('Name of the backend model to register. The portal\'s Foundry import names gpt-5.5 as gpt-5-5, so every track of the lab uses that name.')
-param largeBackendModelName string = 'gpt-5-5'
+@description('Name of the backend model to register. The portal\'s Foundry import names gpt-6-sol as gpt-6-sol, so every track of the lab uses that name.')
+param largeBackendModelName string = 'gpt-6-sol'
 
 @description('Callable alias that clients send in the request "model" field.')
 param aliasName string = 'auto'

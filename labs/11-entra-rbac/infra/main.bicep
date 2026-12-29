@@ -1,6 +1,6 @@
 // Lab 11 with azd: "azd up" creates the resource group rg-<environment name>, the quick start's gateway, Foundry
-// model, default alias, and runtime API key, then grants you an AI Gateway runtime role so that you can call the
-// model with a Microsoft Entra token instead of a key. The runtime API key is never an output.
+// model, default alias, and Microsoft Entra runtime access, then grants you an AI Gateway runtime role so that you can call the
+// model with a Microsoft Entra token instead of a key. Callers authenticate with Microsoft Entra ID.
 targetScope = 'subscription'
 
 @description('azd environment name. The resource group is rg-<environmentName>.')
@@ -25,7 +25,7 @@ param role string = 'models'
 
 @description('Where to grant it: all assets (the default workspace), the whole gateway, or only the model alias. azd reads it from DATA_PLANE_ROLE_SCOPE.')
 @allowed([ 'workspace', 'gateway', 'alias' ])
-param roleScope string = 'workspace'
+param roleScope string = 'alias'
 
 var suffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var tags = { 'azd-env-name': environmentName }
@@ -36,7 +36,7 @@ resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
   tags: tags
 }
 
-// The quick start's template: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+// The quick start's template: a gateway, a Foundry model behind the default alias, and no runtime key.
 module base '../../quickstart/infra/resources.bicep' = {
   name: 'aigw-base'
   scope: rg
@@ -45,6 +45,7 @@ module base '../../quickstart/infra/resources.bicep' = {
     tags: tags
     gatewayName: 'aigw-${suffix}'
     foundryName: 'aigw${suffix}'
+    createApiKey: false
   }
 }
 

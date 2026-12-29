@@ -1,6 +1,4 @@
-# Lab 07 with Terraform: creates the resource group rg-<environment_name>, the quick start's gateway, Foundry model,
-# default alias, and runtime API key, then the app-dev and support-bot keys and a second alias for the same model
-# with a cost limit and per-caller overrides (budget-alias.tf). Runtime API key values are never outputs.
+# Lab 07 provisions an Entra-authenticated model alias with an identity-counted cost limit.
 data "azapi_client_config" "current" {}
 
 locals {
@@ -14,7 +12,7 @@ resource "azurerm_resource_group" "rg" {
   tags     = local.tags
 }
 
-# The quick start's module: a gateway, a Foundry model behind the default alias, and the app-first-call key.
+# The quick start's module: a gateway, a Foundry model behind the default alias, and no runtime key.
 module "base" {
   source = "../../quickstart/terraform/resources"
 
@@ -25,4 +23,11 @@ module "base" {
   tags                = local.tags
   gateway_name        = "aigw-${local.suffix}"
   foundry_name        = "aigw${local.suffix}"
+  create_api_key      = false
+}
+
+resource "azurerm_role_assignment" "runtime" {
+  scope                = azapi_resource.budget_alias.id
+  role_definition_name = "AI Gateway Models User"
+  principal_id         = data.azapi_client_config.current.object_id
 }
