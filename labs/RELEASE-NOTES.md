@@ -98,6 +98,8 @@ to MCP backends.
 | Mark failed model streams and MCP tool calls as `Error` in telemetry, even when the response is `200` | [13 · Find failed operations](13-monitoring/README.md#find-failed-operations) | ✏️ Updated |
 | Count failed operations per caller in a chargeback report | [14 · Build a chargeback report](14-otel-chargeback/README.md#build-a-chargeback-report) | ✏️ Updated |
 | Call MCP backends as the signed-in user with on-behalf-of token exchange | [33 · Connect Microsoft 365 Copilot to MCP tools as the signed-in user](33-copilot-obo-mcp/README.md), explained in [12 · Call MCP backends as the signed-in user](12-backend-identity/README.md#call-mcp-backends-as-the-signed-in-user) | 🆕 New lab |
+| Call a Connector Namespace's per-user MCP server, such as Office 365 Outlook, as the signed-in user from an agent | [34 · Send email as the signed-in user with Connector Namespace MCP tools](34-connector-namespace-obo/README.md#send-an-email-as-yourself) | 🆕 New lab |
+| Call a Connector Namespace's per-user MCP server, such as SharePoint, as the signed-in user from a Foundry agent with a toolbox | [35 · Read SharePoint as the signed-in user with a Foundry toolbox agent](35-foundry-toolbox-sharepoint-obo/README.md#write-a-document-as-yourself) | 🆕 New lab |
 | Edit virtual network settings after gateway creation: add, change, or remove the integration subnet | [18 · Remove and add back private routing](18-private-networking/README.md#remove-and-add-back-private-routing) and [01 · Review the template](01-provision-gateway/README.md#review-the-template) | ✏️ Updated |
 | Send runtime keys as `Authorization: Bearer <key>` | [10 · Send the key in either header](10-api-keys/README.md#send-the-key-in-either-header) and [02 · How it works](02-first-model-call/README.md#how-it-works) | ✏️ Updated |
 | Fixed: stream Anthropic Messages without `stream_options` failures | [25 · Ask a quick question](25-claude-code/README.md#ask-a-quick-question) | ✅ Covered |
@@ -207,7 +209,7 @@ limits.
 | The built-in Application Insights dashboard and request traces | [13 · Monitor usage, cost, and traces](13-monitoring/README.md) | ✅ Covered |
 | OTLP export of logs, traces, and token and cost metrics | [14 · Attribute tokens and cost with OpenTelemetry](14-otel-chargeback/README.md) | ✅ Covered |
 | Cost limits with hourly to yearly budget windows | [07 · Enforce cost budgets with per-caller overrides](07-cost-budgets/README.md) | ✅ Covered |
-| Import Microsoft Foundry models and onboard custom providers | [02 · Publish a Foundry model](02-first-model-call/README.md) and [03 · Add Anthropic as a custom provider](03-multi-provider-aliases/README.md#add-anthropic-as-a-custom-provider) | ✅ Covered |
+| Import Microsoft Foundry models and onboard custom providers | [02 · Publish a Foundry model](02-first-model-call/README.md) and [03 · Add a model provider](03-multi-provider-aliases/README.md#add-a-model-provider) | ✅ Covered |
 
 ## How these notes work
 

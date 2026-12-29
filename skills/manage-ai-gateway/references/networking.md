@@ -8,7 +8,7 @@ Subnet requirements and private endpoint connection subcommands for `az aigatewa
 - Dedicated subnet `/27` or larger (`/24` recommended), delegated to `Microsoft.App/environments`.
 - Outbound TCP 443 allowed to `Storage` and `AzureKeyVault`; do not place private endpoints inside the delegated subnet.
 - `network show` returns `properties.backend.subnet.id` under `virtualNetworkConfiguration.subnetResourceId`.
-- If `--no-wait` is passed to `network update`, poll with `az aigateway network wait --ids "$GATEWAY_ID" --subscription "$SUB" --updated --timeout 600 --interval 15`.
+- If `--no-wait` is passed to `network update`, poll with `az aigateway network wait -g "$RG" -n "$GW" --subscription "$SUB" --updated --timeout 600 --interval 15`.
 
 ## Gateway-side private endpoint connections
 

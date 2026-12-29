@@ -87,6 +87,10 @@ h2:hover > .anchor, h3:hover > .anchor, h4:hover > .anchor, .anchor:focus { opac
 .zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: var(--radius-l); }
 .zoom:hover img { box-shadow: var(--shadow-l); }
 .prose img:not(.figure img) { max-width: 100%; border-radius: var(--radius); }
+.prose img.provider-logo:not(.figure img) { border-radius: 0; vertical-align: -4px; margin-right: 4px; }
+/* OpenAI, Google Gemini, and TypeSafe AI ship a mark for each theme, as in the product. */
+.logo-dark, [data-theme="dark"] .logo-light { display: none; }
+[data-theme="dark"] .logo-dark { display: revert; }
 
 /* Tables */
 .table-wrap { margin: 0 0 20px; overflow-x: auto; border: 1px solid var(--stroke); border-radius: var(--radius); }
@@ -144,6 +148,29 @@ h2:hover > .anchor, h3:hover > .anchor, h4:hover > .anchor, .anchor:focus { opac
 .track-tab[aria-selected="true"] { background: var(--bg-elev); color: var(--brand-fg); box-shadow: var(--shadow-s), inset 0 0 0 1px var(--brand); }
 .track-panel[hidden] { display: none; }
 .track-panel { animation: fade .2s ease-out; }
+
+/* Provider panels: every group on a page follows the reader's provider */
+.providers { margin: 4px 0 24px; }
+.provider-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--stroke); }
+.provider-bar-label { flex: none; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--fg-3); }
+.provider-tabs { --fade: 28px; display: flex; gap: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.provider-tabs.fade-end { mask-image: linear-gradient(to right, #000 calc(100% - var(--fade)), transparent); }
+.provider-tabs.fade-start { mask-image: linear-gradient(to left, #000 calc(100% - var(--fade)), transparent); }
+.provider-tabs.fade-start.fade-end { mask-image: linear-gradient(to right, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+.provider-tabs::-webkit-scrollbar { display: none; }
+.provider-tab {
+  position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: 38px; padding: 0 8px; border: 0; background: none;
+  color: var(--fg-3); font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: color .15s;
+}
+.provider-tab img { flex: none; width: 16px; height: 16px; object-fit: contain; filter: grayscale(1); opacity: .7; transition: filter .15s, opacity .15s; }
+.provider-tab:hover { color: var(--fg); }
+.provider-tab:is(:hover, [aria-selected="true"]) img { filter: none; opacity: 1; }
+.provider-tab[aria-selected="true"] { color: var(--fg); }
+.provider-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--brand); }
+.provider-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; border-radius: 6px; }
+.provider-panel[hidden] { display: none; }
+.provider-panel { animation: fade .2s ease-out; }
+.provider-panel > :last-child { margin-bottom: 0; }
 
 /* Code blocks */
 .code { position: relative; margin: 0 0 20px; border-radius: var(--radius); border: 1px solid var(--stroke); background: var(--code-bg); overflow: hidden; }

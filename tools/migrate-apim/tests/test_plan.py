@@ -63,6 +63,9 @@ class TestDocument:
         # What matters is that the plan records the catalog it was built
         # against, not which release that happens to be today.
         assert caps["cliVersion"] == CapabilityMap.load().cli_version
+        # The whole block mirrors the loaded catalog; the decisions snapshot
+        # leaves it out so that adopting a release does not move it.
+        assert caps == CapabilityMap.load().to_dict()
         # Nothing is claimed about the installed CLI unless it was probed.
         assert caps["probed"] is False
 
@@ -389,7 +392,7 @@ class TestRoutingLogicLeavesATrace:
         assert item["status"] == "needs-decision"
         assert item["proposal"] == "compensate"
         assert {o["value"] for o in item["options"]} == {
-            "accept", "compensate", "retain-in-apim"
+            "accept", "compensate", "retain-in-apim", "translate-to-cel"
         }
 
     def test_a_backend_chosen_inside_a_choose_becomes_a_decision(
@@ -415,16 +418,17 @@ class TestRoutingLogicLeavesATrace:
         assert all(option["consequence"] for option in item["options"])
         assert validate_document(plan) == []
 
-    def test_it_asks_once_however_many_occurrences(self, inventory, capabilities):
+    def test_only_model_alias_routing_offers_translation(self, inventory, capabilities):
         routed = _routed(inventory, path="inbound/choose[1]/when[1]/set-backend-service[1]",
                          attributes={"backend-id": "aoai-east"})
         routed = _routed(routed, api="support-mcp",
                          path="inbound/choose[1]/when[1]/set-backend-service[1]",
                          attributes={"backend-id": "support-backend"})
-        [item] = _routing_items(build_plan(routed, capabilities))
-        assert {m["policyId"] for m in item["evidence"]["members"]} == {
-            "policy:api/aoai-api", "policy:api/support-mcp"
-        }
+        items = _routing_items(build_plan(routed, capabilities))
+        options = {i["evidence"]["members"][0]["policyId"]: {o["value"] for o in i["options"]}
+                   for i in items}
+        assert "translate-to-cel" in options["policy:api/aoai-api"]
+        assert "translate-to-cel" not in options["policy:api/support-mcp"]
 
     def test_a_sound_handled_element_is_left_alone(self, inventory, capabilities):
         # authentication-managed-identity really is carried by the provider
@@ -440,6 +444,130 @@ class TestRoutingLogicLeavesATrace:
         assert not [i for i in plan["items"]
                     if i["source"]["assetKind"] == "policy"
                     and i["evidence"]["element"] == "authentication-managed-identity"]
+
+
+class TestCelRouting:
+    @pytest.fixture
+    def catalog(self):
+        from migrate_apim.capability import CAPABILITIES_DIR
+
+        rules = json.loads((CAPABILITIES_DIR / "rules.json").read_text(encoding="utf-8"))
+        return CapabilityMap({
+            "capabilities": [{"id": "alias.create", "command": ["model-alias", "create"]}],
+            "cliEvidence": {"documentedVersion": "9.9.9"},
+        }, rules, catalog_name="test-cel-routing")
+
+    def _inventory(self, inventory, condition="@(true)"):
+        from migrate_apim.policy import parse
+
+        inventory = copy.deepcopy(inventory)
+        docs = inventory["apim"]["policies"]
+        index = next(i for i, doc in enumerate(docs) if doc["id"] == "policy:api/aoai-api")
+        original = docs[index]
+        docs[index] = parse(
+            "<policies><inbound><base/><choose>"
+            '<when condition="@(false)"><set-variable name="first" value="true"/></when>'
+            f'<when condition="{condition}"><set-backend-service backend-id="aoai-east"/></when>'
+            '<otherwise><set-backend-service backend-id="aoai-west"/></otherwise>'
+            "</choose></inbound></policies>",
+            policy_id=original["id"], scope=original["scope"], scope_url="https://example.test",
+        )
+        return inventory
+
+    def _item(self, plan):
+        [item] = [i for i in _routing_items(plan) if "celRouting" in i["evidence"]]
+        return item
+
+    def _settle(self, plan):
+        item = self._item(plan)
+        evidence = item["evidence"]["celRouting"]
+        item.update(status="adapted", decision={
+            "value": "translate-to-cel",
+            "sourceExpressionIds": [e["id"] for e in evidence["source"]["expressions"]],
+            "assumptions": "The first branch is never taken.",
+            "overlapAndFallthrough": "Disjoint conditions; otherwise is the complement.",
+            "conditions": [
+                {"routingName": alias["routingName"], "providerName": backend["providerName"],
+                 "modelName": backend["modelName"],
+                 "when": "@cel(false)" if backend["providerName"] == "aoai-west" else "@cel(true)"}
+                for alias in evidence["aliases"] for backend in alias["backendModels"]
+            ],
+        })
+        return item["decision"]
+
+    def _conditions(self, plan):
+        return {(alias["routingName"], b["providerName"], b["modelName"]): b.get("when")
+                for alias in plan_mod.routing_aliases(plan["items"])["model:aoai-api"]
+                for b in alias["backendModels"]}
+
+    def test_builds_approved_conditions_from_ordered_source(self, inventory, catalog):
+        inventory = self._inventory(inventory)
+        first = build_plan(inventory, catalog)
+        source = self._item(first)["evidence"]["celRouting"]["source"]
+        expressions = {e["id"]: e["source"] for e in source["expressions"]}
+        east, west = source["selections"]
+        assert [s["attributes"]["backend-id"] for s in (east, west)] == ["aoai-east", "aoai-west"]
+        [table] = east["choices"]
+        assert table["selectedBranch"].endswith("/when[2]")
+        assert [[expressions[ref] for ref in b["expressionIds"]] for b in table["branches"]] == [
+            ["@(false)"], ["@(true)"], [],
+        ]
+        assert west["choices"][0]["selectedBranch"].endswith("/otherwise[1]")
+        decision = self._settle(first)
+        decision["conditions"][-1]["when"] = None
+        assert any(f["blocking"] and f["code"] == "invalidCelRouting"
+                   for f in apply_mod.preflight(first, inventory))
+        result = build_plan(inventory, catalog, previous=first)
+        assert self._item(result)["status"] == "adapted"
+        assert self._conditions(result) == {
+            (e["routingName"], e["providerName"], e["modelName"]): e["when"]
+            for e in decision["conditions"]
+        }
+        assert result["plannerGaps"] == []
+        assert validate_document(result) == []
+
+    @pytest.mark.parametrize(("field", "value", "error"), [
+        ("providerName", "not-an-alias-backend", "unknown or duplicate alias backend"),
+        ("when", "@cel(  )", "non-empty @cel"),
+        ("when", "request.headers != null", "non-empty @cel"),
+        ("overlapAndFallthrough", " ", "supply overlapAndFallthrough"),
+        ("sourceExpressionIds", ["expr:different"], "each current routing expression"),
+    ])
+    def test_invalid_proposal_blocks_before_any_alias_is_conditioned(
+            self, inventory, catalog, field, value, error):
+        inventory = self._inventory(inventory)
+        first = build_plan(inventory, catalog)
+        decision = self._settle(first)
+        destination = decision["conditions"][0] if field in {"providerName", "when"} else decision
+        destination[field] = value
+        result = build_plan(inventory, catalog, previous=first)
+        assert error in self._item(result)["plannerGap"]
+        assert not any(self._conditions(result).values())
+        assert any(f["blocking"] and f["code"] == "plannerGap"
+                   for f in apply_mod.preflight(result, inventory))
+
+    def test_changed_source_reopens_the_decision_until_the_operator_readapts(self, inventory, catalog):
+        first = build_plan(self._inventory(inventory), catalog)
+        self._settle(first)
+        changed = self._inventory(inventory, "@(1 == 2)")
+        result = build_plan(changed, catalog, previous=first)
+        assert self._item(result)["status"] == "stale"
+        assert "routing source" in self._item(result)["staleReason"]
+        assert not any(self._conditions(result).values())
+        rerun = build_plan(changed, catalog, previous=result)
+        assert self._item(rerun)["status"] == "stale"
+        self._settle(rerun)
+        assert any(self._conditions(build_plan(changed, catalog, previous=rerun)).values())
+
+    def test_source_change_inside_a_literal_stales_even_with_the_same_ids(self, inventory, catalog):
+        first = build_plan(self._inventory(inventory, "@('A  B' != '')"), catalog)
+        decision = self._settle(first)
+        result = build_plan(self._inventory(inventory, "@('A B' != '')"), catalog, previous=first)
+        item = self._item(result)
+        assert [e["id"] for e in item["evidence"]["celRouting"]["source"]["expressions"]] == (
+            decision["sourceExpressionIds"]
+        )
+        assert item["status"] == "stale"
 
 
 class TestStructural:
@@ -1431,6 +1559,29 @@ class TestPolicyRoutedBackend:
         assert candidates == ["east", "west"]
 
 
+def _with_service_only(capabilities, *entries):
+    """The shipped catalog with `serviceOnly` replaced by test entries.
+
+    The planner's behaviour is what these tests hold, not which entries the
+    pinned release happens to list, so a release that changes the list does
+    not move them.
+    """
+    catalog = copy.deepcopy(capabilities.catalog)
+    catalog["serviceOnly"] = [copy.deepcopy(entry) for entry in entries]
+    return CapabilityMap(catalog, capabilities.rules, catalog_name=capabilities.catalog_name)
+
+
+TEST_AFFINITY = {
+    "id": "alias-session-affinity",
+    "property": "test.properties.affinity",
+    "summary": "Test-only session affinity entry.",
+    "cliGap": "No flag in the test CLI.",
+    "evidence": "Test evidence.",
+    "authoring": "armOnly",
+    "incomplete": "test",
+}
+
+
 class TestServiceOnlyCapabilities:
     """A missing CLI flag is not a missing feature.
 
@@ -1439,27 +1590,17 @@ class TestServiceOnlyCapabilities:
     which is how session affinity went unrecorded while the control plane
     accepted it. `serviceOnly` holds those, apart from `unsupported`: one means
     the workload cannot move, the other that it moves by hand afterwards.
+    Whether each entry is evidenced is `compile`'s to check.
     """
 
     def test_the_catalogue_separates_them(self, capabilities):
-        ids = {entry["id"] for entry in capabilities.service_only}
-        assert "alias-session-affinity" in ids
-        assert "alias-auto-model-selection" in ids
-        assert "alias-selection-order" in ids
-        # Not lumped in with things the target genuinely cannot do.
-        assert not ids & set(capabilities.unsupported)
-
-    def test_each_entry_says_how_it_was_established(self, capabilities):
-        for entry in capabilities.service_only:
-            assert entry.get("evidence"), entry["id"]
-            assert entry.get("cliGap"), entry["id"]
-            assert entry.get("authoring") == "armOnly", entry["id"]
-
-    def test_an_entry_we_cannot_author_says_so(self, capabilities):
-        # Recording a shape without a working example is the thing to avoid.
-        affinity = capabilities.service_only_entry("alias-session-affinity")
-        assert affinity["incomplete"] == "key syntax unresolved"
-        assert "NOT established" in affinity["evidence"]
+        other = {**TEST_AFFINITY, "id": "test-other"}
+        caps = _with_service_only(capabilities, TEST_AFFINITY, other)
+        assert [entry["id"] for entry in caps.service_only] == ["alias-session-affinity",
+                                                                "test-other"]
+        assert caps.service_only_entry("test-other") == other
+        assert caps.service_only_entry("absent") is None
+        assert caps.to_dict()["serviceOnly"] == ["alias-session-affinity", "test-other"]
 
 
 class TestPoolSessionAffinity:
@@ -1474,23 +1615,48 @@ class TestPoolSessionAffinity:
 
     def test_a_pool_using_affinity_is_reported_as_a_loss(self, inventory, capabilities):
         changed = self._with_affinity(inventory, {"enabled": True})
-        built = build_plan(changed, capabilities)
+        built = build_plan(changed, _with_service_only(capabilities, TEST_AFFINITY))
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
         assert item["kind"] == "choose"
         assert item["blocking"] is True
         assert {o["value"] for o in item["options"]} == {"accept-loss", "retain-in-apim", "block"}
 
     def test_it_says_the_target_can_do_it_and_the_tool_cannot(self, inventory, capabilities):
-        built = build_plan(self._with_affinity(inventory, {"enabled": True}), capabilities)
+        caps = _with_service_only(capabilities, TEST_AFFINITY)
+        built = build_plan(self._with_affinity(inventory, {"enabled": True}), caps)
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
-        assert item["evidence"]["targetSupports"] is True
-        assert item["evidence"]["targetProperty"] == "aliases.properties.sessionBackendPreference"
+        assert item["evidence"] == {
+            "apimSessionAffinity": {"enabled": True},
+            "targetSupports": True,
+            "targetProperty": TEST_AFFINITY["property"],
+            "authoring": TEST_AFFINITY["authoring"],
+            "note": TEST_AFFINITY["evidence"],
+        }
         # The consequence, not just the fact.
         assert "move between backends" in item["rationale"]
-        assert ".," not in item["rationale"] and "but No flag" not in item["rationale"]
+        assert "no verified translation" in item["rationale"]
+
+    def test_only_the_fields_an_entry_records_are_carried(self, inventory, capabilities):
+        sparse = {k: v for k, v in TEST_AFFINITY.items() if k != "property"}
+        built = build_plan(self._with_affinity(inventory, {"enabled": True}),
+                           _with_service_only(capabilities, sparse))
+        item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
+        assert "targetProperty" not in item["evidence"]
+        assert item["evidence"]["targetSupports"] is True
+
+    def test_rationale_is_unchanged_without_the_service_only_entry(self, inventory, capabilities):
+        changed = self._with_affinity(inventory, {"enabled": True})
+        built = build_plan(changed, _with_service_only(capabilities, TEST_AFFINITY))
+        item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
+
+        rebuilt = build_plan(changed, _with_service_only(capabilities))
+        updated = next(i for i in rebuilt["items"] if i["source"]["aspect"] == "sessionAffinity")
+        assert updated["rationale"] == item["rationale"]
+        assert updated["evidence"] == {"apimSessionAffinity": {"enabled": True}}
 
     def test_the_apim_setting_is_carried_as_evidence(self, inventory, capabilities):
-        built = build_plan(self._with_affinity(inventory, {"enabled": True}), capabilities)
+        built = build_plan(self._with_affinity(inventory, {"enabled": True}),
+                           _with_service_only(capabilities))
         item = next(i for i in built["items"] if i["source"]["aspect"] == "sessionAffinity")
         assert item["evidence"]["apimSessionAffinity"] == {"enabled": True}
 

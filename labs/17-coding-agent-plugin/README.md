@@ -380,23 +380,25 @@ python3 -m venv .venv && source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the packages that the generated app lists in requirements.txt
-uv pip install -r requirements.txt &&
+pip install -r requirements.txt &&
   echo "📦 The packages in requirements.txt are installed"
-# Alternate: python -m pip install -r requirements.txt
 ```
 </details> <!-- gh -->
 
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python -m venv .venv; .\.venv\Scripts\Activate.ps1
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the packages that the generated app lists in requirements.txt
-uv pip install -r requirements.txt
+pip install -r requirements.txt
 if ($?) { Write-Host "📦 The packages in requirements.txt are installed" }
-# Alternate: python -m pip install -r requirements.txt
 ```
 </details> <!-- gh -->
 
@@ -2436,5 +2438,5 @@ gemini extensions uninstall aigateway &&
 | :-- | :-: | --: |
 | [32 · Foundry gateway connection](../32-foundry-gateway-connection/README.md) | [All labs](../README.md) | [24 · GitHub Copilot BYOK](../24-github-copilot-byok/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (13 of 15)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (15 of 17)</sub>
 <!-- gh:end -->

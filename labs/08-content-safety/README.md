@@ -235,10 +235,10 @@ Select **Save**. The portal confirms **Policy updated**.
 
 ### Set the policy
 
-Policies live in the model's `properties.policies` array. The `aigateway` extension 1.0.0b34 removed its content
-safety commands until they match API version `2026-11-01`, so set the policy with `az aigateway model update
---policies`. It **replaces the whole array**, so read the array first, swap in the new content safety policy, and
-write the result back. That keeps every other policy on the model.
+Policies live in the model's `properties.policies` array. The `aigateway` extension 1.0.0b36 has no content
+safety option, so set the policy with `az aigateway model update --policies`. It **replaces the whole array**, so
+read the array first, swap in the new content safety policy, and write the result back. That keeps every other
+policy on the model.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1303,5 +1303,5 @@ touch them, because the Bicep + azd and Terraform tracks created their own gatew
 | :-- | :-: | --: |
 | [07 · Cost budgets](../07-cost-budgets/README.md) | [All labs](../README.md) | [09 · Gateway-wide baselines](../09-gateway-baselines/README.md) |
 
-<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (3 of 9)</sub>
+<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (3 of 11)</sub>
 <!-- gh:end -->

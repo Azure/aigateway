@@ -1,5 +1,11 @@
 # Governance policy reference
 
+Use `policy list` and `model policy list` to inspect policies; do not invent
+`policy show` or a standalone policy resource. Do not pass content-safety
+commands or flags in 1.0.0b37. Preserve unknown saved policy entries during
+read-modify-write updates. For `model create` and `model update`, use the
+inline policy array, not a partial `--token-limit` shortcut.
+
 Counter dimensions and JSON payload schemas for `properties.policies` on workspaces, models, aliases, and MCP ToolServers.
 
 ## Counter dimensions (`counterKey`) and `scope`

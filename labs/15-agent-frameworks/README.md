@@ -120,7 +120,7 @@ source .venv/bin/activate &&
   echo "📦 Virtual environment .venv is active"
 
 # Install the pinned packages for Agent Framework, the OpenAI Agents SDK, LangChain, and LangGraph
-uv pip install -r requirements.txt &&
+pip install -r requirements.txt &&
   echo "📦 The packages in requirements.txt are installed"
 ```
 </details> <!-- gh -->
@@ -132,13 +132,16 @@ uv pip install -r requirements.txt &&
 cd infra
 if ($?) { Write-Host "📂 Samples folder: $(Get-Location)" }
 
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
 # Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
-python -m venv .venv
-.venv\Scripts\Activate.ps1
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
 if ($?) { Write-Host "📦 Virtual environment .venv is active" }
 
 # Install the pinned packages for Agent Framework, the OpenAI Agents SDK, LangChain, and LangGraph
-uv pip install -r requirements.txt
+pip install -r requirements.txt
 if ($?) { Write-Host "📦 The packages in requirements.txt are installed" }
 ```
 </details> <!-- gh -->
@@ -801,5 +804,5 @@ Keep the gateway, the alias, and the `learn` MCP server. Other labs reuse them.
 | :-- | :-: | --: |
 | [14 · OpenTelemetry chargeback](../14-otel-chargeback/README.md) | [All labs](../README.md) | [16 · Foundry hosted agent](../16-foundry-hosted-agent/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (9 of 15)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (9 of 17)</sub>
 <!-- gh:end -->

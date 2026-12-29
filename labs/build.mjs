@@ -230,6 +230,7 @@ function makeCtx(lab, site, knownSlugs, { labsPrefix = '../' } = {}) {
   const ctx = {
     labDir: lab.dir,
     media,
+    warn: (msg) => warn(`${lab.slug}: ${msg}`),
     setupTasks,
     setupHref(id) { return this.resolveLink(`${path.relative(lab.dir, SETUP).split(path.sep).join('/')}#${id}`).url; },
     ghBlob: (file) => `${ghBase}/labs/${lab.slug}/${file}`,
@@ -560,7 +561,12 @@ export async function build({ strict = false } = {}) {
     try {
       const { html, toc, tracks: used, steps } = await renderLab(lab.content, ctx);
       Object.assign(lab, { html, toc, usedTracks: used, steps });
-      for (const t of used) if (!lab.tracks.includes(t)) warn(`${lab.slug}: track "${t}" used in the body but missing from front matter tracks`);
+      for (const t of used) {
+        // A notebook track runs the lab's notebook, which adds its own Notebook chip, so it stays out of the front matter.
+        if (t === 'notebook') {
+          if (!lab.notebook) warn(`${lab.slug}: track "notebook" used in the body, but the lab has no notebook`);
+        } else if (!lab.tracks.includes(t)) warn(`${lab.slug}: track "${t}" used in the body but missing from front matter tracks`);
+      }
     } catch (e) {
       throw new Error(`${lab.slug}: ${e.message}`);
     }

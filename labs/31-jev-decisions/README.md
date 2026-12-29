@@ -287,7 +287,8 @@ requires exactly one API-key header.`
 
 Register `jev-latest` under the provider with the System One endpoint. Write `typesafe/v1/systemone` without a
 leading slash: with one, the command fails with `The reserved System One endpoint must be typesafe/v1/systemone
-without a leading '/'.`
+without a leading '/'.` Use `--supported-endpoints`, not `--endpoint`: in 1.0.0b36, `--endpoint` requires a path
+that begins with `/`, which System One rejects.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -1240,15 +1241,43 @@ an HTTP request hook that refreshes `Authorization: Bearer` before every request
 header so each request has exactly one credential. The notebook uses the same adapter.
 Never use your TypeSafe backend key as a gateway caller credential.
 
-The sample reads `AI_GATEWAY_URL` and `AI_GATEWAY_MODEL` from the environment. Run the
-commands from the lab folder.
+The sample reads `AI_GATEWAY_URL` and `AI_GATEWAY_MODEL` from the environment. Run the commands from the lab folder.
+Install the SDK in a virtual environment: macOS has no `python` or `pip` command outside one, and Homebrew's Python
+refuses global installs with `error: externally-managed-environment`.
 
-```bash title="Python"
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the sample's requirements: the TypeSafe SDK, azure-identity, and requests
-uv pip install -r infra/requirements.txt &&
+pip install -r infra/requirements.txt &&
   echo "📦 The TypeSafe SDK and Azure Identity are installed"
-# Alternate: python -m pip install -r infra/requirements.txt
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the sample's requirements: the TypeSafe SDK, azure-identity, and requests
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The TypeSafe SDK and Azure Identity are installed" }
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your prompt starts with `(.venv)`. Run the sample's `python` commands, including the burst in **Verify**, in this
+> shell. In a new shell, activate `.venv` again from the lab's folder before you run them.
 
 ### Point the TypeSafe SDK at the gateway
 
@@ -1691,7 +1720,8 @@ foreach ($i in 1..8) {
 ```
 </details> <!-- gh -->
 
-On the code track, the sample sends the same burst with the TypeSafe SDK, with its retries off:
+On the code track, the sample sends the same burst with the TypeSafe SDK, with its retries off. Run it in the shell
+where `.venv` is active:
 
 ```bash title="Python"
 # Wait a minute, then send eight decision requests in a row with the TypeSafe SDK
@@ -1878,5 +1908,5 @@ Deleting the provider doesn't revoke your TypeSafe key. If you created it for th
 | :-- | :-: | --: |
 | [26 · Embeddings](../26-embeddings/README.md) | [All labs](../README.md) | [04 · Federate MCP tools](../04-federate-mcp-tools/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (7 of 15)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (7 of 17)</sub>
 <!-- gh:end -->

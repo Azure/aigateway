@@ -286,7 +286,6 @@ The lab's helper script maps `user`, `models`, and `tools` to the role IDs, buil
 ./infra/assign-roles.sh tools "mcp:<mcp-server-name>" &&
   echo "🔐 You have the AI Gateway Tools User role on the MCP server"
 
-
 ```
 </details> <!-- gh -->
 
@@ -304,7 +303,6 @@ if ($?) { Write-Host "🔐 You have the AI Gateway Models User role on the alias
 # Or grant AI Gateway Tools User on one MCP server, which lets you list and call its tools, but not models
 ./infra/assign-roles.ps1 -Role tools -Scope "mcp:<mcp-server-name>"
 if ($?) { Write-Host "🔐 You have the AI Gateway Tools User role on the MCP server" }
-
 
 ```
 </details> <!-- gh -->
@@ -715,7 +713,6 @@ echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 export MY_OBJECT_ID="$(az ad signed-in-user show --query id -o tsv)"
 echo "👤 Your object ID: $MY_OBJECT_ID"
 
-
 # List your role assignments on the gateway and its assets, including the one that azd up created
 # Match the gateway by name: Bicep stores some scopes with resourcegroups in lower case
 echo "🔐 Your role assignments on $GATEWAY:"
@@ -742,7 +739,6 @@ Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 # Read your object ID in Microsoft Entra ID
 $MY_OBJECT_ID         = az ad signed-in-user show --query id -o tsv
 Write-Host "👤 Your object ID: $MY_OBJECT_ID"
-
 
 # List your role assignments on the gateway and its assets, including the one that azd up created
 # Match the gateway by name: Bicep stores some scopes with resourcegroups in lower case
@@ -936,7 +932,6 @@ echo "🔖 Model alias: $AI_GATEWAY_MODEL"
 export MY_OBJECT_ID="$(az ad signed-in-user show --query id -o tsv)"
 echo "👤 Your object ID: $MY_OBJECT_ID"
 
-
 # List your role assignments on the gateway and its assets, including the one that terraform apply created
 echo "🔐 Your role assignments on $GATEWAY:"
 az role assignment list --all --assignee "$MY_OBJECT_ID" \
@@ -962,7 +957,6 @@ Write-Host "🔖 Model alias: $env:AI_GATEWAY_MODEL"
 # Read your object ID in Microsoft Entra ID
 $MY_OBJECT_ID         = az ad signed-in-user show --query id -o tsv
 Write-Host "👤 Your object ID: $MY_OBJECT_ID"
-
 
 # List your role assignments on the gateway and its assets, including the one that terraform apply created
 Write-Host "🔐 Your role assignments on ${GATEWAY}:"
@@ -1131,11 +1125,12 @@ cd infra
 echo "📂 Sample folder: infra"
 
 # Create a virtual environment for the packages, and activate it
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate
 echo "📦 The virtual environment .venv is active"
 
 # Install the OpenAI and Azure Identity packages that the sample uses
-uv pip install -r requirements.txt
+pip install -r requirements.txt
 echo "📦 The OpenAI and Azure Identity packages are installed"
 ```
 </details> <!-- gh -->
@@ -1153,7 +1148,7 @@ python -m venv .venv
 Write-Host "📦 The virtual environment .venv is active"
 
 # Install the OpenAI and Azure Identity packages that the sample uses
-uv pip install -r requirements.txt
+pip install -r requirements.txt
 Write-Host "📦 The OpenAI and Azure Identity packages are installed"
 ```
 </details> <!-- gh -->
@@ -1666,18 +1661,30 @@ one alias or MCP server. To manage the gateway itself, use Contributor (`b24988a
 ### Sign in as the identity
 
 Sign in as `aigw-lab11-ops` in a separate Azure CLI profile, so your own sign-in stays as it is. `AZURE_CONFIG_DIR`
-picks the folder where the Azure CLI keeps its sign-in, and the `ops` helper runs one command with that profile:
+picks the folder where the Azure CLI keeps its sign-in, `AZURE_EXTENSION_DIR` points that profile at the
+`aigateway` extension you installed, and the `ops` helper runs one command with both:
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
 # Keep the identity's sign-in in its own Azure CLI profile, and run commands with it through the ops helper
 export OPS_CONFIG_DIR="$HOME/.azure-aigw-lab11-ops"
-ops() { AZURE_CONFIG_DIR="$OPS_CONFIG_DIR" az "$@"; }
+# The new profile has no extensions: point it at the folder of your aigateway extension
+export OPS_EXTENSION_DIR="$(dirname "$(az extension show -n aigateway --query path -o tsv)")"
+ops() { AZURE_CONFIG_DIR="$OPS_CONFIG_DIR" AZURE_EXTENSION_DIR="$OPS_EXTENSION_DIR" az "$@"; }
 
-# Sign in as aigw-lab11-ops with its client secret, then remove the secret from your shell
-ops login --service-principal --username "$OPS_APP_ID" --password="$OPS_SECRET" \
-  --tenant "$(az account show --query tenantId -o tsv)" --allow-no-subscriptions --output none &&
+# Sign in as aigw-lab11-ops with its client secret. It sees the gateway's subscription once its role assignment
+# applies: then remove the secret from your shell
+GATEWAY_SUB="$(cut -d/ -f3 <<< "$GATEWAY_ID")"
+if ops login --service-principal --username "$OPS_APP_ID" --password="$OPS_SECRET" \
+  --tenant "$(az account show --query tenantId -o tsv)" --allow-no-subscriptions --output none; then
+  if [ -n "$(ops account list --query "[?id=='$GATEWAY_SUB'].id" -o tsv)" ]; then
+    unset OPS_SECRET
+    echo "🔑 Signed in as aigw-lab11-ops in a separate Azure CLI profile"
+  else
+    echo "⏳ Signed in, but the role assignment hasn't applied yet: wait a minute, then run this block again"
+  fi
+fi
 ```
 </details> <!-- gh -->
 
@@ -1686,54 +1693,60 @@ ops login --service-principal --username "$OPS_APP_ID" --password="$OPS_SECRET" 
 ```powershell title="PowerShell"
 # Keep the identity's sign-in in its own Azure CLI profile, and run commands with it through the ops helper
 $OPS_CONFIG_DIR = Join-Path $HOME ".azure-aigw-lab11-ops"
+# The new profile has no extensions: point it at the folder of your aigateway extension
+$OPS_EXTENSION_DIR = Split-Path (az extension show -n aigateway --query path -o tsv)
 function ops {
-  $saved = $env:AZURE_CONFIG_DIR
+  $savedConfig, $savedExtensions = $env:AZURE_CONFIG_DIR, $env:AZURE_EXTENSION_DIR
   $env:AZURE_CONFIG_DIR = $OPS_CONFIG_DIR
-  try { az @args } finally { $env:AZURE_CONFIG_DIR = $saved }
+  $env:AZURE_EXTENSION_DIR = $OPS_EXTENSION_DIR
+  try { az @args } finally { $env:AZURE_CONFIG_DIR = $savedConfig; $env:AZURE_EXTENSION_DIR = $savedExtensions }
 }
 
-# Sign in as aigw-lab11-ops with its client secret, then remove the secret from your session
+# Sign in as aigw-lab11-ops with its client secret. It sees the gateway's subscription once its role assignment
+# applies: then remove the secret from your session
+$GATEWAY_SUB = $GATEWAY_ID.Split("/")[2]
 ops login --service-principal --username $OPS_APP_ID --password=$OPS_SECRET `
   --tenant (az account show --query tenantId -o tsv) --allow-no-subscriptions --output none
 if ($LASTEXITCODE -eq 0) {
-  Remove-Variable OPS_SECRET
+  if (ops account list --query "[?id=='$GATEWAY_SUB'].id" -o tsv) {
+    Remove-Variable OPS_SECRET
+    Write-Host "🔑 Signed in as aigw-lab11-ops in a separate Azure CLI profile"
+  } else {
+    Write-Host "⏳ Signed in, but the role assignment hasn't applied yet: wait a minute, then run this block again"
+  }
 }
 ```
 </details> <!-- gh -->
 
 A new client secret can take a minute to apply. If the sign-in fails with `AADSTS7000215: Invalid client secret
-provided`, wait a minute and run the sign-in again: the secret stays in your shell until the sign-in succeeds.
+provided`, wait a minute and run the sign-in again: the secret stays in your shell until the identity sees your
+subscription. Sign in again rather than run `az account list --refresh` with the identity's profile: while the role
+assignment applies, a refresh can find no subscription and remove the identity from the profile.
 
 ### Check what the identity can do
 
-The `az aigateway` commands read the gateway resource before they act on its assets, and AI Gateway Contributor
-doesn't include reading the gateway. So call the management API, version `2026-11-01`, with `az rest`. First,
-refresh the identity's subscriptions: it sees yours only once the role assignment applies, and `az rest` needs it to
-call the URL. Then manage an alias, try to create a runtime API key, and call the model:
+AI Gateway Contributor doesn't include reading the gateway resource, so point the `az aigateway` commands at the
+gateway and its assets by resource ID: `--gateway-id` for `list`, and `--ids` for `set`, `create`, `show`, `update`,
+and `delete`. With `-g` and `--gateway-name`, they read the gateway first and fail with `AuthorizationFailed`. Manage an
+alias, try to create a runtime API key, and call the model:
 
 <details open><summary>Bash</summary> <!-- gh -->
 
 ```bash title="Bash"
-# Refresh the identity's subscriptions: yours appears once the role assignment applies
-ops account list --refresh --query "[].name" -o tsv
-
-# The management API of the gateway's default workspace
-export WS_API="https://management.azure.com$GATEWAY_ID/workspaces/default"
-
 # Read the model aliases: allowed
-ops rest --method get --url "$WS_API/aliases?api-version=2026-11-01" --query "value[].name" -o tsv &&
+ops aigateway model-alias list --gateway-id "$GATEWAY_ID" --query "[].name" -o tsv &&
   echo "✅ aigw-lab11-ops can read the model aliases"
 
 # Create an alias for your model, then delete it: allowed
-ops rest --method put --url "$WS_API/aliases/ops-test?api-version=2026-11-01" --output none \
-  --body "{\"properties\":{\"backendModels\":[{\"resourceId\":\"$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models/$MODEL\"}]}}" &&
+OPS_ALIAS_ID="$GATEWAY_ID/workspaces/default/aliases/ops-test"
+ops aigateway model-alias set --ids "$OPS_ALIAS_ID" --output none \
+  --backend-model resource-id="$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models/$MODEL" &&
   echo "✅ aigw-lab11-ops created the alias ops-test"
-ops rest --method delete --url "$WS_API/aliases/ops-test?api-version=2026-11-01" &&
+ops aigateway model-alias delete --ids "$OPS_ALIAS_ID" --yes &&
   echo "🚮 aigw-lab11-ops deleted the alias ops-test"
 
 # Create a runtime API key: denied, because keys belong to the gateway, which needs Contributor
-ops rest --method put --url "https://management.azure.com$GATEWAY_ID/apiKeys/ops-test?api-version=2026-11-01" \
-  --body '{"properties":{"displayName":"ops-test"}}' --output none ||
+ops aigateway api-key create --ids "$GATEWAY_ID/apiKeys/ops-test" --output none ||
   echo "🚦 aigw-lab11-ops can't create runtime API keys"
 
 # Call the model with an app token: denied, because management roles don't grant runtime access
@@ -1748,31 +1761,21 @@ curl -sS -w "\n%{http_code}\n" "${AI_GATEWAY_URL%/}/default/models/openai/v1/cha
 <details><summary>PowerShell</summary> <!-- gh -->
 
 ```powershell title="PowerShell"
-# Refresh the identity's subscriptions: yours appears once the role assignment applies
-ops account list --refresh --query "[].name" -o tsv
-
-# The management API of the gateway's default workspace
-$WS_API = "https://management.azure.com$GATEWAY_ID/workspaces/default"
-
 # Read the model aliases: allowed
-ops rest --method get --url "$WS_API/aliases?api-version=2026-11-01" --query "value[].name" -o tsv
+ops aigateway model-alias list --gateway-id $GATEWAY_ID --query "[].name" -o tsv
 if ($LASTEXITCODE -eq 0) { Write-Host "✅ aigw-lab11-ops can read the model aliases" }
 
 # Create an alias for your model, then delete it: allowed
-# Write the request body to a file, which --body reads with the @ prefix, so that its quotes reach az intact
-@{ properties = @{ backendModels = @(@{ resourceId = "$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models/$MODEL" }) } } |
-  ConvertTo-Json -Depth 5 -Compress | Set-Content -Path alias.json
-ops rest --method put --url "$WS_API/aliases/ops-test?api-version=2026-11-01" --output none --body '@alias.json'
+$OPS_ALIAS_ID = "$GATEWAY_ID/workspaces/default/aliases/ops-test"
+ops aigateway model-alias set --ids $OPS_ALIAS_ID --output none `
+  --backend-model "resource-id=$GATEWAY_ID/workspaces/default/modelProviders/$PROVIDER/models/$MODEL"
 if ($LASTEXITCODE -eq 0) { Write-Host "✅ aigw-lab11-ops created the alias ops-test" }
-ops rest --method delete --url "$WS_API/aliases/ops-test?api-version=2026-11-01"
+ops aigateway model-alias delete --ids $OPS_ALIAS_ID --yes
 if ($LASTEXITCODE -eq 0) { Write-Host "🚮 aigw-lab11-ops deleted the alias ops-test" }
 
 # Create a runtime API key: denied, because keys belong to the gateway, which needs Contributor
-'{"properties":{"displayName":"ops-test"}}' | Set-Content -Path key.json
-ops rest --method put --url "https://management.azure.com$GATEWAY_ID/apiKeys/ops-test?api-version=2026-11-01" `
-  --body '@key.json' --output none
+ops aigateway api-key create --ids "$GATEWAY_ID/apiKeys/ops-test" --output none
 if ($LASTEXITCODE -ne 0) { Write-Host "🚦 aigw-lab11-ops can't create runtime API keys" }
-Remove-Item alias.json, key.json
 
 # Call the model with an app token: denied, because management roles don't grant runtime access
 Write-Host "🚦 Expect 403 Forbidden:"
@@ -1786,9 +1789,8 @@ try {
 </details> <!-- gh -->
 
 > **Checkpoint**
-> Your subscription and the alias list print, `ops-test` is created and deleted, the key fails with
-> `AuthorizationFailed` for `Microsoft.ApiManagement/aigateways/apiKeys/write`, and the model call returns `403`
-> with `Access denied`. If the refresh prints nothing, `az rest` fails with `Subscription '<id>' not found`, or
+> The alias list prints, `ops-test` is created and deleted, the key fails with `AuthorizationFailed` for
+> `Microsoft.ApiManagement/aigateways/apiKeys/write`, and the model call returns `403` with `Access denied`. If
 > reading the aliases fails with `AuthorizationFailed`, the role hasn't applied yet: new control-plane assignments
 > can take several minutes, so wait and run the block again.
 
@@ -2084,5 +2086,5 @@ the Azure CLI track.
 | :-- | :-: | --: |
 | [10 · Runtime API keys](../10-api-keys/README.md) | [All labs](../README.md) | [12 · Backend identities](../12-backend-identity/README.md) |
 
-<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (2 of 9)</sub>
+<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (2 of 11)</sub>
 <!-- gh:end -->

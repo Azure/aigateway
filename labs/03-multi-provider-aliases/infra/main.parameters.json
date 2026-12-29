@@ -8,8 +8,26 @@
     "location": {
       "value": "${AZURE_LOCATION}"
     },
-    "anthropicApiKey": {
-      "value": "${ANTHROPIC_API_KEY}"
+    "providerName": {
+      "value": "${PROVIDER_NAME=anthropic}"
+    },
+    "providerDisplayName": {
+      "value": "${PROVIDER_DISPLAY_NAME=Anthropic}"
+    },
+    "endpointUrl": {
+      "value": "${PROVIDER_ENDPOINT=https://api.anthropic.com}"
+    },
+    "authHeaderName": {
+      "value": "${PROVIDER_AUTH_HEADER=x-api-key}"
+    },
+    "authScheme": {
+      "value": "${PROVIDER_AUTH_SCHEME}"
+    },
+    "apiKey": {
+      "value": "${PROVIDER_API_KEY}"
+    },
+    "providerPath": {
+      "value": "${PROVIDER_PATH=/v1/messages}"
     },
     "fastModel": {
       "value": "${FAST_MODEL=claude-haiku-5-5}"

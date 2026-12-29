@@ -77,6 +77,7 @@
   .track-bar-label { display: none; }
   .track-tabs { max-width: 100%; }
   .track-tab { padding: 0 10px; }
+  .provider-bar-label { display: none; }
   .figure-svg { padding: 10px; }
   .footer-cols { grid-template-columns: repeat(2, 1fr); }
   .lab-actions .btn-ghost span, .lab-actions .btn-ghost { font-size: 12.5px; }

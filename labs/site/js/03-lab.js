@@ -40,15 +40,77 @@ function initTracks() {
   revealHash();
   addEventListener('hashchange', () => revealHash());
 }
-// A link to a step in another track, such as a step link in Troubleshooting, shows that track first.
+// A link to a step in another track, such as a step link in Troubleshooting, shows that track first. A link into
+// another provider's panel shows that provider.
 function revealHash(force = false) {
   let el;
   try { el = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch { return; }
   if (!el) return;
+  let shown = false;
   const panel = el.closest('.track-panel');
-  if (panel?.hidden) selectTrack(panel.dataset.track);
-  else if (!force) return;
+  if (panel?.hidden) { selectTrack(panel.dataset.track); shown = true; }
+  const pp = el.closest('.provider-panel');
+  if (pp?.hidden) { selectProvider(pp.dataset.providers.split(' ')[0]); shown = true; }
+  if (!shown && !force) return;
   requestAnimationFrame(() => el.scrollIntoView({ block: 'start' }));
+}
+
+// Provider panels: every group on the page shows the same provider. The tab the reader clicked stays where it is,
+// even when the groups above it change height.
+function selectProvider(id, { persist = true, anchor = null } = {}) {
+  const groups = $$('.providers').filter((g) => $$('.provider-tab', g).some((t) => t.dataset.provider === id));
+  if (!groups.length) return;
+  const before = anchor?.getBoundingClientRect().top;
+  groups.forEach((g) => {
+    $$('.provider-tab', g).forEach((t) => {
+      const on = t.dataset.provider === id;
+      t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1;
+      if (on) revealTab(t);
+    });
+    $$(':scope > .provider-panel', g).forEach((p) => { p.hidden = !p.dataset.providers.split(' ').includes(id); });
+  });
+  if (anchor) scrollBy(0, anchor.getBoundingClientRect().top - before);
+  if (persist) {
+    store.set('provider', id);
+    const u = new URL(location.href); u.searchParams.set('provider', id); history.replaceState(null, '', u);
+  }
+}
+// Scrolls a narrow tab strip sideways to show its selected tab, without moving the page.
+function revealTab(t) {
+  const s = t.parentElement;
+  const sr = s.getBoundingClientRect(), tr = t.getBoundingClientRect(), pad = 28;
+  if (tr.left < sr.left) s.scrollLeft -= sr.left - tr.left + pad;
+  else if (tr.right > sr.right) s.scrollLeft += tr.right - sr.right + pad;
+}
+// Fades the edges of a tab strip that has more tabs to scroll to.
+function fadeEdges(s) {
+  const max = s.scrollWidth - s.clientWidth;
+  s.classList.toggle('fade-start', s.scrollLeft > 1);
+  s.classList.toggle('fade-end', s.scrollLeft < max - 1);
+}
+function initProviders() {
+  const groups = $$('.providers');
+  if (!groups.length) return;
+  const strips = $$('.provider-tabs');
+  strips.forEach((s) => { s.addEventListener('scroll', () => fadeEdges(s), { passive: true }); fadeEdges(s); });
+  if ('ResizeObserver' in window) { const ro = new ResizeObserver((es) => es.forEach((e) => fadeEdges(e.target))); strips.forEach((s) => ro.observe(s)); }
+  groups.forEach((g) => {
+    const tabs = $$('.provider-tab', g);
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => selectProvider(t.dataset.provider, { anchor: t }));
+      t.addEventListener('keydown', (e) => {
+        const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        const n = tabs[(i + d + tabs.length) % tabs.length];
+        selectProvider(n.dataset.provider, { anchor: n });
+        n.focus();
+      });
+    });
+  });
+  const fromUrl = new URLSearchParams(location.search).get('provider');
+  const pref = fromUrl || store.get('provider', null);
+  if (pref) selectProvider(pref, { persist: !!fromUrl });
 }
 
 // Shows the tab with this label in every code tab group, such as Bash or PowerShell.

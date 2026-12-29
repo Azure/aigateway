@@ -74,7 +74,7 @@ Before you create, change, or delete Azure resources, confirm the subscription a
 | Track | Marker id | How to use it |
 | :-- | :-- | :-- |
 | Portal | `portal` | Click-by-click steps in the AI Gateway portal. You can't run them from a shell, so guide the user through them one screen at a time. |
-| Azure CLI | `cli` | `az aigateway` commands (extension 1.0.0b34 or later), plus `az rest` calls to Azure Resource Manager for what the extension can't do yet, in Bash and PowerShell variants. This is the easiest track for an agent to run. |
+| Azure CLI | `cli` | `az aigateway` commands (extension 1.0.0b36 or later), plus `az rest` calls to Azure Resource Manager for what the extension can't do yet, in Bash and PowerShell variants. This is the easiest track for an agent to run. |
 | REST API | `rest` | Raw Azure Resource Manager requests, for users who script against the API themselves. |
 | Bicep + azd | `iac` | A self-contained azd template in the lab folder (`azure.yaml` and `infra/main.bicep`): clone the repo, run `azd up` in the lab folder to create a new resource group with its own gateway, model, and the lab's feature, read the outputs with `azd env get-value`, change settings with `azd env set` and `azd provision`, and delete everything with `azd down --purge --force`. Lab 09 labels its track **Policy as code** (JSON policies applied by a script), and lab 21 **Bicep** (`az deployment sub create` with parameter files). |
 | Terraform | `terraform` | A root module in the lab's `terraform/` folder (the `azapi` provider for AI Gateway resources at API version `2026-11-01`, `azurerm` for the resource group, Foundry, and role assignments): clone the repo, set `ARM_SUBSCRIPTION_ID`, run `terraform init`, `terraform plan -out tfplan`, and `terraform apply tfplan` in that folder to create a new resource group `rg-aigw-labNN-tf` with its own gateway, model, and the lab's feature, read the outputs with `terraform output -raw`, change settings with `-var`, and delete everything with `terraform destroy -auto-approve`. Run the lab's scripts (`./infra/…`) from the lab's folder, not `terraform/`: from there, use `terraform -chdir=terraform …`. Needs Terraform 1.9 or later. |
@@ -92,7 +92,7 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   preview names (`blocked`, `required`, `apiFormat`), so read a resource back after you write it. Never use
   `Microsoft.ApiManagement/service`. In Bicep, omit `sku`, so the service default `Standard` applies (as with
   `az aigateway create`), and set no publisher properties. Don't declare a `Microsoft.Web/connectorGateways`
-  resource. Put `#disable-next-line BCP081` before each `aigateways` resource declaration, because Bicep has no
+  resource in a gateway template (labs 34 and 35 create their own namespace in a separate module). Put `#disable-next-line BCP081` before each `aigateways` resource declaration, because Bicep has no
   types for it. Gateway names are at most 24 characters, and a subscription
   can have at most five gateways in each region.
 - AI Gateway runs in a growing list of regions. List them with
@@ -100,34 +100,50 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   (display names; `az account list-locations` maps them to `--location` names), as in the Setup guide's
   **Find the available regions**. The portal can offer fewer regions than the CLI and Bicep. Templates that deploy
   Foundry models need a region where those models are available too.
-- The CLI track uses the `az aigateway` extension 1.0.0b34 or later (the Setup guide installs it). It calls API
+- The CLI track uses the `az aigateway` extension 1.0.0b36 or later (the Setup guide installs it). It calls API
   version `2026-11-01` and prints the same names as REST, Bicep, and Terraform (`modelProviderType`, a top-level
   `authentication`, `foundry.endpoint.url`, `telemetryExporterType`, `blockList`, `mode`, `count`, `period`).
   `--foundry` and `--custom` on `model-provider create` and `update` still take the preview input shape (a string
-  `endpoint`). Use it for gateways (including `network update`), providers, models
+  `endpoint`); write a URL in `--custom` as `"{endpoint:{url:'https://…'}}"`. Use it for gateways (including
+  `network update` and `network private-link-resource list`), providers (`--authentication` for credentials), models
   (`model create --foundry-resource-id … --deployment …` or `--deployment-config "{resourceId:…,modelName:…}"`),
-  aliases (`model-alias update --policies` for an alias's policies), model policies
-  (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies (`az aigateway policy`, which
-  keeps the other policies), telemetry exporters (`az aigateway telemetry-exporter`), API keys, and MCP servers
-  (`mcp update --versions`, `--allow-list`, `--block-list`, and `--policies` for agent hooks).
-  `az aigateway create` takes no `--sku`, secrets come from `api-key list-secrets --query primaryKey`, regeneration uses
+  aliases (`--backend-model … when=… selector-model-name=…`, `--selection-order`, `--session-key`,
+  `--selection-objective`, `--request-overrides`, `--failure`, `--max-retry-attempts`, and `--policies`), model
+  policies (`model policy set-token-limit`, `set-cost-limit`, `remove`), Gateway scope policies
+  (`az aigateway policy`, which keeps the other policies), telemetry exporters (`az aigateway telemetry-exporter`),
+  API keys, and MCP servers (`mcp update --versions`, `--allow-list`, `--block-list`, and `--policies` for agent
+  hooks). `az aigateway create` takes no `--sku` (the extension allows only `Consumption`, which the service
+  rejects), secrets come from `api-key list-secrets --query primaryKey`, regeneration uses
   `api-key regenerate --key-type primary` (`regeneratePrimaryKey`), `api-key update --state suspended|active` pauses a key, and
-  `model-alias set` creates an alias or updates the existing one. `--token-counter-key` takes one or more values,
-  such as `Identity IPAddress`. `model-provider update --foundry` and `--custom` merge a partial JSON value into the
-  provider's settings, and `mcp update --versions` and `--endpoints` change only what you pass, while `--policies`
-  replaces the whole array. 1.0.0b34 removed the content safety options: at model scope, read the policies, merge,
-  and write them with `model update --policies`; at Gateway scope, use `az rest`. `mcp create --failure-mode` is
-  ignored. `--api-format` can't express embeddings or decision models: pass
-  `--supported-endpoints /openai/v1/embeddings` or `typesafe/v1/systemone`. The track keeps `az rest` for what the
-  extension can't do yet: MCP server access (`accessState`), backend conditions, session affinity, failover, auto
-  model selection, content safety at Gateway scope, a gateway's private link resources, and writing a whole policy
-  array from a file. `model-alias show` reads every alias field, but `model-alias set` and
-  `update --backend-model` drop `when` and `selectorModelName`, so change those aliases only with `az rest`. In zsh, read secrets with
+  `model-alias set` creates an alias or updates the existing one. `model create` runs again only when every option
+  matches; otherwise it fails with `already exists and differs at`, so use `model update`. `--token-counter-key`
+  (or `--counter-key`) takes one or more values, such as `Identity IPAddress`. `model-provider update --foundry`,
+  `--custom`, and `--authentication` merge a partial JSON value into the provider's settings (and ignore `null`),
+  and `mcp update --versions` and `--endpoints` change only what you pass. `mcp update --policies` merges by policy
+  type and ID, `--policies '[]'` clears them, and `--replace-policies true` writes the whole array, while
+  `model update --policies` and `model-alias update --policies` replace the whole array. 1.0.0b34 removed the content
+  safety options, and 1.0.0b36 has none: at model scope, read the policies, merge, and write them with
+  `model update --policies`; at Gateway scope, use `az rest`. `mcp create --failure-mode` sets the `mode` of a
+  single `--url` endpoint and is rejected with `--endpoints`. `--api-format` can't express embeddings or decision
+  models: pass `--supported-endpoints /openai/v1/embeddings` or `typesafe/v1/systemone`. Identities with a workspace
+  role (AI Gateway Developer or Contributor) can't read the gateway, so their commands take `--gateway-id` (`list`)
+  or `--ids`, not `-g` and `--gateway-name`. The track keeps `az rest` for what the extension can't do yet: MCP
+  server access (`accessState`, because `mcp update --access-state` sends `Blocked` and the service accepts only
+  `blocked`), content safety at Gateway scope, resetting a provider's whole `authentication`, and writing a whole
+  policy array from a file. The CLI can't remove an alias's session affinity, auto model selection, or failure
+  rules: delete the alias and create it again. In zsh, read secrets with
   `printf "Prompt: " && read -rs VAR && echo`, never `read -rsp`. Tool servers have no top-level `failureMode`: an
   endpoint's `mode` (`failClosed` or `failOpen`) decides, and it defaults to `failOpen`. Connector tools come from an existing Azure Connector Namespace
   (`Microsoft.Web/connectorGateways`): create its MCP server and authorize its connections in Azure, then import it
   with **MCP servers** › **Import from Azure** and a gateway managed identity (audience `https://apihub.azure.com`).
-  Creating or deleting a gateway never creates or deletes a namespace.
+  Creating or deleting a gateway never creates or deletes a namespace. A per-user (`OnBehalfOfUser`) namespace
+  MCP server can't be imported that way: register its MCP URL as a remote MCP backend with `oauth2.tokenExchange.profile`
+  `entraOnBehalfOf`, scope `https://apihub.azure.com/Runtime.All`, and MCP version `2025-06-18` only (lab 34). On
+  first use, each user gets the JSON-RPC error `-32001` with a consent URL. A Foundry agent reaches such a server
+  through a toolbox (lab 35): the toolbox's `UserEntraToken` passthrough works only for Microsoft endpoints, so its
+  tool uses an `OAuth2` project connection to the gateway's MCP endpoint, with an app registration that has admin
+  consent to `https://ai.gateway.azure.com/Data.All`, and each user consents once to the toolbox and once to the
+  connector.
   Tracks that call `az rest` set `GATEWAY_ID` (from `az aigateway show`),
   `WS` (`https://management.azure.com$GATEWAY_ID/workspaces/default`), and `API`
   (`api-version=2026-11-01`) once. A `PATCH` replaces whole arrays such as `properties.policies`, so read,
@@ -196,8 +212,8 @@ Before you create, change, or delete Azure resources, confirm the subscription a
 - Policy changes take 20 to 60 seconds to apply. A token or request rate limit answers `429` with `Retry-After`, and
   a cost budget answers `403` `LlmCostQuotaExceeded`. At the time of writing, content safety is saved but not
   enforced on AI Gateway resources: only the Foundry deployment's content filter blocks, with `400` `content_filter`.
-- Alias routing at `2026-11-01` (the CLI has no flags for it, so use `az rest`; a `PATCH` replaces the whole
-  `backendModels` array and the whole `autoModelSelection` object):
+- Alias routing at `2026-11-01` (the CLI sets it with `model-alias set` and `update`, from 1.0.0b36; a REST `PATCH`
+  replaces the whole `backendModels` array and the whole `autoModelSelection` object):
   - Backend conditions: `backendModels[].when: "@cel(…)"` over `request.headers` and the caller. Guard header reads
     with `'h' in request.headers`; an unguarded read fails the request with `500`.
   - Session affinity: `sessionBackendPreference.key: "@cel(…)"` keeps a session on one backend model. Responses
@@ -215,7 +231,7 @@ Before you create, change, or delete Azure resources, confirm the subscription a
   `endpoint.url` and a managed identity audience. The gateway POSTs an Agent Hooks v0.1 `AgentContext` for each
   `tools/call` and expects `{"decision":"allow"|"deny","reason":"…"}`. A deny reaches the caller as HTTP `200` with
   `isError: true`, without the reason; with `failClosed`, a failure or a timeout of about 30 seconds looks the same.
-  The portal edits one intervention point per policy, and the CLI can't set it.
+  The portal edits one intervention point per policy; `mcp update --policies` (with `--replace-policies true`) sets both.
 - On-behalf-of MCP backends: `authentication.oauth2` with `grantType: tokenExchange` and
   `tokenExchange.profile: entraOnBehalfOf`, a `federatedClientApplication` (the token exchange app's client ID, and
   the client ID, not the principal ID, of a user-assigned identity attached to the gateway), and full delegated
@@ -286,7 +302,7 @@ Each entry shows the level, time, tracks, and the labs it needs.
 
 ### Models & routing
 
-- **03** [Publish models from any provider behind stable aliases](https://azure.github.io/aigateway/labs/03-multi-provider-aliases/index.md) `03-multi-provider-aliases` (Intermediate, 35 min · Portal, CLI, Bicep, Terraform · needs 02): Connect Anthropic or another non-Azure provider with a credential that stays in the gateway, publish its models behind callable aliases, call Claude with the native Messages API, and retarget an alias to a different backend model without changing a single client.
+- **03** [Publish models from any provider behind stable aliases](https://azure.github.io/aigateway/labs/03-multi-provider-aliases/index.md) `03-multi-provider-aliases` (Intermediate, 35 min · Portal, CLI, Bicep, Terraform · needs 02): Connect Anthropic, OpenAI, AWS Bedrock, Google, Hugging Face, or another non-Azure provider with a credential that stays in the gateway, publish its models behind callable aliases, call them with their native API, and retarget an alias to a different backend model without changing a single client.
 - **22** [Route an alias across models by priority and weight](https://azure.github.io/aigateway/labs/22-model-routing/index.md) `22-model-routing` (Intermediate, 25 min · Portal, CLI, Bicep, Terraform · needs 02): Put two Foundry models behind one alias, canary a new model version with an 80/20 weighted split, then prefer one model by priority, all without changing the model name that clients send.
 - **27** [Route alias requests with conditions and session affinity](https://azure.github.io/aigateway/labs/27-conditional-routing/index.md) `27-conditional-routing` (Intermediate, 30 min · Portal, CLI, Bicep, Terraform · needs 02): Send the requests that carry a research header to a larger model with a CEL backend condition, then split traffic between two models and keep every conversation on one of them with session affinity, all behind one alias.
 - **28** [Let the gateway choose the model for each request](https://azure.github.io/aigateway/labs/28-auto-model-selection/index.md) `28-auto-model-selection` (Intermediate, 25 min · Portal, CLI, Bicep, Terraform, Notebook · needs 02): Put gpt-5-mini and gpt-6-sol behind one alias and let Model Router pick one of them for each prompt. Prove which model served each request, switch the objective between cost and quality, and let callers override it per request.
@@ -301,6 +317,8 @@ Each entry shows the level, time, tracks, and the labs it needs.
 - **05** [Control which tools agents can call](https://azure.github.io/aigateway/labs/05-mcp-tool-controls/index.md) `05-mcp-tool-controls` (Intermediate, 25 min · Portal, CLI, Bicep, Terraform · needs 04): Publish only approved MCP tools with name patterns, block risky tools, take a whole MCP server offline, and cap tool traffic per caller with a request rate limit.
 - **30** [Govern MCP tool calls with agent hooks](https://azure.github.io/aigateway/labs/30-agent-hooks/index.md) `30-agent-hooks` (Advanced, 40 min · Portal, CLI, Bicep, Terraform · needs 04): Run your own allow-or-deny rules on every MCP tool call. An agent hooks policy asks an Azure function before the tool runs and again before the result reaches the agent, authenticated with the gateway's managed identity.
 - **33** [Connect Microsoft 365 Copilot to MCP tools as the signed-in user](https://azure.github.io/aigateway/labs/33-copilot-obo-mcp/index.md) `33-copilot-obo-mcp` (Advanced, 60 min · Portal, CLI, Bicep, Terraform · needs 04, 11): Let Microsoft 365 Copilot and Copilot Cowork call your MCP tools through Azure AI Gateway as the signed-in user. The gateway checks the user's role, then exchanges the user's token with Microsoft Entra ID on-behalf-of, so the backend sees the user and no secret leaves the gateway.
+- **34** [Send email as the signed-in user with Connector Namespace MCP tools](https://azure.github.io/aigateway/labs/34-connector-namespace-obo/index.md) `34-connector-namespace-obo` (Advanced, 45 min · Portal, CLI, Bicep, Terraform, Notebook · needs 04, 11): Let a LangChain agent send email from the signed-in user's own Outlook mailbox. Azure AI Gateway exchanges the user's token on behalf of the user and calls a per-user Office 365 Outlook MCP server hosted in a Connector Namespace, so the agent holds no key, no secret, and no shared mailbox.
+- **35** [Read SharePoint as the signed-in user with a Foundry toolbox agent](https://azure.github.io/aigateway/labs/35-foundry-toolbox-sharepoint-obo/index.md) `35-foundry-toolbox-sharepoint-obo` (Advanced, 45 min · Portal, CLI, Bicep, Terraform, Notebook · needs 34, 32): Give a Foundry agent with the Microsoft Copilot harness a toolbox whose SharePoint tools run as the signed-in user. The toolbox signs each user in to Azure AI Gateway with OAuth identity passthrough, and the gateway exchanges that token on behalf of the user for a per-user SharePoint MCP server of a Connector Namespace, so the agent sees only the documents that the user can see.
 
 ### Governance & cost
 
@@ -344,8 +362,8 @@ Each entry shows the level, time, tracks, and the labs it needs.
 | :-- | :-- | :-- |
 | 30-minute essentials | Everyone | 00 → 01 → 02 → 04 |
 | Platform engineer | Build the shared AI platform | 01 → 02 → 03 → 22 → 27 → 29 → 04 → 09 → 12 → 18 → 21 |
-| App & agent developer | Ship apps and agents on governed endpoints | 02 → 03 → 26 → 22 → 28 → 23 → 31 → 04 → 15 → 16 → 32 → 33 → 17 → 24 → 25 |
-| Security & compliance | Protect data, identities, and tools | 10 → 11 → 08 → 05 → 09 → 19 → 30 → 33 → 20 |
+| App & agent developer | Ship apps and agents on governed endpoints | 02 → 03 → 26 → 22 → 28 → 23 → 31 → 04 → 15 → 16 → 32 → 33 → 34 → 35 → 17 → 24 → 25 |
+| Security & compliance | Protect data, identities, and tools | 10 → 11 → 08 → 05 → 09 → 19 → 30 → 33 → 34 → 35 → 20 |
 | FinOps & operations | Control spend and run the gateway | 06 → 23 → 07 → 28 → 13 → 14 |
 <!-- gh:end -->
 
@@ -374,6 +392,8 @@ Each entry shows the level, time, tracks, and the labs it needs.
 | Tool threat protection: Defender and Purview evaluate tool calls for injection and data risk | 19 Tool threat protection |
 | Agent hooks: Run your own allow-or-deny rules on every MCP tool call and result, in an Azure function | 30 Agent hooks |
 | Copilot tools as the signed-in user: Let Microsoft 365 Copilot call MCP tools as each signed-in user, with Microsoft Entra on-behalf-of at the gateway | 33 Copilot on-behalf-of |
+| Email as the signed-in user: Let a LangChain agent send email from each user's own Outlook, through a Connector Namespace MCP server and on-behalf-of at the gateway | 34 Connector Namespace on-behalf-of |
+| SharePoint as the signed-in user: Let a Foundry agent read and write each user's own SharePoint documents, through a toolbox with OAuth identity passthrough and on-behalf-of at the gateway | 35 Foundry toolbox on-behalf-of |
 | Agent 365 governance: Inventory and block MCP servers and tools from the Microsoft 365 admin center | 20 Agent 365 governance |
 | Coding-agent plugin: Let Copilot, Claude Code, Cursor, or Gemini build on your gateway, and migrate AI assets from API Management | 17 Coding-agent plugin |
 | GitHub Copilot on your models and tools: Run Copilot in VS Code, the CLI, the SDK, and the app on models and MCP tools your gateway governs | 24 GitHub Copilot BYOK |

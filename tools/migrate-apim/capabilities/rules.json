@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
-  "targetCapabilities": "aigateway-1.0.0b31",
-  "description": "How APIM shapes land on Azure AI Gateway. Source shape -> target capability -> verdict -> the plan item kind to raise when the mapping is not direct. Prose form lives in tools/migrate-apim/README.md; this is the executable form, so a new AI Gateway release is a data change.",
+  "targetCapabilities": "aigateway-1.0.0b36",
+  "description": "How APIM shapes land on Azure AI Gateway. Source shape -> target capability -> verdict -> the plan item kind to raise when the mapping is not direct. This is the executable form of the mappings documented in tools/migrate-apim/README.md.",
   "verdicts": {
     "native": "Direct equivalent. The item is ready and carries pre-shaped target objects.",
     "partial": "Maps, but the semantics differ. Raises an item so the difference is chosen, not assumed.",
@@ -247,18 +247,19 @@
       "answer": "choose",
       "capabilityId": "alias.create",
       "proposal": "accept-loss",
+      "rationale": "This API's backend pool pins a session to a backend. There is no verified translation from APIM session affinity to an alias session key, so it is not carried over. Without affinity, requests in a session can move between backends.",
       "options": [
         {
           "value": "accept-loss",
-          "consequence": "Migrate without affinity, and configure it afterwards by hand."
+          "consequence": "Migrate without affinity. Configure and verify it separately if you have an equivalent session key."
         },
         {
           "value": "retain-in-apim",
-          "consequence": "Keep this API on APIM until affinity can be authored."
+          "consequence": "Keep this API on APIM until affinity can be migrated."
         },
         {"value": "block", "consequence": "Stop the migration until it can be carried over."}
       ],
-      "note": "`block` is here because stopping the migration is the option an operator loses if nobody writes it down: this is a gap the target does not have, only the tooling. The item's sentence names which CLI gap it is, so it is composed in the planner rather than stated here."
+      "note": "The alias flags let an operator supply a key, but do not establish that APIM's affinity behavior can be preserved."
     },
     {
       "id": "assets/apis-cataloguefetched",
@@ -497,7 +498,7 @@
       "where": {"name": ["azure-openai-content-safety", "llm-content-safety"]},
       "verdict": "gap",
       "answer": "choose",
-      "rationale": "Content-safety flags are visible in the CLI but are not supported on typed aigateways. The policy also pulls in a separate Content Safety backend.",
+      "rationale": "Azure AI Gateway currently has no equivalent Content Safety policy. The policy also depends on a separate Content Safety backend, which is surfaced as a migration dependency.",
       "proposal": "retain-in-apim"
     },
     {
@@ -610,12 +611,16 @@
             "consequence": "Say what the condition was for in the priority and weight of the alias backend models, as far as it can be said that way."
           },
           {
+            "value": "translate-to-cel",
+            "consequence": "Supply operator-approved conditions for the model alias backends, citing the APIM expressions and explaining assumptions, first match and fallthrough."
+          },
+          {
             "value": "retain-in-apim",
             "consequence": "Keep this workload on APIM, where the routing logic still runs."
           }
         ],
         "proposal": "compensate",
-        "rationale": "The source decides where the request goes with logic the target has no place for: a policy expression, a branch of a `choose`, or both. The alias backend pool carries the set of backends and their priority and weight, not the rule that picked among them."
+        "rationale": "The alias backend pool carries backends and their priority and weight, but does not automatically reproduce APIM expressions or the first-match behavior of `choose`."
       }
     },
     {

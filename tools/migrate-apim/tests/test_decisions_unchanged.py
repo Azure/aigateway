@@ -21,6 +21,7 @@ commit. A diff here is either a bug or a deliberate answer to a new question.
 
 from __future__ import annotations
 
+import copy
 import json
 import pathlib
 
@@ -72,6 +73,20 @@ def scrub(value):
     return value
 
 
+def snapshot(plan):
+    """The plan's decisions, without the catalog it was planned against.
+
+    `target.capabilities` restates the loaded catalog -- its name, its CLI
+    version, its operations, `unsupported` and `serviceOnly` -- and adopting a
+    release changes it by design. It is not a decision, and pinning it here
+    made every adoption edit this file. Whether it mirrors the catalog is held
+    in test_plan instead.
+    """
+    scrubbed = scrub(plan)
+    scrubbed.get("target", {}).pop("capabilities", None)
+    return scrubbed
+
+
 class TestTheDecisionsAreTheOnesThatWereThereBefore:
     def test_every_element_resolves_to_the_decision_it_did(self):
         expected = json.loads(GOLDEN.read_text())["resolution"]
@@ -86,8 +101,19 @@ class TestTheDecisionsAreTheOnesThatWereThereBefore:
 
     def test_the_plan_is_the_one_that_was_there(self, inventory, capabilities):
         expected = json.loads(GOLDEN.read_text())["plan"]
-        actual = scrub(build_plan(inventory, capabilities))
+        actual = snapshot(build_plan(inventory, capabilities))
         assert actual == expected
+
+    def test_a_new_catalog_release_does_not_move_the_snapshot(self, inventory, capabilities):
+        """Adopting a CLI release must not, on its own, move the golden."""
+        catalog = copy.deepcopy(capabilities.catalog)
+        catalog["cliEvidence"]["documentedVersion"] = "9.9.9b999"
+        catalog["serviceOnly"] = [{"id": "test-only", "cliGap": "-", "evidence": "-",
+                                   "authoring": "armOnly", "incomplete": "test"}]
+        catalog["unsupported"] = [*catalog.get("unsupported", []), "test-only-unsupported"]
+        released = CapabilityMap(catalog, capabilities.rules, catalog_name="aigateway-9.9.9b999")
+        expected = json.loads(GOLDEN.read_text())["plan"]
+        assert snapshot(build_plan(inventory, released)) == expected
 
     def test_the_golden_covers_every_element_the_collector_classifies(self):
         """A snapshot that quietly stops covering something proves nothing."""

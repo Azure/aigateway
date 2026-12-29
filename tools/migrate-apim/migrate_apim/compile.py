@@ -179,6 +179,60 @@ def check_capabilities(catalog: dict[str, Any], surface: dict[str, Any], out: Co
             )
 
 
+_SERVICE_ONLY_AUTHORING = frozenset({"armOnly", "portalOnly"})
+
+
+def check_service_only(catalog: dict[str, Any], out: Compilation) -> None:
+    """Every `serviceOnly` entry says how it was established and what is missing.
+
+    An entry tells the planner the gateway can do something the CLI cannot
+    author, so it is only as good as its evidence. Each has to name the CLI gap,
+    the evidence, and how it is authored instead; one that gives no target
+    property and no shape or values to write there cannot be authored from what
+    it records, and has to say so in `incomplete` rather than read as a recipe.
+    The schema holds the shape; this holds the content, and runs without
+    `jsonschema` installed.
+    """
+    entries = catalog.get("serviceOnly") or []
+    out.cover(f"{len(entries)} serviceOnly entries for evidence, CLI gap, authoring and completeness")
+    unsupported = set(catalog.get("unsupported") or [])
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            out.error("service-only-entry", f"serviceOnly[{index}] is not an object")
+            continue
+        eid = entry.get("id") or f"serviceOnly[{index}]"
+        if eid in seen:
+            out.error("service-only-entry", f"{eid}: listed more than once")
+        seen.add(eid)
+        if eid in unsupported:
+            out.error(
+                "service-only-entry",
+                f"{eid}: is also `unsupported`. One means the workload moves by hand, the "
+                "other that it cannot move; an entry cannot be both.",
+            )
+        for field in ("evidence", "cliGap"):
+            value = entry.get(field)
+            if not isinstance(value, str) or not value.strip():
+                out.error("service-only-entry", f"{eid}: has no {field}")
+        if entry.get("authoring") not in _SERVICE_ONLY_AUTHORING:
+            out.error(
+                "service-only-entry",
+                f"{eid}: authoring is {entry.get('authoring')!r}, not one of "
+                f"{sorted(_SERVICE_ONLY_AUTHORING)}",
+            )
+        if "incomplete" in entry:
+            value = entry["incomplete"]
+            if not isinstance(value, str) or not value.strip():
+                out.error("service-only-entry", f"{eid}: incomplete is present but says nothing")
+        elif not entry.get("property") or not (entry.get("values") or entry.get("shape")):
+            out.error(
+                "service-only-entry",
+                f"{eid}: records no property with values or a shape to author, and does not "
+                "say what is missing in `incomplete`",
+            )
+
+
 # -------------------------------------------------------------- the pins
 
 _PIN = re.compile(r"1\.0\.0b\d+")
@@ -1077,6 +1131,7 @@ def compile_contract(
 
     check_schemas(catalog, rules, out)
     check_capabilities(catalog, surface, out)
+    check_service_only(catalog, out)
     check_pins(catalog, catalog_path, rules, surface, out)
     check_rules(catalog, rules, out)
     check_where_operators(rules, out)

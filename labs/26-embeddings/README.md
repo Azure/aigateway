@@ -1142,14 +1142,42 @@ tokens. Grant Models User separately on the chat and embedding aliases, then sig
 The notebook uses the same identity-based access. No runtime key is created.
 
 The samples read `AI_GATEWAY_URL`, `AI_GATEWAY_EMBEDDINGS_MODEL`, and `AI_GATEWAY_MODEL` from the environment.
-Run the commands from the lab folder.
+Run the commands from the lab folder. Install the SDK in a virtual environment: macOS has no `python` or `pip`
+command outside one, and Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
-```bash title="Python"
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Install the samples' requirements: the openai, azure-identity, and requests packages
-uv pip install -r infra/requirements.txt &&
+pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK and Azure Identity are installed"
-# Alternate: python -m pip install -r infra/requirements.txt
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the samples' requirements: the openai, azure-identity, and requests packages
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The OpenAI SDK and Azure Identity are installed" }
+```
+</details> <!-- gh -->
+
+> **Checkpoint**
+> Your prompt starts with `(.venv)`. Run the samples' `python` commands in this shell. In a new shell, activate
+> `.venv` again from the lab's folder before you run them.
 
 ### Embed with the OpenAI SDK
 
@@ -1376,16 +1404,46 @@ print(f"Tokens:   {completion.usage.total_tokens} with {chat_model}" if completi
 
 ### Ask a question
 
-```bash title="Bash or PowerShell"
-# Install the app's requirements, if you haven't on the Code track
-uv pip install -r infra/requirements.txt &&
+If you didn't install the SDK on the Code track, create the virtual environment and install it here. Skip the first
+two commands when your prompt already starts with `(.venv)`.
+
+<details open><summary>Bash</summary> <!-- gh -->
+
+```bash title="Bash"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
+# Install the packages that the app uses: openai, azure-identity, and requests
+pip install -r infra/requirements.txt &&
   echo "📦 The OpenAI SDK and Azure Identity are installed"
-# Alternate: python -m pip install -r infra/requirements.txt
 
 # Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
 echo "🤖 Mini RAG through the gateway:"
 python infra/rag.py
 ```
+</details> <!-- gh -->
+
+<details><summary>PowerShell</summary> <!-- gh -->
+
+```powershell title="PowerShell"
+# Use this platform's Python interpreter: python on Windows, python3 on Linux, macOS, and Cloud Shell
+$python = $IsWindows ? "python" : "python3"
+
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+& $python -m venv .venv
+& (Join-Path .venv ($IsWindows ? "Scripts" : "bin") "Activate.ps1")
+if ($?) { Write-Host "📦 Virtual environment .venv is active" }
+
+# Install the packages that the app uses: openai, azure-identity, and requests
+pip install -r infra/requirements.txt
+if ($?) { Write-Host "📦 The OpenAI SDK and Azure Identity are installed" }
+
+# Run the app with its default question: it embeds the articles and the question, then answers with gpt-5-mini
+Write-Host "🤖 Mini RAG through the gateway:"
+python infra/rag.py
+```
+</details> <!-- gh -->
 
 Expected output (your answer differs):
 
@@ -1400,6 +1458,8 @@ Tokens:   373 with gpt-5-mini
 ```
 
 ### Ask your own question
+
+Run it in the same shell, where `.venv` is active:
 
 ```bash title="Bash or PowerShell"
 # Ask a question that no article answers: the app should say so instead of making something up
@@ -1595,8 +1655,9 @@ Expected output:
 ### Run an ingestion burst
 
 [infra/ingest.py](infra/ingest.py) sends eight batches of 20 short chunks, about 800 tokens each, with the SDK's
-retries turned off so that you see every response. The gateway applies a new token limit within about 30 seconds, so
-if you added it a moment ago, wait half a minute first.
+retries turned off so that you see every response. Run it in the shell where `.venv` is active, from the Code track
+or **Ask a question**. The gateway applies a new token limit within about 30 seconds, so if you added it a moment
+ago, wait half a minute first.
 
 <!-- include: infra/ingest.py -->
 <!-- gh:begin include: generated by "npm run sync" from the metadata, do not edit -->
@@ -1832,5 +1893,5 @@ don't touch them, because the Bicep + azd and Terraform tracks created their own
 | :-- | :-: | --: |
 | [23 · Streaming responses](../23-streaming-responses/README.md) | [All labs](../README.md) | [31 · Jev decisions](../31-jev-decisions/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (3 of 15)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (3 of 17)</sub>
 <!-- gh:end -->

@@ -1556,15 +1556,21 @@ Write-Host "🤖 Calling $env:AI_GATEWAY_MODEL with Chat Completions and the Res
 ### Install the SDK
 
 Each sample reads `AI_GATEWAY_URL` and `AI_GATEWAY_MODEL` from the environment and uses a refreshing
-Entra credential. Your signed-in identity needs Models User on the alias. Run the commands from the lab folder.
+Entra credential. Your signed-in identity needs Models User on the alias. Run the commands from the lab folder. The
+Python tab installs the SDK in a virtual environment: macOS has no `python` or `pip` command outside one, and
+Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
 <details open><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Move into the samples folder, and install the OpenAI SDK for Python that requirements.txt lists
 cd infra
-uv venv && uv pip install -r requirements.txt
-# Alternate: python -m pip install -r requirements.txt
+pip install -r requirements.txt     # the openai and azure-identity packages
 echo "📦 The OpenAI SDK for Python and Azure Identity are installed"
 ```
 </details> <!-- gh -->
@@ -1957,5 +1963,5 @@ terraform -chdir=terraform destroy -auto-approve &&
 | :-- | :-: | --: |
 | [01 · Provision a gateway](../01-provision-gateway/README.md) | [All labs](../README.md) | [03 · Multi-provider aliases](../03-multi-provider-aliases/README.md) |
 
-<sub>Learning paths: [30-minute essentials](../README.md#learning-paths) (3 of 4) · [Platform engineer](../README.md#learning-paths) (2 of 11) · [App & agent developer](../README.md#learning-paths) (1 of 15)</sub>
+<sub>Learning paths: [30-minute essentials](../README.md#learning-paths) (3 of 4) · [Platform engineer](../README.md#learning-paths) (2 of 11) · [App & agent developer](../README.md#learning-paths) (1 of 17)</sub>
 <!-- gh:end -->

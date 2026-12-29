@@ -381,8 +381,9 @@ Remove-Item policies.json
 
 ### Add the daily budget to Opus
 
-`--policies` replaces the alias's whole list of policies, so give the Opus alias both: the token limit, and a cost
-limit of $5 per day for each caller. The cost limit's `id` names its counter.
+`model-alias update` keeps the policies when you leave out `--policies`, but `--policies` replaces the alias's whole
+list, so give the Opus alias both: the token limit, and a cost limit of $5 per day for each caller. The cost limit's
+`id` names its counter.
 
 <details open><summary>Bash</summary> <!-- gh -->
 
@@ -2405,5 +2406,5 @@ if another provider on the gateway uses the account. Otherwise, remove it in the
 | :-- | :-: | --: |
 | [24 · GitHub Copilot BYOK](../24-github-copilot-byok/README.md) | [All labs](../README.md) | [18 · Private networking](../18-private-networking/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (15 of 15)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (17 of 17)</sub>
 <!-- gh:end -->

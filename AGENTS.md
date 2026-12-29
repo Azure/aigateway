@@ -14,6 +14,38 @@ Guidance for coding agents (GitHub Copilot, Claude Code, Codex, Cursor, and othe
 | `tools/` | Standalone command line tools. `tools/migrate-apim/` inventories the AI assets of an Azure API Management instance for migration to AI Gateway | Only when asked. Read [`tools/migrate-apim/README.md`](tools/migrate-apim/README.md) first |
 | `samples/` | The samples catalog | Only when asked |
 
+## Commits and pull requests
+
+Title every commit and pull request with a [Conventional Commits](https://www.conventionalcommits.org)
+prefix, so somebody scanning the history can tell what a change was for without opening it:
+
+| Prefix | Use it for |
+|---|---|
+| `feat` | A new capability someone can use |
+| `fix` | Defective behaviour corrected |
+| `chore` | Pins, dependencies, release promotion, tooling, CI, agent guidance |
+| `docs` | Prose only: READMEs, labs, the command reference |
+
+Name the area in parentheses where there is one — `fix(migrate-apim):`, `chore(cli):`,
+`docs(labs):` — and keep the subject a plain statement of what changed, under about 70
+characters. `fix(migrate-apim): redact the temp-file path on Windows` says what moved;
+"Redact the file argument this run wrote, not one shaped like a path" makes the reader open
+the diff to find out.
+
+Keep the body short, and in this order:
+
+1. **The problem as whoever hit it saw it** — the failing command, the wrong output, the red
+   test. Show it; do not narrate it in the vocabulary of the fix.
+2. **What changed**, in a sentence or two.
+3. **How it was verified** — the suite, `npm run check`, `migrate-apim compile`, a live run.
+
+Leave out what the diff already shows, the history of how you arrived at the fix, and anything
+a reader has to know the fix to follow. A reviewer reads the problem statement to judge whether
+the fix is the right one, so give them something to judge.
+
+One concern per pull request. A fix and a docs change that happen to be in the same area are
+still two.
+
 ## Labs essentials
 
 Run these from `labs/` (Node.js 20 or later):

@@ -218,6 +218,56 @@ class TestRulesThatCannotBeApplied:
         assert "proposal-is-an-option" in codes(compile_with(rules=rules))
 
 
+class TestServiceOnlyEntriesAreEvidenced:
+    """What the planner reads from `serviceOnly` has to hold up, whatever the release lists."""
+
+    ENTRY = {
+        "id": "test-service-only", "property": "aliases.properties.example",
+        "summary": "A capability the CLI cannot author.", "values": ["a"],
+        "cliGap": "No flag.", "evidence": "Probed.", "authoring": "armOnly",
+    }
+
+    def _compile(self, compile_with, shipped, *entries, unsupported=None):
+        catalog = copy.deepcopy(shipped[0])
+        catalog["serviceOnly"] = [copy.deepcopy(e) for e in entries]
+        if unsupported is not None:
+            catalog["unsupported"] = unsupported
+        return [d for d in compile_with(catalog=catalog).errors if d.check == "service-only-entry"]
+
+    def test_a_complete_entry_passes(self, compile_with, shipped):
+        assert self._compile(compile_with, shipped, self.ENTRY) == []
+
+    @pytest.mark.parametrize("field", ["evidence", "cliGap"])
+    def test_an_entry_without_its_evidence_is_caught(self, compile_with, shipped, field):
+        entry = {**self.ENTRY, field: " "}
+        [diagnostic] = self._compile(compile_with, shipped, entry)
+        assert field in diagnostic.message
+
+    def test_an_entry_without_authoring_is_caught(self, compile_with, shipped):
+        entry = {k: v for k, v in self.ENTRY.items() if k != "authoring"}
+        [diagnostic] = self._compile(compile_with, shipped, entry)
+        assert "authoring" in diagnostic.message
+
+    def test_an_entry_with_nothing_to_author_must_say_it_is_incomplete(
+        self, compile_with, shipped
+    ):
+        entry = {k: v for k, v in self.ENTRY.items() if k != "values"}
+        [diagnostic] = self._compile(compile_with, shipped, entry)
+        assert "incomplete" in diagnostic.message
+        assert self._compile(compile_with, shipped, {**entry, "incomplete": "shape unknown"}) == []
+
+    def test_an_empty_incomplete_is_caught(self, compile_with, shipped):
+        assert self._compile(compile_with, shipped, {**self.ENTRY, "incomplete": ""})
+
+    def test_an_entry_also_unsupported_is_caught(self, compile_with, shipped):
+        [diagnostic] = self._compile(compile_with, shipped, self.ENTRY,
+                                     unsupported=[self.ENTRY["id"]])
+        assert "unsupported" in diagnostic.message
+
+    def test_a_duplicated_entry_is_caught(self, compile_with, shipped):
+        assert self._compile(compile_with, shipped, self.ENTRY, self.ENTRY)
+
+
 class TestTheSnapshotIsOfThisRelease:
     """The digest is the only thing joining an offline check to a real wheel."""
 
@@ -686,7 +736,7 @@ class TestACleanRunSaysWhatItChecked:
     def test_every_check_reports_what_it_covered(self, compile_with, shipped):
         documented = shipped[0]["cliEvidence"]["documentedVersion"]
         covered = compile_with(newest_release=f"cli-v{documented}").covered
-        assert len(covered) == 14, covered
+        assert len(covered) == 15, covered
 
     def test_the_counts_are_the_real_ones(self, compile_with, shipped):
         catalog, rules, surface = shipped

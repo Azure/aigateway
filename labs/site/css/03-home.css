@@ -61,7 +61,6 @@ a.hx-group:is(:hover, :focus-visible, [aria-expanded="true"]) .hx-title { color:
 .hx-tile { display: inline-grid; place-items: center; width: 28px; height: 28px; overflow: hidden; border-radius: 8px; background: var(--bg-2); color: var(--fg-2); }
 .hx-tile .hx-ico, .hx-brand { width: 16px; height: 16px; }
 .hx-brand { object-fit: contain; }
-.hx-tile[data-brand="openai"] .hx-brand { width: 30px; height: 30px; } /* the product's OpenAI mark carries its own padding */
 /* OpenAI, Google Gemini, and TypeSafe AI ship a mark for each theme, as in the product. */
 .hx-brand-dark, [data-theme="dark"] .hx-brand-light { display: none; }
 [data-theme="dark"] .hx-brand-dark { display: block; }

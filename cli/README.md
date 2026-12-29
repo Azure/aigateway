@@ -1,163 +1,295 @@
 # Azure AI Gateway CLI
 
-Use `az aigateway` (or the `az aig` shorthand) to create gateways and manage
-model aliases, providers, MCP servers, policies, identities, networking, and
-client keys.
-The CLI is in **public preview**. This guide and the
-[searchable command reference](command-reference.md) cover release **1.0.0b34**.
-The CLI implementation is distributed as a released Azure CLI extension,
-not built from this plugin checkout.
+The `az aigateway` Azure CLI extension is in **public preview**. This guide
+covers **1.0.0b37**. See [GitHub releases](https://github.com/Azure/aigateway/releases)
+for versioned notes and downloads, and the [command reference](command-reference.md)
+for commands and options.
 
-## Install
+## Prerequisites
 
-Install [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
-**2.75.0 or later** first. Then open the
-[CLI releases list](https://github.com/Azure/aigateway/releases) and choose
-the newest published `cli-v...` release, including previews. GitHub's
-`releases/latest` endpoint can omit previews.
+- [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) 2.75.0
+  or later. Sign in with `az login` and select the subscription you want to use.
+- Permission to create a resource group and gateway, assign roles on gateway
+  assets, and grant the gateway identity access to a Microsoft Foundry account.
+- A Microsoft Foundry account with a deployed chat completions model.
+- [jq](https://jqlang.org/download/) for Bash, or PowerShell 7 or later.
 
-Download that release's `aigateway-<version>-py3-none-any.whl` asset and
-compare its SHA-256 with the asset's published digest **before installing**, or
-use the pinned installer scripts ([`install.sh`](install.sh) /
-[`install.ps1`](install.ps1), also published at
-`https://aka.ms/aigateway-cli-install` and
-`https://aka.ms/aigateway-cli-install-ps`) which verify the SHA-256 digest
-automatically before installing.
-If the asset digest and release notes disagree, do not install until the
-release owner resolves the mismatch.
-The following examples install the reviewed `1.0.0b34` release. If a newer
-release is available, use its wheel URL and its own published digest instead;
-do not reuse this checksum for another version.
-An agent must obtain approval before installing or upgrading a tool.
+## 1. Install the CLI extension
 
-**Bash**
+The installers verify the extension before installing it. `az aig` is shorthand
+for `az aigateway`.
+
+### Bash
 
 ```bash
-WHEEL="aigateway-1.0.0b34-py3-none-any.whl"
-curl -fL --output "$WHEEL" \
-  "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b34/$WHEEL" || exit 1
-printf '%s  %s\n' \
-  'f4f1c509ccf0e8c5f135604f318bc60077eb14b4cef9036456f266874b9c5c86' "$WHEEL" \
-  | sha256sum --check || exit 1
-az extension add --source "$WHEEL" --upgrade
+curl -fsSL https://aka.ms/aigateway-cli-install | bash
+az aig version && az aig --help
 ```
 
-On macOS without `sha256sum`, use `shasum -a 256 --check` instead.
-
-**PowerShell**
+### PowerShell
 
 ```powershell
-$wheel = "aigateway-1.0.0b34-py3-none-any.whl"
-Invoke-WebRequest -Uri "https://github.com/Azure/aigateway/releases/download/cli-v1.0.0b34/$wheel" `
-  -OutFile $wheel -ErrorAction Stop
-$expected = "f4f1c509ccf0e8c5f135604f318bc60077eb14b4cef9036456f266874b9c5c86"
-if ((Get-FileHash $wheel -Algorithm SHA256).Hash -ne $expected) {
-  throw "CLI wheel checksum mismatch; do not install."
-}
-az extension add --source $wheel --upgrade
-if ($LASTEXITCODE -ne 0) { throw "CLI extension installation failed." }
+irm https://aka.ms/aigateway-cli-install-ps | iex
+az aig version; az aig --help
 ```
 
-Verify the installation without signing in to Azure:
+## 2. Create a gateway
+
+Create a resource group and gateway. Set CLI defaults so the remaining
+commands use that gateway without repeating its resource group and name.
+
+### Bash
 
 ```bash
-az aigateway version
-az aig version
-az aigateway --help
+RG="rg-aigateway-quickstart"
+LOCATION="eastus2"
+GATEWAY="aigw-quickstart-$RANDOM"
+
+az group create --name "$RG" --location "$LOCATION"
+az aigateway create --resource-group "$RG" --name "$GATEWAY" --location "$LOCATION"
+az configure --defaults group="$RG" aigateway="$GATEWAY"
 ```
 
-For this release, `version` reports extension `aigateway`, version
-`1.0.0b34`, and default API `2026-11-01` (with 1-line fallback to
-`2025-09-01-preview` via `AZURE_AIGATEWAY_API_VERSION=2025-09-01-preview`,
-`az config set aigateway.api_version=2025-09-01-preview`, or
-`--api-version 2025-09-01-preview`). Do not substitute legacy
-`az ai-gateway`, a source build, or locally patched installed modules.
+### PowerShell
 
-## Quickstart
+```powershell
+$RG = "rg-aigateway-quickstart"
+$Location = "eastus2"
+$Gateway = "aigw-quickstart-$(Get-Random -Maximum 99999)"
 
-### 1. Create a gateway in an existing resource group
-
-You need preview access, a supported region, and permission to create the
-gateway in the selected subscription/resource group. Ask the subscription
-owner to prepare provider registration and other prerequisites.
-Connected services and model calls may incur charges.
-
-These examples use Bash. Replace the placeholders and stop on any error.
-Keep the explicit subscription when copying commands.
-
-```bash
-az login
-SUBSCRIPTION="<subscription-id>"
-RG="<existing-resource-group>"
-GATEWAY="<globally-unique-gateway-name>"
-LOCATION="<supported-region>"
-
-az aigateway create --subscription "$SUBSCRIPTION" \
-  -g "$RG" -n "$GATEWAY" --location "$LOCATION"
-az aigateway show --subscription "$SUBSCRIPTION" \
-  -g "$RG" -n "$GATEWAY" -o json
+az group create --name $RG --location $Location
+az aigateway create --resource-group $RG --name $Gateway --location $Location
+az configure --defaults group="$RG" aigateway="$Gateway"
 ```
 
-Check the returned type is `Microsoft.ApiManagement/aigateways` and
-provisioning has succeeded before adding assets. This is not a legacy
-API Management `service` resource.
+## 3. Publish models and an MCP server
 
-### 2. Register a public MCP server
+Replace `<foundry-account-name>` with an account from the list. Import its
+deployments, publish their default aliases, and register the Microsoft Learn
+MCP server. Import grants the gateway's managed identity **Foundry User** on
+the Foundry account.
 
-The [Microsoft Learn MCP server](https://learn.microsoft.com/training/support/mcp)
-needs no backend credential. Register a single public MCP endpoint directly
-with `--url` (or pass `--endpoints @endpoints.json` for multiple sources):
+### Bash
 
 ```bash
-az aigateway mcp create --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -n learn \
+az resource list --resource-group= --resource-type Microsoft.CognitiveServices/accounts \
+  --query "[?kind=='AIServices'].{Name:name, ResourceGroup:resourceGroup, Location:location}" -o table
+
+FOUNDRY_ACCOUNT="<foundry-account-name>"
+FOUNDRY_RESOURCE_ID="$(az resource list --resource-group= \
+  --resource-type Microsoft.CognitiveServices/accounts \
+  --name "$FOUNDRY_ACCOUNT" --query "[0].id" -o tsv)"
+
+az aigateway model-provider import \
+  --name foundry-prod \
+  --foundry-resource-id "$FOUNDRY_RESOURCE_ID"
+az aigateway model list --provider-name foundry-prod -o json | az aigateway model-alias create
+
+az aigateway mcp create \
+  --name learn \
   --url https://learn.microsoft.com/api/mcp
-az aigateway mcp show --subscription "$SUBSCRIPTION" \
-  -g "$RG" --gateway-name "$GATEWAY" -n learn -o json
 ```
 
-Here `--name` identifies the MCP registration; `--gateway-name` identifies
-its parent. Registration does not deploy the backend or test a tool call.
+### PowerShell
 
-### 3. Publish models through aliases
+```powershell
+az resource list --resource-group= --resource-type Microsoft.CognitiveServices/accounts `
+  --query "[?kind=='AIServices'].{Name:name, ResourceGroup:resourceGroup, Location:location}" -o table
 
-For model traffic, use an existing backend deployment and prepare its access
-grants. Register the provider, register the selected model, then create an
-alias pointing to that registration. **Clients call the alias name, not the
-backend deployment name.** A model registration without an alias is not a
-published model route.
+$FoundryAccount = "<foundry-account-name>"
+$FoundryResourceId = az resource list --resource-group= `
+  --resource-type Microsoft.CognitiveServices/accounts `
+  --name $FoundryAccount --query "[0].id" -o tsv
 
-Follow the [provider, model, and alias examples](command-reference.md#models-and-aliases).
-Those low-level paths keep external role grants separate. The convenience
-`model-provider import --foundry-resource-id` path instead imports every
-deployment and enables gateway identity/grants **Foundry User** on the
-account; use it only when that broader change is intended and authorized.
+az aigateway model-provider import `
+  --name foundry-prod `
+  --foundry-resource-id $FoundryResourceId
+az aigateway model list --provider-name foundry-prod -o json | az aigateway model-alias create
 
-### 4. Connect an application
+az aigateway mcp create `
+  --name learn `
+  --url https://learn.microsoft.com/api/mcp
+```
 
-Prefer inbound **Microsoft Entra ID** with a gateway data-plane role for the
-caller. Gateway managed identity authenticates the separate **outbound**
-connection to models/tools; attaching it does not authorize the caller.
-Optional gateway API keys grant broad runtime access and need protected
-storage and staged rotation.
-See [caller authentication and outbound identity](../skills/manage-ai-gateway/references/keys-and-identities.md).
+## 4. Call the gateway
 
-Use the [coding-agent plugin](../README.md#coding-agent-plugin) to discover
-the published aliases or MCP endpoints and integrate the intended protocol.
-A successful management read is not a model or tool invocation test.
-Authorize any runtime test separately, especially for tools with side effects.
+Management permissions don't let you call models or tools. Grant the signed-in
+user **AI Gateway Models User** on the first alias that supports chat completions.
+Then get a Microsoft Entra token and call that alias through the gateway.
+
+### Bash (cURL)
+
+```bash
+set -euo pipefail
+GATEWAY_ID="$(az aigateway show --query id -o tsv)"
+GATEWAY_HOST="$(az aigateway show --query properties.frontend.defaultHostname -o tsv)"
+test -n "$GATEWAY_ID" && test -n "$GATEWAY_HOST" || { echo "The gateway isn't ready." >&2; exit 1; }
+AI_GATEWAY_URL="https://$GATEWAY_HOST"
+ALIAS="$(az aigateway model-alias list --query "[?not_null(properties.supportedEndpoints) && contains(properties.supportedEndpoints, '/openai/v1/chat/completions')] | [0].{id:id, aliasName:properties.aliasName}" -o json)"
+if ! ALIAS_ID="$(printf '%s' "$ALIAS" | jq -er '.id // empty')" ||
+   ! MODEL="$(printf '%s' "$ALIAS" | jq -er '.aliasName // empty')" ||
+   [ -z "$ALIAS_ID" ] || [ -z "$MODEL" ]; then
+  echo "No chat completions model alias was found." >&2
+  exit 1
+fi
+USER_OBJECT_ID="$(az ad signed-in-user show --query id -o tsv)"
+test -n "$USER_OBJECT_ID" || { echo "No signed-in user was found." >&2; exit 1; }
+
+az role assignment create \
+  --assignee-object-id "$USER_OBJECT_ID" \
+  --assignee-principal-type User \
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea \
+  --scope "$ALIAS_ID" -o none
+AI_GATEWAY_TOKEN="$(az account get-access-token \
+  --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv)"
+test -n "$AI_GATEWAY_TOKEN" || { echo "No gateway token was returned." >&2; exit 1; }
+
+curl --fail-with-body --silent --show-error "${AI_GATEWAY_URL%/}/default/models/openai/v1/chat/completions" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AI_GATEWAY_TOKEN" \
+  -d '{"model":"'"$MODEL"'","messages":[{"role":"user","content":"Write a one-sentence status update."}]}' \
+  | jq -er '.choices[0].message.content'
+```
+
+### PowerShell 7+
+
+```powershell
+$GatewayId = az aigateway show --query id -o tsv
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($GatewayId)) {
+  throw "No gateway resource ID was returned."
+}
+$GatewayHost = az aigateway show --query properties.frontend.defaultHostname -o tsv
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($GatewayHost)) {
+  throw "The gateway isn't ready."
+}
+$GatewayUrl = "https://$GatewayHost"
+$Alias = az aigateway model-alias list --query "[?not_null(properties.supportedEndpoints) && contains(properties.supportedEndpoints, '/openai/v1/chat/completions')] | [0].{id:id, aliasName:properties.aliasName}" -o json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $Alias.id -or -not $Alias.aliasName) {
+  throw "No chat completions model alias was found."
+}
+$Model = $Alias.aliasName
+$UserObjectId = az ad signed-in-user show --query id -o tsv
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($UserObjectId)) {
+  throw "No signed-in user was found."
+}
+az role assignment create `
+  --assignee-object-id $UserObjectId `
+  --assignee-principal-type User `
+  --role a6b68e3d-a1f0-4c60-8678-237c050cf4ea `
+  --scope $Alias.id -o none
+if ($LASTEXITCODE -ne 0) {
+  throw "Runtime role assignment failed."
+}
+$GatewayToken = az account get-access-token `
+  --scope https://ai.gateway.azure.com/Data.All --query accessToken -o tsv
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($GatewayToken)) {
+  throw "No gateway token was returned."
+}
+
+$headers = @{ "Authorization" = "Bearer $GatewayToken" }
+$body = @{
+  model = $Model
+  messages = @(@{ role = "user"; content = "Write a one-sentence status update." })
+} | ConvertTo-Json -Depth 4
+
+(Invoke-RestMethod `
+  -Method Post `
+  -Uri "$GatewayUrl/default/models/openai/v1/chat/completions" `
+  -Headers $headers `
+  -ContentType "application/json" `
+  -Body $body).choices[0].message.content
+```
+
+The response should be a one-sentence reply. For `401`, get a fresh token in
+the right tenant. For `403`, check the alias role and allow time for a new grant
+to propagate. If the backend denies access, check the gateway's Foundry role.
+
+## 5. Set a token rate limit
+
+Set a limit of 10,000 tokens per minute per identity for models in the default
+workspace, then list the saved policies.
+
+### Bash
+
+```bash
+az aigateway policy set \
+  --token-limit 10000 \
+  --token-period minute \
+  --token-counter-key Identity
+az aigateway policy list -o json
+```
+
+### PowerShell
+
+```powershell
+az aigateway policy set `
+  --token-limit 10000 `
+  --token-period minute `
+  --token-counter-key Identity
+az aigateway policy list -o json
+```
+
+## 6. Grant access to apps and tools
+
+Grant the signed-in user **AI Gateway Tools User** on the `learn` MCP server.
+An MCP client sends the same gateway token as a Bearer token.
+
+### Bash
+
+```bash
+az role assignment create \
+  --assignee-object-id "$USER_OBJECT_ID" \
+  --assignee-principal-type User \
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 \
+  --scope "$GATEWAY_ID/workspaces/default/toolServers/learn" -o none
+```
+
+### PowerShell
+
+```powershell
+az role assignment create `
+  --assignee-object-id $UserObjectId `
+  --assignee-principal-type User `
+  --role dce03f8d-857f-4e40-a90d-67770fa6ecd2 `
+  --scope "$GatewayId/workspaces/default/toolServers/learn" -o none
+if ($LASTEXITCODE -ne 0) {
+  throw "Runtime role assignment failed."
+}
+```
+
+For an app, assign the same roles to its service principal or managed
+identity: **AI Gateway Models User** on each alias it calls and **AI Gateway
+Tools User** on each MCP server it uses. See the
+[runtime authentication examples](command-reference.md#runtime-access-with-microsoft-entra-id),
+[caller identity reference](../skills/manage-ai-gateway/references/keys-and-identities.md)
+and [MCP client reference](../skills/use-ai-gateway/references/mcp.md).
+
+## Clean up
+
+Delete the quickstart gateway and clear the CLI defaults. This doesn't delete
+the Foundry account or its deployments. If you keep the gateway, remove only
+the test role assignments you created. Clear the shell token either way.
+
+### Bash
+
+```bash
+az aigateway delete --resource-group "$RG" --name "$GATEWAY"
+az configure --defaults group= aigateway=
+unset AI_GATEWAY_TOKEN
+```
+
+### PowerShell
+
+```powershell
+az aigateway delete --resource-group $RG --name $Gateway
+az configure --defaults group= aigateway=
+$GatewayToken = $null
+```
+
+To remove the local extension, run `az extension remove --name aigateway`.
 
 ## Next steps
 
-Use [the reference](command-reference.md) to find commands and configuration
-examples; use task-specific `--help` to check the installed version's options.
-Keep the CLI version stable during an approved change.
-
-## Removal
-
-`az extension remove --name aigateway` removes the local extension only.
-To delete a gateway, inspect its consumers first and use
-`az aigateway delete --subscription "$SUBSCRIPTION" -g "$RG" -n "$GATEWAY"`
-only after confirming the deletion. Do not delete the shared resource group.
-Gateway registration removal does not delete external model deployments,
-tool backends, or their role assignments.
+See the [Azure AI Gateway docs](https://aka.ms/aigateway/docs) for more deployment
+and configuration options, or use the [coding-agent plugin](../README.md#coding-agent-plugin)
+to connect an application.

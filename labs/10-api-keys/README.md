@@ -1211,7 +1211,8 @@ fi
 ### Update the client
 
 Update the client's configuration with the replacement value and restart it, or reload the Key Vault secret.
-The old value is already invalid. Check the client with the new value before declaring the update complete.
+The old value stops working within about 10 seconds. Check the client with the new value before declaring the
+update complete.
 
 </details> <!-- gh -->
 <!-- /tracks -->
@@ -1703,5 +1704,5 @@ touch it, because the Bicep + azd and Terraform tracks created their own gateway
 | :-- | :-: | --: |
 | [09 · Gateway-wide baselines](../09-gateway-baselines/README.md) | [All labs](../README.md) | [11 · Entra ID & RBAC](../11-entra-rbac/README.md) |
 
-<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (1 of 9)</sub>
+<sub>Learning paths: [Security & compliance](../README.md#learning-paths) (1 of 11)</sub>
 <!-- gh:end -->

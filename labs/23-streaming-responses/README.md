@@ -536,14 +536,20 @@ The first `output_item` pair is the model's reasoning item; the second is the me
 
 Each sample reads `AI_GATEWAY_URL` and `AI_GATEWAY_MODEL` from the environment. It uses your Azure CLI
 identity and refreshes the delegated token before it expires. Run `az login`, then run the commands from the lab folder.
+The Python tab installs the SDK in a virtual environment: macOS has no `python` or `pip` command outside one, and
+Homebrew's Python refuses global installs with `error: externally-managed-environment`.
 
 <details open><summary>Python</summary> <!-- gh -->
 
 ```bash title="Python"
+# Create a virtual environment in .venv and activate it, so that the packages stay out of your global Python
+# PowerShell: python3 -m venv .venv; ./.venv/bin/Activate.ps1 (Windows: python -m venv .venv; .venv\Scripts\Activate.ps1)
+python3 -m venv .venv && source .venv/bin/activate &&
+  echo "📦 Virtual environment .venv is active"
+
 # Move into the samples' folder, and install their requirements
 cd infra
-uv pip install -r requirements.txt
-# Alternate: python -m pip install -r requirements.txt
+pip install -r requirements.txt     # openai, azure-identity, and requests
 echo "📦 The OpenAI SDK and Azure Identity are installed"
 ```
 </details> <!-- gh -->
@@ -1453,5 +1459,5 @@ touch them, because the Bicep + azd and Terraform tracks created their own gatew
 | :-- | :-: | --: |
 | [29 · Model failover](../29-model-failover/README.md) | [All labs](../README.md) | [26 · Embeddings](../26-embeddings/README.md) |
 
-<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (6 of 15) · [FinOps & operations](../README.md#learning-paths) (2 of 6)</sub>
+<sub>Learning paths: [App & agent developer](../README.md#learning-paths) (6 of 17) · [FinOps & operations](../README.md#learning-paths) (2 of 6)</sub>
 <!-- gh:end -->

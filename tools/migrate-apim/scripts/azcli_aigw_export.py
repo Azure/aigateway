@@ -11,8 +11,8 @@ Run it against an extension installed into an isolated extension directory, so
 the operator's own install is never touched:
 
     AZURE_EXTENSION_DIR=/tmp/ext AZURE_CONFIG_DIR=/tmp/azcfg \\
-      python scripts/azcli_aigw_export.py --wheel aigateway-1.0.0b31-py3-none-any.whl \\
-      --out capabilities/cli-surface-1.0.0b31.json
+      python scripts/azcli_aigw_export.py --wheel aigateway.whl \\
+      --out capabilities/cli-surface.json
 
 The command tree is walked through `--help`, which is the only interface the
 Azure CLI offers without importing its internals. Help *text* is a poor source
@@ -21,8 +21,9 @@ of truth if read loosely -- `az aigateway model-provider create --help` mentions
 takes any line beginning with `--` reads `foundry.` as an option. So the parser
 here is anchored on structure, not on the characters: only lines indented
 exactly four spaces inside a section whose heading ends in "Arguments", and only
-the declaration half of the line, before the help separator. `--self-test`
-pins that behaviour against commands whose real surface is known.
+the declaration half of the line, before the help separator.
+If the CLI changes the command-tree or option-declaration structure, export
+fails with the command and unparsed line rather than silently omitting it.
 
 `--compare` answers the other question -- whether a committed snapshot still
 matches a freshly exported one -- on what the two *claim* rather than on their
@@ -36,6 +37,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -57,6 +59,9 @@ ROOT = "aigateway"
 _ENTRY = re.compile(r"^ {4}(\S+)\s*:")
 # An option declaration: four spaces, then the flags, up to the help separator.
 _OPTION_LINE = re.compile(r"^ {4}(--\S.*?)(?:\s{2,}:|\s:\s|$)")
+_OPTION_CANDIDATE = re.compile(
+    r"^ {0,8}--[A-Za-z0-9][A-Za-z0-9-]*(?:\s|$)"
+)
 _SECTION = re.compile(r"^(\S.*?):?\s*$")
 
 
@@ -65,8 +70,9 @@ class ExportError(RuntimeError):
 
 
 def _run(argv: list[str]) -> str:
+    executable = shutil.which(argv[0]) or argv[0]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+        proc = subprocess.run([executable, *argv[1:]], capture_output=True, text=True, timeout=120)
     except FileNotFoundError as exc:
         raise ExportError("the az CLI is not on PATH") from exc
     except subprocess.TimeoutExpired as exc:
@@ -98,11 +104,21 @@ def _sections(text: str) -> dict[str, list[str]]:
     return sections
 
 
-def _entries(lines: list[str]) -> list[str]:
-    return [m.group(1) for line in lines if (m := _ENTRY.match(line))]
+def _entries(lines: list[str], context: str) -> list[str]:
+    entries = []
+    for line in lines:
+        if not line.strip() or len(line) - len(line.lstrip()) > 8:
+            # Wrapped descriptions align under the text after the entry's
+            # separator and are not command-tree entries.
+            continue
+        match = _ENTRY.match(line)
+        if not match:
+            raise ExportError(f"{context}: could not parse command-tree entry: {line.strip()}")
+        entries.append(match.group(1))
+    return entries
 
 
-def parse_options(help_text: str) -> tuple[list[str], list[str]]:
+def parse_options(help_text: str, context: str = "command help") -> tuple[list[str], list[str]]:
     """The options a command declares, and which of them the CLI marks required.
 
     Only "* Arguments" sections are read, so the summary prose above them -- the
@@ -110,10 +126,19 @@ def parse_options(help_text: str) -> tuple[list[str], list[str]]:
     """
     options: set[str] = set()
     required: set[str] = set()
-    for heading, lines in _sections(help_text).items():
-        if not heading.endswith("Arguments"):
-            continue
+    sections = _sections(help_text)
+    argument_sections = [
+        (heading, lines) for heading, lines in sections.items()
+        if heading.endswith("Arguments")
+    ]
+    if not argument_sections:
+        raise ExportError(f"{context}: no Arguments section found in CLI help")
+    for heading, lines in argument_sections:
         for line in lines:
+            if _OPTION_CANDIDATE.match(line) and not _OPTION_LINE.match(line):
+                raise ExportError(
+                    f"{context}: could not parse option declaration in {heading}: {line.strip()}"
+                )
             match = _OPTION_LINE.match(line)
             if not match:
                 continue
@@ -133,14 +158,20 @@ def parse_options(help_text: str) -> tuple[list[str], list[str]]:
 def walk(path: list[str] | None = None) -> dict[str, dict[str, Any]]:
     """Every leaf command under `az aigateway`, with the options it exposes."""
     path = path or []
+    context = f"az {ROOT}" + (f" {' '.join(path)}" if path else "")
     sections = _sections(_help(path))
+    if "Subgroups" not in sections and "Commands" not in sections:
+        raise ExportError(f"{context}: no Subgroups or Commands section found in CLI help")
     surface: dict[str, dict[str, Any]] = {}
-    for name in _entries(sections.get("Subgroups", [])):
+    for name in _entries(sections.get("Subgroups", []), f"{context} Subgroups"):
         surface.update(walk([*path, name]))
-    for name in _entries(sections.get("Commands", [])):
+    for name in _entries(sections.get("Commands", []), f"{context} Commands"):
         command = [*path, name]
-        options, required = parse_options(_help(command))
+        command_context = f"az {ROOT} {' '.join(command)}"
+        options, required = parse_options(_help(command), command_context)
         surface[" ".join(command)] = {"options": options, "required": required}
+    if not surface:
+        raise ExportError(f"{context}: no commands found in CLI help")
     return surface
 
 
@@ -211,54 +242,11 @@ def differences(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return report
 
 
-# --------------------------------------------------------------- self-test
-
-# Facts about the b31 surface that any correct parser must reproduce. They exist
-# to catch a parser that silently loosens -- the prose-scraping failure mode
-# reads `foundry.` as an option of `model-provider create`, and a parser that
-# over-tightens drops the resource-id arguments entirely.
-SELF_TEST = {
-    "model-provider import": {
-        "present": ["foundry-resource-id", "gateway-name", "name", "provider-name", "resource-group"],
-        "absent": ["foundry", "custom", "import-models"],
-    },
-    "model-provider create": {
-        "present": ["kind", "foundry", "foundry-resource-id", "custom", "import-models"],
-        "absent": ["foundry.", "sources"],
-    },
-    "mcp create": {
-        "present": ["endpoints", "url", "mcp", "open-api", "transport", "namespace", "versions"],
-        "absent": ["credentials)", "sources"],
-    },
-    "policy set": {
-        "present": ["token-limit", "ip-filter-mode"],
-        "absent": ["content-"],
-    },
-}
-
-
-def self_test() -> list[str]:
-    failures = []
-    for command, expectations in SELF_TEST.items():
-        options, _ = parse_options(_help(command.split()))
-        for name in expectations["present"]:
-            if name not in options:
-                failures.append(f"{command}: expected option --{name}, parser did not find it")
-        for name in expectations["absent"]:
-            if name in options:
-                failures.append(f"{command}: parser invented option --{name}")
-    if "mcp import" in walk():
-        failures.append("mcp import: the walker found a command that does not exist")
-    return failures
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--wheel", help="Path to the released wheel, to record its SHA-256")
     parser.add_argument("--wheel-sha256", help="The digest, when the wheel itself is not at hand")
     parser.add_argument("--out", type=Path, help="Where to write the snapshot")
-    parser.add_argument("--self-test", action="store_true",
-                        help="Check the help parser against known commands and exit")
     parser.add_argument(
         "--compare", nargs=2, metavar=("COMMITTED", "FRESH"),
         help="Compare two snapshots on what they claim, ignoring how they were "
@@ -289,14 +277,6 @@ def main(argv: list[str] | None = None) -> int:
               "extension install rather than an isolated one", file=sys.stderr)
 
     try:
-        if args.self_test:
-            failures = self_test()
-            for failure in failures:
-                print(f"  {failure}", file=sys.stderr)
-            print("help parser self-test: " + ("failed" if failures else "passed"),
-                  file=sys.stderr)
-            return 1 if failures else 0
-
         if args.wheel:
             digest = _digest(Path(args.wheel))
         elif args.wheel_sha256:

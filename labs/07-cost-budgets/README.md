@@ -973,7 +973,7 @@ A $5 budget takes a while to spend, so temporarily lower it, run a short series 
 ### Lower the budget for the test
 
 Remove the optional claims override while testing the default budget. In the portal remove its override row.
-On the CLI track run `az aigateway model cost-limit set` with the same model arguments, `--amount 0.001`,
+On the CLI track run `az aigateway model policy set-cost-limit` with the same model arguments, `--amount 0.001`,
 `--period day`, `--counter-key identity`, and `--overrides '[]'`. Preserve the existing policy `id`.
 The Bicep + azd and Terraform configurations start without an override.
 Restore the $20 claims override in the later override exercise.

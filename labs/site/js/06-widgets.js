@@ -72,12 +72,17 @@ WIDGETS['request-lifecycle'] = (el, cfg) => {
   new IntersectionObserver(([en], io) => { if (en.isIntersecting && !played) { played = true; io.disconnect(); play(); } }, { threshold: 0.4 }).observe(el);
 };
 
+// A provider logo from labs/assets/providers. OpenAI, Google Gemini, and TypeSafe AI ship a mark for each theme.
+const MONO_LOGOS = new Set(['openai', 'google-gemini', 'typesafe-ai']);
+const providerLogo = (logo, size) => (MONO_LOGOS.has(logo) ? ['light', 'dark'] : ['']).map((t) =>
+  `<img class="provider-logo${t ? ` logo-${t}` : ''}" src="${D.rel}labs/assets/providers/${escHtml(logo)}${t ? `-${t}` : ''}.svg" alt="" width="${size}" height="${size}">`).join('');
+
 WIDGETS['alias-retarget'] = (el, cfg) => {
   const alias = cfg.alias || 'chat';
   const targets = cfg.targets || [
     { provider: 'Microsoft Foundry', model: 'gpt-5-mini', note: 'Lower cost', logo: 'microsoft-foundry' },
     { provider: 'Microsoft Foundry', model: 'gpt-6.1-sol', note: 'Higher quality', logo: 'microsoft-foundry' },
-    { provider: 'Azure OpenAI', model: 'gpt-6-sol', note: 'Existing deployment', logo: 'azure-openai' },
+    { provider: 'Azure OpenAI', model: 'gpt-6-sol', note: 'Existing deployment', logo: 'microsoft-foundry' },
   ];
   let sel = 0, moves = 0;
   const body = `<div class="wd-alias"><div class="wd-client"><pre>response = client.responses.create(
@@ -85,7 +90,7 @@ WIDGETS['alias-retarget'] = (el, cfg) => {
     input="Summarize this ticket",
 )</pre><p class="wd-client-cap">${IC.check}<span data-r="cap">Client code: unchanged</span></p></div>
     <div class="wd-alias-hub"><svg aria-hidden="true"><path data-in></path>${targets.map((_, i) => `<path data-p="${i}"></path>`).join('')}</svg><div class="wd-alias-chip"><small>Alias</small>${escHtml(alias)}</div></div>
-    <div class="wd-targets" role="group" aria-label="Backend model for alias ${escHtml(alias)}">${targets.map((t, i) => `<button type="button" class="wd-target" data-t="${i}" aria-pressed="${i === sel}"><img src="${D.rel}labs/assets/providers/${t.logo}.png" alt="" width="22" height="22"><span><b>${escHtml(t.model)}</b><span>${escHtml(t.provider)} · ${escHtml(t.note)}</span></span></button>`).join('')}</div></div>`;
+    <div class="wd-targets" role="group" aria-label="Backend model for alias ${escHtml(alias)}">${targets.map((t, i) => `<button type="button" class="wd-target" data-t="${i}" aria-pressed="${i === sel}">${providerLogo(t.logo, 22)}<span><b>${escHtml(t.model)}</b><span>${escHtml(t.provider)} · ${escHtml(t.note)}</span></span></button>`).join('')}</div></div>`;
   const foot = `<span data-r="msg">${IC.info}Choose a different backend model. The alias name, client code, and alias policies stay the same.</span>`;
   el.innerHTML = wdShell({ icon: 'route', title: 'Retarget an alias', desc: `Clients call the alias <code>${escHtml(alias)}</code>, not a model. Point it at another backend model and every client follows on its next request.`, body, foot });
   const hub = $('.wd-alias-hub', el), svg = $('svg', hub);
@@ -125,7 +130,7 @@ WIDGETS['alias-routing'] = (el, cfg) => {
   const rows = (cfg.backends || [
     { model: 'gpt-5-mini', provider: 'Microsoft Foundry', logo: 'microsoft-foundry', priority: 0, weight: 80 },
     { model: 'gpt-6.1-sol', provider: 'Microsoft Foundry', logo: 'microsoft-foundry', priority: 0, weight: 20 },
-    { model: 'gpt-6-sol', provider: 'Azure OpenAI', logo: 'azure-openai', priority: 1, weight: 1 },
+    { model: 'gpt-6-sol', provider: 'Azure OpenAI', logo: 'microsoft-foundry', priority: 1, weight: 1 },
   ]).map((b, i) => ({ ...b, priority: String(b.priority ?? 0), weight: String(b.weight ?? 1), c: COL[i % COL.length] }));
   const presets = cfg.presets || [
     ['canary', 'Canary 80/20', [[0, 80], [0, 20], [1, 1]]],
@@ -139,7 +144,7 @@ WIDGETS['alias-routing'] = (el, cfg) => {
   const pct = (s) => (s > 0 && s < 0.001 ? '<0.1%' : `${+(s * 100).toFixed(1)}%`);
   const controls = wdGroup('Scenario', wdSeg('preset', presets.map(([v, l]) => [v, l]), presets[0][0]));
   const table = `<div class="wr-table" role="table" aria-label="Backend models of alias ${escHtml(alias)}"><div class="wr-row wr-head" role="row"><span role="columnheader">Backend model</span><span role="columnheader">Priority</span><span role="columnheader">Weight</span><span role="columnheader">Share within priority</span></div>`
-    + rows.map((r, i) => `<div class="wr-row" role="row" data-i="${i}" style="--c:${r.c}"><span class="wr-model" role="cell"><i></i><img src="${D.rel}labs/assets/providers/${r.logo}.png" alt="" width="20" height="20"><span><b>${escHtml(r.model)}</b><small>${escHtml(r.provider)}</small></span></span>`
+    + rows.map((r, i) => `<div class="wr-row" role="row" data-i="${i}" style="--c:${r.c}"><span class="wr-model" role="cell"><i></i>${providerLogo(r.logo, 20)}<span><b>${escHtml(r.model)}</b><small>${escHtml(r.provider)}</small></span></span>`
       + ['priority', 'weight'].map((k) => `<span role="cell"><input type="number" inputmode="numeric" step="1" min="${k === 'weight' ? 1 : 0}" max="100" data-k="${k}" data-i="${i}" value="${r[k]}" aria-label="${k === 'weight' ? 'Weight' : 'Priority'} for ${escHtml(r.model)}"></span>`).join('')
       + `<span class="wr-share" role="cell"><span class="wr-bar"><span></span></span><b data-r="share"></b><em data-r="tier"></em></span></div>`).join('') + '</div>';
   const body = `<div class="wr">${table}<p class="wr-err" role="alert" hidden></p>

@@ -1,2 +1,3 @@
 anthropic>=0.76
 azure-identity>=1.17
+openai>=3.63.0,<4

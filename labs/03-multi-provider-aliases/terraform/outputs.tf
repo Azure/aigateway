@@ -30,14 +30,18 @@ output "foundry_account_name" {
   value = module.base.foundry_name
 }
 
-output "anthropic_provider" {
-  value = azapi_resource.anthropic.name
+output "provider_name" {
+  value = azapi_resource.model_provider.name
 }
 
-output "anthropic_fast_model" {
-  value = azapi_resource.anthropic_model[var.fast_model].name
+output "provider_fast_model" {
+  value = azapi_resource.model[local.fast_model_name].name
 }
 
-output "anthropic_smart_model" {
-  value = azapi_resource.anthropic_model[var.smart_model].name
+output "provider_smart_model" {
+  value = azapi_resource.model[local.smart_model_name].name
+}
+
+output "provider_call_url" {
+  value = "${module.base.gateway_url}/default/models/${local.route}"
 }

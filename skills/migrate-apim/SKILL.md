@@ -164,6 +164,20 @@ produces no object is the plan telling you one is still missing:
 **Write the file as UTF-8 without a BOM.** `plan` reads one if it is there, but PowerShell's
 `Set-Content -Encoding utf8` writes it and older tooling will not take it back.
 
+**Conditional model routing.** When the item offers `translate-to-cel`, read
+`evidence.celRouting` with `summary --item`. Draft a condition for each listed alias backend using
+the ordered APIM branches and expression records. Show the full proposal to the operator before
+adapting the item. Use `decision.value: "translate-to-cel"`, `sourceExpressionIds` (all current
+routing expression IDs), non-empty `assumptions` and `overlapAndFallthrough` text, and a
+`conditions` list with `routingName`, `providerName`, `modelName`, and `when` on each entry.
+Use `@cel(...)` for a condition and `null` for an explicitly unconditional backend.
+
+APIM takes the first matching branch; gateway eligibility is evaluated for each backend.
+Explain how the conditions preserve precedence and fallthrough, including what happens when no
+branch matches or an input is absent. Do not invent missing facts or include credentials. Do not
+claim equivalence from planning or read-back alone. Re-run `plan` after approval; if the item
+goes stale, review the new evidence and obtain approval again.
+
 ### What is not a question
 
 > An item needs a human only when the target cannot do something, or when the answer exists only in

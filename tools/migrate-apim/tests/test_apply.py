@@ -332,6 +332,36 @@ class TestRehearsal:
                 assert not any(part.startswith("@/tmp") for part in step.argv)
                 assert "@<tempfile>" in step.argv or all("@" not in p for p in step.argv)
 
+    def test_a_file_argument_is_redacted_whatever_the_platform_spells_it(self):
+        """The test used to be `@/...`, which is a path shape and not a fact.
+
+        `tempfile.mkstemp` returns `C:\\Users\\...\\tmpX.json` on Windows, so the
+        argument reads `@C:\\...`, nothing matched, and the real path went into
+        journal.json and into every rehearsed command the operator reviews --
+        while the check that was meant to prevent it reported nothing to do.
+        The two tests that caught it ran green on POSIX and red nowhere else.
+        """
+        from migrate_apim.apply import _redact
+
+        for path in (r"C:\Users\ops\AppData\Local\Temp\tmp8f2a.json",
+                     "/tmp/tmp8f2a.json"):
+            assert _redact(["az", "--foundry", f"@{path}"], [path]) == [
+                "az", "--foundry", "@<tempfile>",
+            ]
+
+    def test_an_at_argument_this_run_did_not_write_is_left_alone(self):
+        """Asking what the build wrote cannot over-reach the way a shape can.
+
+        The builder hands back the paths it created beside the argv, so an
+        argument that merely begins with `@` is not one of them.
+        """
+        from migrate_apim.apply import _redact
+
+        argv = ["az", "--display-name", "@contoso", "--foundry", "@/tmp/written.json"]
+        assert _redact(argv, ["/tmp/written.json"]) == [
+            "az", "--display-name", "@contoso", "--foundry", "@<tempfile>",
+        ]
+
 
 class TestExecution:
     def test_an_object_already_in_the_desired_state_is_not_written(self, inventory, settled):
@@ -857,6 +887,81 @@ class TestAliasVerification:
         desired = _alias_desired(_NoModels(), self._alias_obj(settled))
         assert desired["backendModels"]
         assert "unresolved" in desired["backendModels"][0]["resourceId"]
+
+
+class TestConditionalAlias:
+    CONDITION = "@cel('x-workload' in request.headers && request.headers['x-workload'][0] == 'A,B')"
+
+    @pytest.fixture
+    def plan(self):
+        return {"target": {"resourceId": TARGET}, "items": [{
+            "id": "aliases", "status": "ready", "capabilityId": "alias.create",
+            "target": {"objects": [{
+                "routingName": "chat", "backendModels": [
+                    {"resourceId": "/models/east", "when": self.CONDITION},
+                    {"resourceId": "/models/west", "priority": 1},
+                ],
+            }]},
+        }]}
+
+    def test_shorthand_keeps_cel_in_a_single_escaped_argument(self, plan, monkeypatch):
+        from migrate_apim import apply as mod
+
+        monkeypatch.setattr(mod, "az_executable", lambda: "/path/to/az")
+        executor = Executor(plan, {}, new_journal(plan), runner=_Runner())
+        [step] = executor.run_phase("aliases")
+        [argv] = step.commands
+        assert argv[argv.index("--backend-model") + 1] == (
+            "{resource-id:/models/east,priority:0,weight:100,"
+            "when:'@cel('/x-workload'/ in request.headers && request.headers['/x-workload'/][0] == '/A,B'/)'}"
+        )
+        assert argv[argv.index("--backend-model") + 3] == "{resource-id:/models/west,priority:1,weight:100}"
+
+    def test_batch_cli_uses_json_without_interpreting_cel_metacharacters(self, plan, monkeypatch):
+        from migrate_apim import apply as mod
+
+        monkeypatch.setattr(mod, "az_executable", lambda: "az.cmd")
+        executor = Executor(plan, {}, new_journal(plan), runner=_Runner())
+        [step] = executor.run_phase("aliases")
+        [argv] = step.commands
+        assert "--backend-models" in argv and "--backend-model" not in argv
+        [payloads] = step.payloads
+        assert payloads["--backend-models"] == [
+            {"resourceId": "/models/east", "priority": 0, "weight": 100, "when": self.CONDITION},
+            {"resourceId": "/models/west", "priority": 1, "weight": 100},
+        ]
+
+    def test_readback_compares_condition_case_and_normalizes_missing_or_null(self, plan):
+        from migrate_apim.apply import _alias_desired, _matches
+
+        executor = Executor(plan, {}, new_journal(plan), runner=_Runner())
+        [step] = steps_for(plan)
+        desired = _alias_desired(executor, step.objects[0])
+        backend = {"resourceId": "/models/east", "when": self.CONDITION[5:-1]}
+        fallback = {"resourceId": "/models/west"}
+        read = {"properties": {"aliasName": "chat", "supportedEndpoints": [],
+                               "backendModels": [fallback, backend]}}
+        assert _matches(desired, read)
+        fallback["when"] = None
+        assert _matches(desired, read)
+        fallback["when"] = "@cel(false)"
+        assert not _matches(desired, read)
+        fallback["when"] = None
+        backend["when"] = self.CONDITION.replace("'A,B'", "'a,b'")
+        assert not _matches(desired, read)
+        backend.pop("when")
+        assert not _matches(desired, read)
+
+    def test_preflight_does_not_inspect_the_installed_cli_version(self, plan):
+        calls = []
+
+        def runner(argv, _payload):
+            calls.append(argv)
+            return CommandResult(1, "")
+
+        findings = preflight(plan, {}, runner=runner)
+        assert not any(f["code"] == "aliasConditionCli" for f in findings)
+        assert not any(argv[:3] == ["az", "extension", "show"] for argv in calls)
 
 
 class TestRehearsalShowsEveryCommand:
