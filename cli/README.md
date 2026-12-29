@@ -260,6 +260,7 @@ if ($LASTEXITCODE -ne 0) {
 For an app, assign the same roles to its service principal or managed
 identity: **AI Gateway Models User** on each alias it calls and **AI Gateway
 Tools User** on each MCP server it uses. See the
+[runtime authentication examples](command-reference.md#runtime-access-with-microsoft-entra-id),
 [caller identity reference](../skills/manage-ai-gateway/references/keys-and-identities.md)
 and [MCP client reference](../skills/use-ai-gateway/references/mcp.md).
 

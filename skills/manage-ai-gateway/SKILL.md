@@ -12,7 +12,7 @@ Manage `Microsoft.ApiManagement/aigateways` resources (`default` workspace) with
 
 Discover missing context with Azure CLI before asking the user. Ask only when multiple candidates match or external values (new gateway region, custom URL, or secret) cannot be discovered.
 
-1. **Extension**: Run `az aigateway version`. Follow the [CLI setup guidance](references/gateway-lifecycle.md#cli-setup) if installation or an upgrade is needed.
+1. **Extension**: Run `az aigateway version`. Follow the [CLI setup guidance](references/gateway-lifecycle.md#cli-setup) if installation or an upgrade is needed. Check [command availability](references/gateway-lifecycle.md#command-availability) before choosing commands or selectors.
 2. **Subscription**: Resolve `SUB` from user input or `az account show --query id -o tsv`. Pass `--subscription "$SUB"` on every command so name-based commands do not fall back to the default subscription.
 3. **Discovery**: Resolve omitted gateways (`az aigateway list --subscription "$SUB" [-g "$RG"] -o json`, filtering `type == "Microsoft.ApiManagement/aigateways"`), Foundry accounts/deployments (`az cognitiveservices account list` / `deployment list`), identities (`az identity list`), subnets (`az network vnet subnet list`), or Application Insights (`az resource show`).
 
@@ -25,8 +25,8 @@ GATEWAY_ID="/subscriptions/$SUB/resourceGroups/$RG/providers/Microsoft.ApiManage
 
 | Target resource | Selector flags (always include `--subscription "$SUB"`) |
 | --- | --- |
-| Gateway (`create`, `show`, `update`, `delete`, `wait`), `identity`, `network` | `-g "$RG" -n "$GW"` (or `--ids "$GATEWAY_ID"`, except on `create` and `identity`) |
-| Workspace children (`model-provider`, `model-alias`, `mcp`, `api-key`, `telemetry-exporter`, `network private-endpoint-connection`) | `-g "$RG" --gateway-name "$GW" -n "<child-name>"` (`telemetry-exporter` has no `--ids`) |
+| Gateway (`create`, `show`, `update`, `delete`, `wait`), `identity`, `network` | `-g "$RG" -n "$GW"` |
+| Workspace children (`model-provider`, `model-alias`, `mcp`, `api-key`, `telemetry-exporter`, `network private-endpoint-connection`) | `-g "$RG" --gateway-name "$GW" -n "<child-name>"` for named operations |
 | Workspace policies (`policy`) | `-g "$RG" --gateway-name "$GW"` |
 | Provider children (`model`, `model policy`) | `-g "$RG" --gateway-name "$GW" --provider-name "$PROVIDER" -n "$MODEL"` |
 | MCP sources (`mcp source`) | `-g "$RG" --gateway-name "$GW" --tool-server-name "$MCP_NAME" [--namespace "$NS"]` |
@@ -39,13 +39,13 @@ Check `az aigateway list --subscription "$SUB" -g "$RG" -o json` first to avoid 
 az aigateway create --subscription "$SUB" -g "$RG" -n "$GW" --location "$LOCATION" \
   [--system-assigned true] [--subnet "$SUBNET_ID"] [--tags env=prod]
 
-az aigateway update --ids "$GATEWAY_ID" --subscription "$SUB" [--tags @tags.json] [--sku Standard]
-az aigateway delete --ids "$GATEWAY_ID" --subscription "$SUB" --yes
+az aigateway update -g "$RG" -n "$GW" --subscription "$SUB" [--tags @tags.json] [--sku Standard]
+az aigateway delete -g "$RG" -n "$GW" --subscription "$SUB" --yes
 ```
 
 - `--sku` defaults to `Standard`. `--user-assigned` is rejected on `create`; attach UAMIs afterwards with `az aigateway identity assign`.
 - Runtime URL: `properties.gatewayUrl` (or `properties.frontend.defaultHostname`).
-- `--tags` replaces all tags—merge existing tags from `show` first. `delete` leaves a soft-delete record (`az apim deletedservice purge --service-name "$GW" --location "$LOCATION"` only if permanent purge is requested).
+- `--tags` replaces all tags; merge existing tags from `show` first. Deleting an AI Gateway is permanent.
 - See the [lifecycle reference](references/gateway-lifecycle.md) for deletion safeguards, verification, and `--no-wait` polling.
 
 ## Configure gateway assets
